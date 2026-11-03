@@ -276,6 +276,8 @@ def _assign_page(filename: str, page_num: int, lines: list[Line]) -> list[Produc
     return result
 
 
+MAX_OCR_PAGES_PER_DOCUMENT = 25
+
 def analyze_pdf(data: bytes, name: str, max_pages: int = 250, use_ocr: bool = False) -> Analysis:
     if not data or len(data) > 100 * 1024 * 1024:
         raise DocumentReadError("PDF 為空或超過 100 MB；請拆分後再上傳。")
@@ -293,6 +295,8 @@ def analyze_pdf(data: bytes, name: str, max_pages: int = 250, use_ocr: bool = Fa
         page_text: dict[int, str] = {}
         scanned_pages = []
         recognized_pages = []
+        ocr_attempts = 0
+        skipped_ocr_pages = []
         for n, pg in enumerate(pdf, start=1):
             lines = _page_lines(pg, n)
             text_length = sum(len(l.text) for l in lines)
@@ -310,18 +314,29 @@ def analyze_pdf(data: bytes, name: str, max_pages: int = 250, use_ocr: bool = Fa
             needs_ocr = text_length < 20 or (text_length < 90 and almost_full_page_image)
             if needs_ocr:
                 if use_ocr:
-                    from .offline_ocr import ocr_pdf_page
-                    detected = ocr_pdf_page(pg, n)
-                    if detected:
-                        # 若頁面原有少量文字，連同掃描結果保留。
-                        lines = sorted(lines + detected, key=lambda row: (row.y0, row.x0))
-                        recognized_pages.append(n)
+                    if ocr_attempts >= MAX_OCR_PAGES_PER_DOCUMENT:
+                        skipped_ocr_pages.append(n)
+                    else:
+                        from .offline_ocr import ocr_pdf_page
+                        try:
+                            ocr_attempts += 1
+                            detected = ocr_pdf_page(pg, n)
+                            if detected:
+                                lines = sorted(lines + detected, key=lambda row: (row.y0, row.x0))
+                                recognized_pages.append(n)
+                        except DocumentReadError as exc:
+                            skipped_ocr_pages.append(n)
+                            warnings.append(f'第 {n} 頁 OCR 未完成：{exc}')
                 if sum(len(l.text) for l in lines) < 20:
                     scanned_pages.append(n)
             page_text[n] = "\n".join(row.text for row in sorted(lines, key=lambda t: (t.y0, t.x0)))
             products.extend(_assign_page(name, n, lines))
         if recognized_pages:
             warnings.append(f"已完成 {len(recognized_pages)} 頁圖片文字辨識，請檢查商品編碼及各項資料。")
+        if skipped_ocr_pages:
+            warnings.append(f"有 {len(skipped_ocr_pages)} 頁尚未 OCR（頁碼：{skipped_ocr_pages[:30]}）。"
+                            f"為避免運算資源耗盡，單次最多辨識 {MAX_OCR_PAGES_PER_DOCUMENT} 頁；"
+                            "請拆分文件後分批處理。")
         if scanned_pages:
             warnings.append(f"有 {len(scanned_pages)} 頁未取得足夠文字（頁碼：{scanned_pages[:30]}），請確認掃描品質。")
         if not products:
