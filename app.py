@@ -268,7 +268,7 @@ if active == '官方法規查詢':
                 st.caption(note)
                 st.link_button('查看政府官方法規', official_url)
     else:
-        st.warning('這個目的地尚無內建法規規則；請先確認主管機關及現行法規。')
+        st.info('可上傳目的國法規 PDF 建立私人索引。自訂來源尚未經系統驗證官方身分，報告不會自動判定符合法律。')
     uploaded_laws = [v for v in idx.sources() if v['market'] == law_market]
     st.markdown('#### 已建立的私人法規全文索引')
     st.caption(f'這個市場已匯入 {len(uploaded_laws)} 份 PDF；不同使用者的資料彼此隔離。')
@@ -280,7 +280,7 @@ if active == '官方法規查詢':
         with st.form('legal_pdf_import_' + law_market):
             pdf = st.file_uploader('官方法規 PDF（15MB 以下、含文字層）', type=['pdf'],
                                    key='legal_pdf_' + law_market)
-            law_url = st.text_input('PDF 對應的政府官方網址（必填）',
+            law_url = st.text_input('PDF 原始來源網址（必填，其他國家須人工確認官方身分）',
                                     placeholder='https:// 政府網站的實際文件來源')
             revision = st.text_input('法規版次或取得日期', value='')
             submitted = st.form_submit_button('匯入此市場的法規全文', type='primary')
@@ -290,9 +290,9 @@ if active == '官方法規查詢':
             else:
                 try:
                     result = idx.import_pdf(pdf.getvalue(), pdf.name, law_url.strip(), revision.strip(),
-                        expected_market=law_market if law_market != 'OTHER' else None)
+                        expected_market=law_market)
                     st.success(f"已匯入 {result['pages']} 頁，建立 {result['fragments']} 個文字索引段落。")
-                    st.caption('僅確認網址屬於政府網站白名單，尚未自動證實上傳 PDF 與該網址內容完全相同。')
+                    st.caption('系統未自動下載比對官方原件；自訂國家僅儲存使用者提供的來源，法規真實性與適用性仍待人工確認。')
                 except (ValueError, RuntimeError, CloudError, OSError) as exc:
                     st.error(str(exc))
     if uploaded_laws:
