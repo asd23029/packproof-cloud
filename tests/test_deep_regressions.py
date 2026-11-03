@@ -121,3 +121,47 @@ def test_ai_related_document_cap_visible_in_source():
     page=(Path(__file__).resolve().parents[1]/"pages"/"1_AI_法遵稽核.py").read_text()
     assert "max_selections=3" in page
     assert "linked_shas={labels[label] for label in linked}|{selected_sha}" in page
+
+
+
+def test_custom_country_law_pdf_can_be_indexed_as_unverified_source():
+    from packproof.cloud_backend import CloudLegalIndex
+    document=pymupdf.open()
+    page=document.new_page()
+    body="\n".join("Published official reference to packaging policies and other requirements."
+                   for _ in range(30))
+    page.insert_text((35,40),body,fontsize=10)
+    pdf_blob=document.tobytes()
+    document.close()
+
+    class CaptureAPI:
+        def __init__(self):
+            self.tables=[]
+            self.storage=[]
+        def storage_upload(self,path,data,mime):
+            self.storage.append((path,len(data),mime))
+        def upsert(self,table,payload,keys):
+            self.tables.append(table)
+            return []
+    api=CaptureAPI()
+    store=CloudLegalIndex(api,"0a3d3caa-678e-4cbc-9653-0b8d3550147e")
+    result=store.import_pdf(pdf_blob,"sample.pdf",
+        "https://environment.gov.in/documents/packaging-rules",
+        "2026-11-03",expected_market="OTHER")
+    assert result["market"]=="OTHER"
+    assert result["fragments"]>0
+    assert "pp_legal_sources" in api.tables
+    assert api.storage
+
+    with pytest.raises(ValueError):
+        store.import_pdf(pdf_blob,"fake.pdf",
+            "http://example.org/fake", "2026",expected_market="OTHER")
+    with pytest.raises(ValueError):
+        store.import_pdf(pdf_blob,"known.pdf",
+            "https://www.gov.uk/government/collections/extended-producer-responsibility-for-packaging",
+            "2026",expected_market="OTHER")
+
+
+def test_current_korean_government_domain_is_classified():
+    from packproof.markets import market_from_url
+    assert market_from_url("https://mcee.go.kr/eng/web/index.do?menuId=466")=="KR"
