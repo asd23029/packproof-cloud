@@ -325,9 +325,10 @@ with st.sidebar:
     selected_label = st.selectbox('目前文件',list(source_labels))
 sha=source_labels[selected_label]
 with st.sidebar:
-    linked_labels = st.multiselect('關聯文件',
-        list(source_labels), default=[selected_label],
-        help='只勾選確定屬於同一產品與供應鏈的文件；相同 SKU 可能在不同廠商重複。')
+    linked_labels = st.multiselect('其他關聯文件（最多 3 份）',
+        [label for label in source_labels if label != selected_label],
+        max_selections=3,
+        help='目前文件會自動納入；最多再選 3 份同一商品與供應鏈的文件。')
 linked_shas = {source_labels[x] for x in linked_labels} | {sha}
 case_analyses = [s.get_analysis(x) for x in linked_shas]
 base_analysis = s.get_analysis(sha)
@@ -429,6 +430,7 @@ if active == '商品覆核':
 
 if active == '法規預審':
     st.subheader('目的市場與法規適用性評估')
+    context_saved = False
     if not selected_product:
         st.warning('目前無可選商品。')
     else:
@@ -482,9 +484,13 @@ if active == '法規預審':
         if saved:
             try:
                 s.save_context(sha,p,asdict(ctx))
+                existing = asdict(ctx)
                 st.success('已儲存目的市場與查核情境。')
             except (ValueError, CloudError) as exc:
                 st.error(str(exc))
+        context_saved = existing == asdict(ctx)
+        if not context_saved:
+            st.warning('目的市場或查核條件有尚未儲存的修改，請先儲存後再繼續。')
         findings = evaluate(p,ctx) if market == 'EU' else evaluate_market(p,market,asdict(ctx))
         st.write(f'目前市場：{MARKETS[market]}；查核項目：{len(findings)}。')
         st.download_button('下載 JSON 查核紀錄',
@@ -507,7 +513,7 @@ if active == '法規預審':
         st.page_link('pages/1_AI_法遵稽核.py',label='延伸：AI 文件稽核與補件建議',icon='🔎')
     st.divider()
     st.button('下一步：產生文件',type='primary',use_container_width=True,
-              disabled=not bool(selected_product) or not bool(s.get_context(sha,selected_product)),
+              disabled=not context_saved,
               on_click=navigate,args=('產生文件',))
 
 if active == '產生文件':
