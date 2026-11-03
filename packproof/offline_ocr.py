@@ -16,6 +16,11 @@ import pymupdf
 
 from .offline_engine import Line, DocumentReadError
 
+# A compressed, small PDF or PNG can expand into hundreds of MB of pixels.
+MAX_OCR_PIXELS = 24_000_000
+MAX_OCR_DIMENSION = 12_000
+
+
 
 def _tesseract_executable() -> str | None:
     located = shutil.which('tesseract')
@@ -98,6 +103,12 @@ def _tesseract_lines(image, page: int, pixel_to_point: float) -> list[Line]:
 def ocr_pdf_page(page: pymupdf.Page, page_number: int) -> list[Line]:
     import numpy as np
     zoom = 2.5
+    # Reject giant pages before allocating PyMuPDF's rendering buffer.
+    width, height = float(page.rect.width), float(page.rect.height)
+    if (width <= 0 or height <= 0 or width * zoom > MAX_OCR_DIMENSION
+            or height * zoom > MAX_OCR_DIMENSION
+            or width * height * zoom * zoom > MAX_OCR_PIXELS):
+        raise DocumentReadError('掃描頁尺寸過大，請拆分或縮小 PDF 頁面後再辨識。')
     try:
         pix=page.get_pixmap(matrix=pymupdf.Matrix(zoom,zoom),alpha=False,colorspace=pymupdf.csRGB)
     except Exception as exc:
@@ -110,8 +121,16 @@ def ocr_image(data: bytes) -> list[Line]:
     import numpy as np
     from PIL import Image, ImageOps
     try:
-        image = ImageOps.exif_transpose(Image.open(BytesIO(data))).convert('RGB')
+        image = Image.open(BytesIO(data))
+        width, height = image.size
+        if (width <= 0 or height <= 0 or width > MAX_OCR_DIMENSION
+                or height > MAX_OCR_DIMENSION
+                or width * height > MAX_OCR_PIXELS):
+            raise DocumentReadError('圖片解析度過大，請壓縮或縮小圖片後重新上傳。')
+        image = ImageOps.exif_transpose(image).convert('RGB')
         pixels=np.asarray(image)
+    except DocumentReadError:
+        raise
     except Exception as exc:
         raise DocumentReadError('無法讀取圖片，請使用 JPG 或 PNG 檔案。') from exc
     return _tesseract_lines(pixels,1,1.0)
