@@ -261,7 +261,7 @@ if active == '官方法規查詢':
             with st.container(border=True):
                 st.markdown('**' + title + '**')
                 st.caption(note)
-                st.link_button('查看政府官方法規', official_url, key=f'law_link_{law_market}_{i}')
+                st.link_button('查看政府官方法規', official_url)
     else:
         st.warning('這個目的地尚無內建法規規則；請先確認主管機關及現行法規。')
     uploaded_laws = [v for v in idx.sources() if v['market'] == law_market]
