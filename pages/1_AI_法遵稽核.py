@@ -85,9 +85,10 @@ labels={f'{v["name"]} · {v["sha"][:10]} · {v["products"]} 個商品':v['sha']
 options=list(labels)
 with st.sidebar:
     current=st.selectbox('目前文件',options,key='audit_current_source')
-    linked=st.multiselect('關聯文件（最多 4 份）',options,
-            default=[current],max_selections=4,key='audit_related_sources',
-            help='只選確定是同一產品與供應鏈的文件。')
+    linked=st.multiselect('其他關聯文件（最多 3 份）',
+            [label for label in options if label != current],
+            default=[],max_selections=3,key='audit_related_sources',
+            help='目前文件自動納入；最多再加入三份確定屬於同一產品的文件。')
     selected_sha=labels[current]
     linked_shas={labels[label] for label in linked}|{selected_sha}
 
