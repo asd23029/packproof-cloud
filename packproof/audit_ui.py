@@ -1,0 +1,142 @@
+"""Integrated AI-assisted audit view; evidence and human review remain authoritative."""
+from __future__ import annotations
+from dataclasses import asdict
+from hashlib import sha256
+import json
+import streamlit as st
+from .audit_assistant import (
+    FIELD_NAMES, prepare_case, build_audit_prompt, validate_audit_result,
+    supplier_request, audit_memo_docx)
+from .cloud_ai import analyze_page
+from .cloud_backend import CloudError
+from .legal import CaseContext, evaluate
+from .markets import MARKETS, evaluate_market
+
+
+def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting):
+    st.subheader('AI 法遵稽核助手')
+    st.write('將規格文件的疑點整理成「待核對事項、原始證據、補件建議」，'
+             '協助完成供應鏈文件預審。')
+    st.caption('請先在側邊選單「關聯文件」勾選同一案件的型錄、規格書及測試文件。'
+               '相同 SKU 可能出自不同供應商；比對結果仍須人工確認。')
+    if product is None:
+        st.info('請先匯入文件並選擇一個商品 SKU。')
+        return
+    context=store.get_context(source_sha,product)
+    market=context.get('market','EU')
+    if market not in MARKETS: market='OTHER'
+    relevant=[]
+    for doc in case_analyses:
+        if doc.sha256==analysis.sha256:
+            relevant.append(analysis)
+        elif any(str(p.sku).upper()==str(product.sku).upper() for p in doc.products):
+            relevant.append(store.apply_corrections(doc))
+    if market=='EU':
+        allowed=set(CaseContext.__dataclass_fields__)
+        ctx=CaseContext(**{k:v for k,v in context.items() if k in allowed})
+        legal=evaluate(product,ctx)
+    else:
+        legal=evaluate_market(product,market,context)
+    try:
+        case=prepare_case(product,relevant,market,context,legal)
+    except ValueError as exc:
+        st.warning(str(exc));return
+    case_fp=case['fingerprint']
+    c1,c2,c3=st.columns(3)
+    c1.metric('關聯文件',len(case['documents']))
+    c2.metric('原文引句',len(case['evidence']))
+    c3.metric('系統預警',len(case['deterministic_issues']))
+    st.caption('目的市場：'+MARKETS[market]+'。以上數據由本地規則分析，不需 OpenAI API。')
+    with st.expander('檢查原文與跨文件疑點',expanded=True):
+        if case['deterministic_issues']:
+            for issue in case['deterministic_issues']:
+                st.markdown('**'+issue['title']+'**')
+                st.caption(issue['action'])
+        else:
+            st.success('未發現目前規則可識別的明顯矛盾；仍需人工抽查。')
+        if case['evidence']:
+            st.dataframe([{'證據 ID':r['id'],'文件':r['file'],
+                '頁碼':r['page'],'欄位':FIELD_NAMES.get(r['field'],r['field']),
+                '資料值':r['value'],'原文引句':r['quote']}
+                for r in case['evidence']],hide_index=True,use_container_width=True)
+        else:
+            st.warning('這個商品沒有可逐字核對的來源引句。AI 無法產生有來源的文件事實判斷。')
+        st.caption('來源引句存在性不等於欄位與商品的二維位置配對已完成驗證。')
+    st.markdown('### 使用 AI 產生可執行的稽核建議')
+    st.write('**交付內容：** 可追溯的風險摘要、逐項核對方式、供應商補件問題、Word 稽核紀錄。')
+    server_key=setting('OPENAI_API_KEY')
+    if server_key:
+        api_key=server_key
+        st.caption('網站已設定 OpenAI API 金鑰。')
+    else:
+        api_key=st.text_input('OpenAI API 金鑰',key='user_openai_api_key',
+            type='password',placeholder='sk-…',
+            help='僅保留於目前登入工作階段，登出即清除。').strip()
+        st.link_button('前往 OpenAI API 金鑰管理','https://platform.openai.com/api-keys')
+        st.caption('OpenAI API 與 ChatGPT 訂閱分開計費，請先設定使用預算。')
+    question=st.text_input('想釐清的稽核問題（可留空）',
+         placeholder='例如：同一產品的材質是否衝突？還需補哪些測試文件？',
+         key='audit_question')
+    request_fp=sha256((case_fp+'\0'+question.strip()).encode()).hexdigest()
+    consent=st.checkbox(
+         '我同意將選中 SKU 的欄位、相關原文引句、目的市場與預審清單傳送至 OpenAI。'
+         '不會上傳整份 PDF、其他商品或 API 金鑰。',key='audit_consent')
+    st.caption('每個帳號每日最多進行 10 次 AI 呼叫。')
+    if st.button('開始 AI 案件稽核',type='primary',
+                 disabled=not (api_key and consent),use_container_width=True):
+        try:
+            prompt=build_audit_prompt(case,question)
+            with st.spinner('正在整理文件疑點與補件清單…'):
+                store.consume_ai_credit()
+                raw=analyze_page(prompt,api_key,setting('OPENAI_MODEL') or 'gpt-4.1-mini')
+                checked=validate_audit_result(raw,case)
+            st.session_state['audit_result']=checked
+            st.session_state['audit_scope']=request_fp
+            st.success('已生成稽核建議。請核對原文，再決定是否採用。')
+            try:
+                store._activity(source_sha,product.sku,'AI_CASE_REVIEW',{
+                     'market':market,'documents':len(case['documents']),
+                     'source_quotes':len(case['evidence']),
+                     'findings':len(checked['findings'])})
+            except CloudError:
+                st.caption('稽核結果已產生，操作紀錄暫時無法寫入。')
+        except (CloudError,ValueError,RuntimeError,OSError) as exc:
+            st.error(str(exc))
+    current=(st.session_state.get('audit_scope')==request_fp)
+    result=st.session_state.get('audit_result') if current else None
+    if result:
+        st.markdown('### AI 稽核結果')
+        st.write(result['summary'] or 'AI 沒有產生可確認的摘要。')
+        if result['discarded_unverified']:
+            st.warning(f"已排除 {result['discarded_unverified']} 項無效或無法驗證引文的建議。")
+        lookup={v['id']:v for v in case['evidence']}
+        if not result['findings']:
+            st.warning('沒有找到引用有效來源的新增問題；請依照系統預警人工覆核。')
+        for n,item in enumerate(result['findings'],1):
+            with st.expander(f"{n}. {item['title']}｜{item['priority']}",expanded=n==1):
+                st.write(item['reason'])
+                for ref in item['evidence_ids']:
+                    source=lookup[ref]
+                    st.caption(f"{ref}｜{source['file']}｜第 {source['page']} 頁")
+                    st.code(source['quote'],language='text',wrap_lines=True)
+                if not item['evidence_ids']:
+                    st.caption('本項為待補證，不代表已經違反法規。')
+                st.write('**下一步：** '+item['next_step'])
+    else:
+        st.info('目前顯示的是規則型初步檢查；啟用 API 後可取得完整 AI 稽核建議。')
+    st.markdown('### 供應商補件函')
+    letter=st.text_area('可編輯後複製給供應商',value=supplier_request(case,result),
+        height=200,key='audit_supplier_'+request_fp+('_ai' if result else '_basic'))
+    if result:
+        st.download_button('下載稽核摘要與補件清單（Word）',
+            audit_memo_docx(case,result,letter),
+            file_name=f"{case['sku']}_{market}_audit_memo.docx",
+            mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            use_container_width=True)
+        archive={'sku':case['sku'],'market':market,
+                 'documents':case['documents'],'source_evidence':case['evidence'],
+                 'ai_audit':result}
+        st.download_button('下載 AI 稽核與來源紀錄（JSON）',
+            json.dumps(archive,ensure_ascii=False,indent=2).encode(),
+            file_name=f"{case['sku']}_{market}_audit.json",mime='application/json')
+    st.caption('AI 僅提出待人工覆核的建議，未逐條完成法律解釋或驗證供應商文件真實性。')
