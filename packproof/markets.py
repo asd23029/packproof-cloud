@@ -43,7 +43,7 @@ OFFICIAL_LAWS = {
     ),
     "KR": (
         ("자원의 절약과 재활용촉진에 관한 법률 — 국가법령정보센터", "https://law.go.kr/LSW/lsLinkCommonInfo.do?lsJoLnkSeq=1031842137", "包裝材質／方法與資源回收規定；須核對現行全文"),
-        ("資源回收與 EPR 政策 — 環境部", "https://m.me.go.kr/eng/web/index.do?menuId=466", "政策性說明，非完整法令全文"),
+        ("資源回收與 EPR 政策 — 環境部", "https://mcee.go.kr/eng/web/index.do?menuId=466", "政策性說明，非完整法令全文"),
     ),
     "UK": (
         ("Packaging EPR — GOV.UK", "https://www.gov.uk/government/collections/extended-producer-responsibility-for-packaging", "生產者責任、登錄及包裝數據申報"),
@@ -113,6 +113,7 @@ OFFICIAL_HOSTS = {
     "legislation.gov.uk", "www.legislation.gov.uk", "gov.uk", "www.gov.uk",
     "env.go.jp", "www.env.go.jp", "meti.go.jp", "www.meti.go.jp",
     "law.go.kr", "www.law.go.kr", "me.go.kr", "m.me.go.kr", "www.me.go.kr",
+    "mcee.go.kr", "www.mcee.go.kr",
     "calrecycle.ca.gov", "www2.calrecycle.ca.gov", "www.oregon.gov", "oregon.gov",
     "epa.gov", "www.epa.gov", "fda.gov", "www.fda.gov",
     "canada.ca", "www.canada.ca", "laws-lois.justice.gc.ca",
@@ -123,7 +124,7 @@ HOST_MARKETS = {
     "EU": {"eur-lex.europa.eu", "commission.europa.eu", "environment.ec.europa.eu"},
     "US": {"calrecycle.ca.gov", "www2.calrecycle.ca.gov", "www.oregon.gov", "oregon.gov", "epa.gov", "www.epa.gov", "fda.gov", "www.fda.gov"},
     "JP": {"env.go.jp", "www.env.go.jp", "meti.go.jp", "www.meti.go.jp"},
-    "KR": {"law.go.kr", "www.law.go.kr", "me.go.kr", "m.me.go.kr", "www.me.go.kr"},
+    "KR": {"law.go.kr", "www.law.go.kr", "me.go.kr", "m.me.go.kr", "www.me.go.kr", "mcee.go.kr", "www.mcee.go.kr"},
     "UK": {"legislation.gov.uk", "www.legislation.gov.uk", "gov.uk", "www.gov.uk"},
     "CA": {"canada.ca", "www.canada.ca", "laws-lois.justice.gc.ca"},
     "AU": {"dcceew.gov.au", "www.dcceew.gov.au", "legislation.gov.au", "www.legislation.gov.au"},
