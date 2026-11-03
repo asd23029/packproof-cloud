@@ -10,6 +10,7 @@ from .audit_assistant import (
 from .ai_providers import generate_json
 from .ai_settings import provider_controls
 from .cloud_backend import CloudError
+from .file_safety import safe_download_stem
 from .legal import CaseContext, evaluate
 from .markets import MARKETS, evaluate_market
 
@@ -122,7 +123,7 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
     if result:
         st.download_button('下載稽核摘要與補件清單（Word）',
             audit_memo_docx(case,result,letter),
-            file_name=f"{case['sku']}_{market}_audit_memo.docx",
+            file_name=f"{safe_download_stem(case['sku'])}_{market}_audit_memo.docx",
             mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
             width='stretch')
         archive={'sku':case['sku'],'market':market,
@@ -130,5 +131,5 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
                  'ai_audit':result}
         st.download_button('下載 AI 稽核與來源紀錄（JSON）',
             json.dumps(archive,ensure_ascii=False,indent=2).encode(),
-            file_name=f"{case['sku']}_{market}_audit.json",mime='application/json')
+            file_name=f"{safe_download_stem(case['sku'])}_{market}_audit.json",mime='application/json')
     st.caption('AI 僅提出待人工覆核的建議，未逐條完成法律解釋或驗證供應商文件真實性。')
