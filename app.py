@@ -140,6 +140,11 @@ def pdf_preview(blob: bytes, page_num: int, evidence=None):
             st.warning('原始頁碼不在此 PDF 內。')
             return
         scale = 1.6
+        rect = pdf[page_num-1].rect
+        if (rect.width <= 0 or rect.height <= 0
+                or rect.width * rect.height * scale * scale > 24_000_000):
+            st.warning('這一頁尺寸過大，已略過高解析度預覽。請在原始 PDF 中查看。')
+            return
         pix = pdf[page_num-1].get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
         img = Image.frombytes('RGB',(pix.width,pix.height),pix.samples)
         if evidence and evidence.x >= 0 and evidence.y >= 0:
