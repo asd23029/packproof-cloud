@@ -35,7 +35,7 @@ login=st.session_state.get('cloud_login')
 if not login:
     st.title('PackProof｜AI 法遵稽核助手')
     st.info('請先至 PackProof 首頁登入後，再開啟 AI 法遵稽核。')
-    st.page_link('app.py',label='返回首頁登入',icon='house')
+    st.page_link('app.py',label='返回首頁登入',icon='🏠')
     st.stop()
 
 if time.time()+60>=st.session_state.get('cloud_exp',0):
@@ -46,7 +46,7 @@ if time.time()+60>=st.session_state.get('cloud_exp',0):
     except (CloudError,KeyError):
         st.session_state.pop('cloud_login',None)
         st.warning('登入已過期，請返回首頁重新登入。')
-        st.page_link('app.py',label='返回首頁',icon='house')
+        st.page_link('app.py',label='返回首頁',icon='🏠')
         st.stop()
 
 user_id=login.get('user',{}).get('id','')
@@ -65,7 +65,7 @@ store=CloudCaseStore(url,key,login['access_token'],user_id)
 with st.sidebar:
     st.markdown('## PackProof AI')
     st.caption(login.get('user',{}).get('email','已登入'))
-    st.page_link('app.py',label='返回文件管理',icon='house')
+    st.page_link('app.py',label='返回文件管理',icon='🏠')
     st.divider()
 
 try:
@@ -77,7 +77,7 @@ except CloudError as exc:
 if not sources:
     st.title('AI 法遵稽核助手')
     st.info('尚未匯入文件。請先回到首頁上傳供應商型錄、規格書或測試報告。')
-    st.page_link('app.py',label='上傳文件',icon='upload')
+    st.page_link('app.py',label='上傳文件',icon='📤')
     st.stop()
 
 labels={f'{v["name"]} · {v["sha"][:10]} · {v["products"]} 個商品':v['sha']
@@ -103,7 +103,7 @@ except (CloudError,KeyError,ValueError) as exc:
 if not products:
     st.title('AI 法遵稽核助手')
     st.warning('這份文件未找到可辨識的商品編碼。請先回到「商品覆核」新增或確認商品。')
-    st.page_link('app.py',label='返回商品覆核',icon='file-search')
+    st.page_link('app.py',label='返回商品覆核',icon='🔍')
     st.stop()
 
 with st.sidebar:
