@@ -395,17 +395,26 @@ def analyze_upload(data: bytes, filename: str, use_ocr: bool = False) -> Analysi
         if extension == "csv":
             import pandas as pd
             try:
-                df = pd.read_csv(BytesIO(data), dtype=str, encoding="utf-8-sig").fillna("")
+                df = pd.read_csv(BytesIO(data), dtype=str, encoding="utf-8-sig", nrows=10000).fillna("")
             except UnicodeDecodeError:
-                df = pd.read_csv(BytesIO(data), dtype=str, encoding="cp950").fillna("")
+                df = pd.read_csv(BytesIO(data), dtype=str, encoding="cp950", nrows=10000).fillna("")
             return _from_rows(df.head(10000).to_dict("records"), filename, hash_)
         if extension == "xlsx":
             import pandas as pd
-            sheets = pd.read_excel(BytesIO(data), sheet_name=None, dtype=str)
+            # Avoid eagerly loading every row of a large workbook into RAM.
             rows = []
-            for name, df in sheets.items():
-                rows.extend(df.fillna("").head(10000).to_dict("records"))
-            return _from_rows(rows, filename, hash_)
+            with pd.ExcelFile(BytesIO(data)) as book:
+                if len(book.sheet_names) > 50:
+                    raise DocumentReadError("Excel 工作表超過 50 個，請拆分後匯入。")
+                for sheet in book.sheet_names:
+                    remaining = 10000 - len(rows)
+                    if remaining <= 0:
+                        break
+                    df = pd.read_excel(book, sheet_name=sheet, dtype=str, nrows=remaining)
+                    rows.extend(df.fillna("").to_dict("records"))
+            result = _from_rows(rows, filename, hash_)
+            result.warnings.append("Excel 一次最多擷取 10,000 筆表格資料；若資料較多，請拆分工作簿。")
+            return result
         if use_ocr:
             from .offline_ocr import ocr_image
             lines = ocr_image(data)
