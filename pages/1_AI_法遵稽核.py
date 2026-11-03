@@ -116,6 +116,6 @@ product=products[product_index]
 render_audit_ui(store,selected_sha,analysis,documents,product,setting)
 
 st.divider()
-if st.button('下一步：產生文件',type='primary',use_container_width=True):
+if st.button('下一步：產生文件',type='primary',width='stretch'):
     st.session_state['page']='產生文件'
     st.switch_page('app.py')
