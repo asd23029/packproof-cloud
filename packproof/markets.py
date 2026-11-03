@@ -110,24 +110,24 @@ RULES = {
 # the server, so no remote arbitrary URL/SSRF risk is introduced.
 OFFICIAL_HOSTS = {
     "eur-lex.europa.eu", "commission.europa.eu", "environment.ec.europa.eu",
-    "legislation.gov.uk", "gov.uk", "www.gov.uk",
+    "legislation.gov.uk", "www.legislation.gov.uk", "gov.uk", "www.gov.uk",
     "env.go.jp", "www.env.go.jp", "meti.go.jp", "www.meti.go.jp",
     "law.go.kr", "www.law.go.kr", "me.go.kr", "m.me.go.kr", "www.me.go.kr",
     "calrecycle.ca.gov", "www2.calrecycle.ca.gov", "www.oregon.gov", "oregon.gov",
     "epa.gov", "www.epa.gov", "fda.gov", "www.fda.gov",
     "canada.ca", "www.canada.ca", "laws-lois.justice.gc.ca",
     "dcceew.gov.au", "www.dcceew.gov.au", "legislation.gov.au", "www.legislation.gov.au",
-    "nea.gov.sg", "www.nea.gov.sg", "sso.agc.gov.sg",
+    "nea.gov.sg", "www.nea.gov.sg", "sso.agc.gov.sg", "www.sso.agc.gov.sg",
 }
 HOST_MARKETS = {
     "EU": {"eur-lex.europa.eu", "commission.europa.eu", "environment.ec.europa.eu"},
     "US": {"calrecycle.ca.gov", "www2.calrecycle.ca.gov", "www.oregon.gov", "oregon.gov", "epa.gov", "www.epa.gov", "fda.gov", "www.fda.gov"},
     "JP": {"env.go.jp", "www.env.go.jp", "meti.go.jp", "www.meti.go.jp"},
     "KR": {"law.go.kr", "www.law.go.kr", "me.go.kr", "m.me.go.kr", "www.me.go.kr"},
-    "UK": {"legislation.gov.uk", "gov.uk", "www.gov.uk"},
+    "UK": {"legislation.gov.uk", "www.legislation.gov.uk", "gov.uk", "www.gov.uk"},
     "CA": {"canada.ca", "www.canada.ca", "laws-lois.justice.gc.ca"},
     "AU": {"dcceew.gov.au", "www.dcceew.gov.au", "legislation.gov.au", "www.legislation.gov.au"},
-    "SG": {"nea.gov.sg", "www.nea.gov.sg", "sso.agc.gov.sg"},
+    "SG": {"nea.gov.sg", "www.nea.gov.sg", "sso.agc.gov.sg", "www.sso.agc.gov.sg"},
 }
 
 def market_from_url(url: str) -> str | None:
