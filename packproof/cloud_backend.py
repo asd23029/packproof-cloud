@@ -298,67 +298,100 @@ class CloudCaseStore:
         return sku
 
 
+
 class CloudLegalIndex:
-    """Persist per-user official EUR-Lex PDF text and evidence references in Postgres."""
-    def __init__(self,api:SupabaseAPI,user_id:str):
-        self.api,self.uid=api,user_id
+    """User-scoped PDF legal text search for verified government domains."""
 
-    def import_pdf(self,content:bytes,filename:str,official_url:str,revision:str)->dict:
-        from .legal import PPWR_URL
-        p=urlparse(official_url.strip())
-        if p.scheme!='https' or p.hostname not in {'eur-lex.europa.eu','commission.europa.eu'}:
-            raise ValueError('請提供歐盟官方法規來源網址。')
-        if not content.startswith(b'%PDF-') or len(content)>15*1024*1024:
-            raise ValueError('僅支援 15 MB 以下的官方 PDF。')
-        with pymupdf.open(stream=content,filetype='pdf') as pdf:
-            if len(pdf)<3:
-                raise ValueError('法規文件頁數不足。')
-            pages=[(i+1,page.get_text('text',sort=True)) for i,page in enumerate(pdf)]
-        alltext='\n'.join(t for _,t in pages).lower()
-        if ('european union' not in alltext[:30000] and 'europäische union' not in alltext[:30000]) or len(alltext)<4500:
-            raise ValueError('無法確認為含可搜尋文字的歐盟官方法規文件。')
-        if '32025R0040' in official_url and '2025/40' not in alltext:
-            raise ValueError('找不到對應的 PPWR 法規編號。')
-        digest=sha256(content).hexdigest()
-        # Avoid potentially unbounded inserts on a low-resource free database.
-        fragments=[]
-        for page,text in pages:
-            section=re.search(r'\b(?:Article|ANNEX)\s+(?:\d+|[IVX]+)',text,re.I)
-            for i in range(0,len(text),1500):
-                frag=text[i:i+1800]
-                if frag.strip():
-                    fragments.append({'user_id':self.uid,'source_sha':digest,
-                                      'page':page,'chunk_index':i//1500,
-                                      'section':section.group(0) if section else '條號未辨識',
-                                      'content':frag})
-        if len(fragments)>800:
-            raise ValueError('法規文件過長，請使用歐盟官方網頁連結。')
-        self.api.storage_upload(f'{self.uid}/laws/{digest}',content,'application/pdf')
-        self.api.upsert('pp_legal_sources',{'user_id':self.uid,'sha':digest,'title':Path(filename).name[:255],
-                        'official_url':official_url.strip(),'revision':revision[:150],
-                        'pages':len(pages)},'user_id,sha')
-        # Repeated import upserts all chunks to avoid stale indexing.
-        for i in range(0,len(fragments),75):
-            self.api.upsert('pp_legal_fragments',fragments[i:i+75],
+    def __init__(self, api: SupabaseAPI, user_id: str):
+        self.api, self.uid = api, user_id
+
+    def import_pdf(self, content: bytes, filename: str, official_url: str,
+                   revision: str, expected_market: str | None = None) -> dict:
+        from .markets import market_from_url
+        jurisdiction = market_from_url(official_url)
+        if jurisdiction is None:
+            raise ValueError('請使用系統已列入白名單的政府官方 HTTPS 網址。')
+        if expected_market and expected_market != jurisdiction:
+            raise ValueError('法規網址所屬國家與所選目的市場不一致。')
+        if not content.startswith(b'%PDF-') or len(content) > 15 * 1024 * 1024:
+            raise ValueError('僅支援 15 MB 以下、具有 PDF 檔頭的文件。')
+        try:
+            with pymupdf.open(stream=content, filetype='pdf') as pdf:
+                if not 1 <= len(pdf) <= 300:
+                    raise ValueError('法規文件頁數須介於 1–300 頁。')
+                pages = [(i + 1, page.get_text('text', sort=True)) for i, page in enumerate(pdf)]
+        except (pymupdf.FileDataError, pymupdf.FileNotFoundError) as exc:
+            raise ValueError('無法解析法規 PDF。') from exc
+        alltext = '\n'.join(t for _, t in pages).lower()
+        if len(alltext) < 700:
+            raise ValueError('PDF 沒有足夠的可搜尋文字，請上傳含文字層的官方文件。')
+        if jurisdiction == 'EU':
+            if 'european union' not in alltext[:30000] and 'europäische union' not in alltext[:30000]:
+                raise ValueError('無法辨識歐盟官方文件標記。')
+            if '32025R0040' in official_url and '2025/40' not in alltext:
+                raise ValueError('無法辨識對應的 PPWR 法規編號。')
+        digest = sha256(content).hexdigest()
+        fragments = []
+        for page, body in pages:
+            match = re.search(r'\b(?:Article|ANNEX|Section|Regulation|第\s*\d+\s*條)\s*(?:\d+|[IVX]+)?', body, re.I)
+            for i in range(0, len(body), 1500):
+                snippet = body[i:i + 1800]
+                if snippet.strip():
+                    fragments.append({
+                        'user_id': self.uid, 'source_sha': digest, 'page': page,
+                        'chunk_index': i // 1500,
+                        'section': match.group(0) if match else '法規段落未辨識',
+                        'content': snippet,
+                    })
+        if len(fragments) > 800:
+            raise ValueError('法規文件過長，請拆分 PDF 後匯入。')
+        self.api.storage_upload(f'{self.uid}/laws/{digest}', content, 'application/pdf')
+        self.api.upsert('pp_legal_sources', {
+            'user_id': self.uid, 'sha': digest,
+            'title': Path(filename).name[:255],
+            'official_url': official_url.strip(), 'revision': revision[:150],
+            'pages': len(pages),
+        }, 'user_id,sha')
+        for i in range(0, len(fragments), 75):
+            self.api.upsert('pp_legal_fragments', fragments[i:i + 75],
                             'user_id,source_sha,page,chunk_index')
-        return {'sha256':digest,'pages':len(pages),'fragments':len(fragments)}
+        return {'sha256': digest, 'pages': len(pages),
+                'fragments': len(fragments), 'market': jurisdiction}
 
-    def sources(self)->list[dict]:
-        rows=self.api.rows('pp_legal_sources',{'user_id':'eq.'+self.uid,
-              'select':'sha,title,official_url,revision,pages','order':'created_at.desc','limit':'50'})
-        return [{'sha':r['sha'],'title':r['title'],'url':r['official_url'],
-                 'revision':r['revision'],'pages':r['pages']} for r in rows]
+    def sources(self) -> list[dict]:
+        from .markets import market_from_url
+        rows = self.api.rows('pp_legal_sources', {
+            'user_id': 'eq.' + self.uid,
+            'select': 'sha,title,official_url,revision,pages',
+            'order': 'created_at.desc', 'limit': '50',
+        })
+        return [
+            {'sha': row['sha'], 'title': row['title'],
+             'url': row['official_url'], 'revision': row['revision'],
+             'pages': row['pages'],
+             'market': market_from_url(row['official_url']) or 'OTHER'}
+            for row in rows
+        ]
 
-    def search(self,query:str,limit:int=8)->list[dict]:
-        tokens=re.findall(r'[A-Za-z0-9]{2,}',query)
-        if not tokens: return []
-        # PostgREST parameter encoding handles spaces safely; only alphanumeric tokens used.
-        rows=self.api.rows('pp_legal_fragments',{'user_id':'eq.'+self.uid,
-              'content':'ilike.*'+tokens[0]+'*',
-              'select':'source_sha,page,section,content,pp_legal_sources(official_url,revision)',
-              'limit':str(min(30,max(limit,1)))})
-        return [{'sha':r['source_sha'],'page':r['page'],'section':r['section'],
-                 'quote':r['content'][:350],
-                 'url':(r.get('pp_legal_sources') or {}).get('official_url',''),
-                 'revision':(r.get('pp_legal_sources') or {}).get('revision','')}
-                for r in rows[:limit]]
+    def search(self, query: str, limit: int = 8, market: str | None = None) -> list[dict]:
+        tokens = re.findall(r'[A-Za-z0-9]{2,}', query)
+        if not tokens:
+            return []
+        source_ids = [row['sha'] for row in self.sources()
+                      if market is None or row['market'] == market]
+        if not source_ids:
+            return []
+        rows = self.api.rows('pp_legal_fragments', {
+            'user_id': 'eq.' + self.uid,
+            'source_sha': 'in.(' + ','.join(source_ids) + ')',
+            'content': 'ilike.*' + tokens[0] + '*',
+            'select': 'source_sha,page,section,content,pp_legal_sources(official_url,revision)',
+            'limit': str(min(50, max(limit, 1))),
+        })
+        return [
+            {'sha': row['source_sha'], 'page': row['page'],
+             'section': row['section'], 'quote': row['content'][:350],
+             'url': (row.get('pp_legal_sources') or {}).get('official_url', ''),
+             'revision': (row.get('pp_legal_sources') or {}).get('revision', '')}
+            for row in rows[:limit]
+        ]
