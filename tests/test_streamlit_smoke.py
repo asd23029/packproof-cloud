@@ -37,9 +37,12 @@ class FakeCaseStore:
     def apply_corrections(self,analysis):
         return analysis
     def get_context(self,sha,product):
-        return {"market":"JP","actor":"importer","subregion":"",
-                "target":"no","is_packaging":"yes","food_contact":"unknown",
-                "market_date":"2026-11-03","intended_use":"食品外帶容器"}
+        from dataclasses import asdict
+        from packproof.legal import CaseContext
+        return asdict(CaseContext(
+            market="JP", actor="importer", target="no", is_packaging="yes",
+            food_contact="unknown", market_date="2026-11-03",
+            intended_use="食品外帶容器"))
     def activity(self,sha):
         return []
     def get_bytes(self,sha):
