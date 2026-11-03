@@ -374,7 +374,7 @@ class CloudLegalIndex:
         ]
 
     def search(self, query: str, limit: int = 8, market: str | None = None) -> list[dict]:
-        tokens = re.findall(r'[^\\W_]{2,}', query, re.UNICODE)
+        tokens = re.findall(r'[^\W_]{2,}', query, re.UNICODE)
         if not tokens:
             return []
         source_ids = [row['sha'] for row in self.sources()
