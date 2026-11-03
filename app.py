@@ -14,7 +14,8 @@ import streamlit as st
 
 from packproof.cloud_backend import (CloudCaseStore, CloudLegalIndex, CloudError,
     sign_in,sign_up,refresh_login)
-from packproof.cloud_ai import analyze_page
+from packproof.ai_providers import generate_json
+from packproof.ai_settings import provider_controls
 from packproof.offline_engine import analyze_upload, DocumentReadError
 from packproof.offline_ocr import ocr_ready
 from packproof.engineering_quality import (
@@ -116,7 +117,7 @@ if not user_id:
 if st.session_state.get('_account_scope_user') != user_id:
     for state_key in tuple(st.session_state.keys()):
         if state_key in {'ai_proposals','ai_proposal_sha','ai_proposal_page',
-                         'user_openai_api_key', 'page','目前文件','關聯文件','商品／料號'} or state_key.startswith('ctx_'):
+                         'user_openai_api_key', 'page','目前文件','關聯文件','商品／料號'} or state_key.startswith(('ctx_', 'audit_', 'extract_', 'user_')):
             st.session_state.pop(state_key,None)
     st.session_state['_account_scope_user'] = user_id
 s=CloudCaseStore(url,key,session['access_token'],user_id)
@@ -525,23 +526,11 @@ if active == 'AI 輔助':
     st.subheader('AI 輔助辨識')
     st.write('AI 可協助找出商品欄位及原文依據。建議內容需要人工確認。')
     st.caption('每日每個帳號最多分析 10 次。')
-    server_api_key = setting('OPENAI_API_KEY')
-    if server_api_key:
-        st.success('AI 服務已由網站管理員設定。')
-        api_key = server_api_key
-    else:
-        st.info('請輸入 OpenAI API 金鑰以啟用本次登入的 AI 輔助辨識。')
-        api_key = st.text_input(
-            'OpenAI API Key（僅保留於目前登入工作階段）',
-            type='password', key='user_openai_api_key',
-            placeholder='sk-...', help='金鑰只由伺服器使用，不寫入資料庫或 GitHub。'
-        ).strip()
-        st.caption('可至 OpenAI API Platform 建立金鑰。ChatGPT 訂閱與 API 用量分開計費；不需要將金鑰提供給其他人。')
-        st.link_button('開啟 OpenAI API 金鑰管理', 'https://platform.openai.com/api-keys')
+    provider, model, api_key = provider_controls(setting, 'extract')
     if selected_product and analysis.filename.lower().endswith('.pdf'):
         page_text=analysis.pages.get(selected_product.page,'')
         st.caption(f'來源文件：{analysis.filename}，第 {selected_product.page} 頁')
-        consent=st.checkbox('我同意將目前這一頁的文字傳送至 OpenAI 進行分析。')
+        consent=st.checkbox('我同意將目前這一頁的文字傳送至選定的 AI 供應商進行分析。')
         if st.button('開始分析',type='primary',disabled=not bool(api_key) or not consent or not page_text):
             try:
                 with st.spinner('正在分析文件...'):
@@ -552,7 +541,7 @@ if active == 'AI 輔助':
                             '{"material":{"value":"...","quote":"原文逐字引句"}}}]}。'
                             '當多欄可能混淆時不要給出欄位。每個quote必須原文完全一致。'
                             f'允許商品編碼：{sorted(allowed)}。\n原文：\n{page_text[:14000]}')
-                    raw=analyze_page(prompt,api_key,setting('OPENAI_MODEL') or 'gpt-4.1-mini')
+                    raw=generate_json(prompt,provider,api_key,model)
                     proposals=verify_fields(_parse_model_json(raw),page_text,allowed)
                     st.session_state['ai_proposals']=proposals
                     st.session_state['ai_proposal_sha']=sha
@@ -568,7 +557,7 @@ if active == 'AI 輔助':
                 st.info('這些建議尚未修改原始資料。請到「商品覆核」核對並儲存。')
             else:
                 st.info('目前沒有找到足夠原文依據的補充資料。')
-        st.caption('只傳送目前頁面擷取的文字至 OpenAI，不會傳送整份原始 PDF。資料處理依 OpenAI API 服務條款與設定辦理。')
+        st.caption('只傳送目前頁面的擷取文字至選定的 AI 服務，不會傳送整份原始 PDF。請依供應商服務條款使用。')
     else:
         st.info('請先選擇已匯入的 PDF 商品文件。')
 
