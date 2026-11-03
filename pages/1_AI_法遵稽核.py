@@ -57,7 +57,7 @@ if not user_id:
 # When another account logs in within the same browser, clear all previous AI data.
 if st.session_state.get('_audit_user') != user_id:
     for item in tuple(st.session_state):
-        if item.startswith(('audit_', 'user_openai_api_key')):
+        if item.startswith(('audit_', 'extract_', 'user_')):
             st.session_state.pop(item,None)
     st.session_state['_audit_user']=user_id
 
