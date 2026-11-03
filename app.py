@@ -306,16 +306,18 @@ if active == '官方法規查詢':
 
 sources=s.list_sources()
 if not sources:
-    if active == '商品覆核': st.info('尚未匯入文件，請先新增文件。')
-    if active == '法規預審': st.info('尚無商品可查核。')
-    if active == '產生文件': st.info('尚無商品可輸出。')
-    if active == 'AI 輔助': st.info('尚未匯入文件，請先新增文件。')
-    if active == 'AI 輔助':
-    st.divider()
-    st.button('下一步：官方法規查詢（選用）',use_container_width=True,
-              on_click=navigate,args=('官方法規查詢',))
-
-if active == '操作紀錄': st.info('目前沒有操作紀錄。')
+    if active == '商品覆核':
+        st.info('尚未匯入文件，請先新增文件。')
+    elif active == '法規預審':
+        st.info('尚無商品可查核。')
+    elif active == '產生文件':
+        st.info('尚無商品可輸出。')
+    elif active == 'AI 輔助':
+        st.info('尚未匯入文件，請先新增文件。')
+    elif active == '操作紀錄':
+        st.info('目前沒有操作紀錄。')
+    st.button('前往匯入文件',type='primary',use_container_width=True,
+              on_click=navigate,args=('匯入文件',))
     st.stop()
 
 source_labels={f'{v["name"]} • {v["sha"][:10]} • {v["products"]} 筆':v['sha'] for v in sources}
@@ -593,6 +595,9 @@ if active == 'AI 輔助':
         st.caption('只傳送目前頁面的擷取文字至選定的 AI 服務，不會傳送整份原始 PDF。請依供應商服務條款使用。')
     else:
         st.info('請先選擇已匯入的 PDF 商品文件。')
+    st.divider()
+    st.button('下一步：官方法規查詢（選用）',use_container_width=True,
+              on_click=navigate,args=('官方法規查詢',))
 
 if active == '操作紀錄':
     st.subheader('來源與稽核軌跡')
