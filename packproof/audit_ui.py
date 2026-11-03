@@ -7,7 +7,8 @@ import streamlit as st
 from .audit_assistant import (
     FIELD_NAMES, prepare_case, build_audit_prompt, validate_audit_result,
     supplier_request, audit_memo_docx)
-from .cloud_ai import analyze_page
+from .ai_providers import generate_json
+from .ai_settings import provider_controls
 from .cloud_backend import CloudError
 from .legal import CaseContext, evaluate
 from .markets import MARKETS, evaluate_market
@@ -46,7 +47,7 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
     c1.metric('關聯文件',len(case['documents']))
     c2.metric('原文引句',len(case['evidence']))
     c3.metric('系統預警',len(case['deterministic_issues']))
-    st.caption('目的市場：'+MARKETS[market]+'。以上數據由本地規則分析，不需 OpenAI API。')
+    st.caption('目的市場：'+MARKETS[market]+'。以上數據由本地規則分析，不需要 AI API。')
     with st.expander('檢查原文與跨文件疑點',expanded=True):
         if case['deterministic_issues']:
             for issue in case['deterministic_issues']:
@@ -64,22 +65,13 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
         st.caption('來源引句存在性不等於欄位與商品的二維位置配對已完成驗證。')
     st.markdown('### 使用 AI 產生可執行的稽核建議')
     st.write('**交付內容：** 可追溯的風險摘要、逐項核對方式、供應商補件問題、Word 稽核紀錄。')
-    server_key=setting('OPENAI_API_KEY')
-    if server_key:
-        api_key=server_key
-        st.caption('網站已設定 OpenAI API 金鑰。')
-    else:
-        api_key=st.text_input('OpenAI API 金鑰',key='user_openai_api_key',
-            type='password',placeholder='sk-…',
-            help='僅保留於目前登入工作階段，登出即清除。').strip()
-        st.link_button('前往 OpenAI API 金鑰管理','https://platform.openai.com/api-keys')
-        st.caption('OpenAI API 與 ChatGPT 訂閱分開計費，請先設定使用預算。')
+    provider, model, api_key = provider_controls(setting, 'audit')
     question=st.text_input('想釐清的稽核問題（可留空）',
          placeholder='例如：同一產品的材質是否衝突？還需補哪些測試文件？',
          key='audit_question')
-    request_fp=sha256((case_fp+'\0'+question.strip()).encode()).hexdigest()
+    request_fp=sha256((case_fp+'\0'+question.strip()+'\0'+provider+'\0'+model).encode()).hexdigest()
     consent=st.checkbox(
-         '我同意將選中 SKU 的欄位、相關原文引句、目的市場與預審清單傳送至 OpenAI。'
+         '我同意將選中 SKU 的欄位、相關原文引句、目的市場與預審清單傳送至所選 AI 供應商。'
          '不會上傳整份 PDF、其他商品或 API 金鑰。',key='audit_consent')
     st.caption('每個帳號每日最多進行 10 次 AI 呼叫。')
     if st.button('開始 AI 案件稽核',type='primary',
@@ -88,14 +80,14 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
             prompt=build_audit_prompt(case,question)
             with st.spinner('正在整理文件疑點與補件清單…'):
                 store.consume_ai_credit()
-                raw=analyze_page(prompt,api_key,setting('OPENAI_MODEL') or 'gpt-4.1-mini')
+                raw=generate_json(prompt,provider,api_key,model)
                 checked=validate_audit_result(raw,case)
             st.session_state['audit_result']=checked
             st.session_state['audit_scope']=request_fp
             st.success('已生成稽核建議。請核對原文，再決定是否採用。')
             try:
                 store._activity(source_sha,product.sku,'AI_CASE_REVIEW',{
-                     'market':market,'documents':len(case['documents']),
+                     'market':market,'provider':provider,'model':model,'documents':len(case['documents']),
                      'source_quotes':len(case['evidence']),
                      'findings':len(checked['findings'])})
             except CloudError:
@@ -123,7 +115,7 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
                     st.caption('本項為待補證，不代表已經違反法規。')
                 st.write('**下一步：** '+item['next_step'])
     else:
-        st.info('目前顯示的是規則型初步檢查；啟用 API 後可取得完整 AI 稽核建議。')
+        st.info('目前顯示的是規則型初步檢查；選擇 AI 供應商並設定 API 金鑰後可產生進一步建議。')
     st.markdown('### 供應商補件函')
     letter=st.text_area('可編輯後複製給供應商',value=supplier_request(case,result),
         height=200,key='audit_supplier_'+request_fp+('_ai' if result else '_basic'))
