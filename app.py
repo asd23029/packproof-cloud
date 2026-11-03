@@ -61,7 +61,7 @@ def auth_screen(url: str, key: str) -> None:
         with st.form('login_form'):
             email=st.text_input('電子郵件',placeholder='name@example.com')
             password=st.text_input('密碼',type='password')
-            submitted=st.form_submit_button('登入',type='primary',use_container_width=True)
+            submitted=st.form_submit_button('登入',type='primary',width='stretch')
         if submitted:
             try:
                 user=sign_in(url,key,email.strip(),password)
@@ -73,7 +73,7 @@ def auth_screen(url: str, key: str) -> None:
         with st.form('signup_form'):
             email=st.text_input('電子郵件',key='register_email')
             password=st.text_input('設定密碼（至少 8 碼）',type='password',key='register_pass')
-            submitted=st.form_submit_button('建立帳號',use_container_width=True)
+            submitted=st.form_submit_button('建立帳號',width='stretch')
         if submitted:
             if len(password)<8: st.warning('密碼至少需要 8 碼。')
             else:
@@ -154,7 +154,7 @@ def pdf_preview(blob: bytes, page_num: int, evidence=None):
             d.rectangle((max(0,x-7),max(0,y-5),min(img.width,x+115),min(img.height,y+24)),
                         outline='#E74C3C',width=3)
         st.image(img,caption=f'原始 PDF 第 {page_num} 頁（紅框為候選引文附近位置）',
-                 use_container_width=True)
+                 width='stretch')
 
 
 def navigate(page: str) -> None:
@@ -166,7 +166,7 @@ with st.sidebar:
     st.markdown('## 📦 PackProof')
     st.caption('文件合規管理')
     st.caption(session.get('user',{}).get('email','已登入'))
-    if st.button('登出',use_container_width=True):
+    if st.button('登出',width='stretch'):
         st.session_state.clear()
         st.rerun()
     st.divider()
@@ -192,28 +192,28 @@ if active == '總覽':
     with c1:
         st.markdown('**1. 匯入文件**')
         st.caption('上傳 PDF、Word、Excel、圖片或型錄。')
-        st.button('開始匯入',type='primary',use_container_width=True,
+        st.button('開始匯入',type='primary',width='stretch',
                   on_click=navigate,args=('匯入文件',))
     with c2:
         st.markdown('**2. 商品覆核**')
         st.caption('檢查辨識資訊與文件來源。')
-        st.button('前往商品覆核',disabled=not existing_sources,use_container_width=True,
+        st.button('前往商品覆核',disabled=not existing_sources,width='stretch',
                   on_click=navigate,args=('商品覆核',))
     c3,c4=st.columns(2)
     with c3:
         st.markdown('**3. 法規預審**')
         st.caption('選擇出口國家並確認適用情境。')
-        st.button('前往法規預審',disabled=not existing_sources,use_container_width=True,
+        st.button('前往法規預審',disabled=not existing_sources,width='stretch',
                   on_click=navigate,args=('法規預審',))
     with c4:
         st.markdown('**4. 產生文件**')
         st.caption('取得目的國中英文預審報告。')
-        st.button('前往產生文件',disabled=not existing_sources,use_container_width=True,
+        st.button('前往產生文件',disabled=not existing_sources,width='stretch',
                   on_click=navigate,args=('產生文件',))
     st.page_link('pages/1_AI_法遵稽核.py',label='AI 法遵稽核助手（延伸工具）',icon='🔎')
     if existing_sources:
         st.markdown('### 最近文件')
-        st.dataframe([{'檔案':x['name'],'商品數':x['products']} for x in existing_sources[:10]],hide_index=True,use_container_width=True)
+        st.dataframe([{'檔案':x['name'],'商品數':x['products']} for x in existing_sources[:10]],hide_index=True,width='stretch')
     st.stop()
 
 if active == '匯入文件':
@@ -250,7 +250,7 @@ if active == '匯入文件':
     if current_sources:
         st.metric('已匯入文件', len(current_sources))
         st.divider()
-        st.button('下一步：商品覆核',type='primary',use_container_width=True,
+        st.button('下一步：商品覆核',type='primary',width='stretch',
                   on_click=navigate,args=('商品覆核',))
 
 
@@ -275,7 +275,7 @@ if active == '官方法規查詢':
     if uploaded_laws:
         st.dataframe([{'文件': v['title'], '頁數':v['pages'], '版本':v['revision'],
                        '官方來源':v['url']} for v in uploaded_laws],
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, width='stretch')
     with st.expander('上傳政府官方法規 PDF 並建立全文索引'):
         with st.form('legal_pdf_import_' + law_market):
             pdf = st.file_uploader('官方法規 PDF（15MB 以下、含文字層）', type=['pdf'],
@@ -305,7 +305,7 @@ if active == '官方法規查詢':
                 if hit['url']:
                     st.link_button('查看官方法規來源', hit['url'])
     st.divider()
-    st.button('下一步：操作紀錄',use_container_width=True,
+    st.button('下一步：操作紀錄',width='stretch',
               on_click=navigate,args=('操作紀錄',))
     st.stop()
 
@@ -321,7 +321,7 @@ if not sources:
         st.info('尚未匯入文件，請先新增文件。')
     elif active == '操作紀錄':
         st.info('目前沒有操作紀錄。')
-    st.button('前往匯入文件',type='primary',use_container_width=True,
+    st.button('前往匯入文件',type='primary',width='stretch',
               on_click=navigate,args=('匯入文件',))
     st.stop()
 
@@ -378,7 +378,7 @@ if active == '商品覆核':
                                         '規格':op.dimensions,'重量':op.weight,'頁碼':op.page})
         if related:
             with st.expander('同一案件／同料號：其他文件的證據（不自動合併）'):
-                st.dataframe(related,hide_index=True,use_container_width=True)
+                st.dataframe(related,hide_index=True,width='stretch')
                 st.caption('相同料號不代表同一企業或同一產品版本；請手動確認後再進行修正。')
         if p.notes:
             with st.expander('辨識風險及人工修改註記'):
@@ -392,7 +392,7 @@ if active == '商品覆核':
                 rows.append({'欄位':label,'辨識值':getattr(p,key,''),
                              '引文':ev.quote if ev else '人工修正或尚無直接引文',
                              '頁碼':ev.page if ev else p.page})
-            st.dataframe(rows,hide_index=True,use_container_width=True,
+            st.dataframe(rows,hide_index=True,width='stretch',
                          column_config={'引文':st.column_config.TextColumn(width='large')})
             st.markdown('#### 修正不確定欄位')
             st.caption('修改後將保留原始文件與操作紀錄。')
@@ -429,7 +429,7 @@ if active == '商品覆核':
 
 if active == '商品覆核':
     st.divider()
-    st.button('下一步：法規預審',type='primary',use_container_width=True,
+    st.button('下一步：法規預審',type='primary',width='stretch',
               disabled=not bool(selected_product),
               on_click=navigate,args=('法規預審',))
 
@@ -517,7 +517,7 @@ if active == '法規預審':
         st.caption('官方全文查詢可在「官方法規查詢」使用；已上傳原文供參考，系統尚未逐條自動完成法律解釋。')
         st.page_link('pages/1_AI_法遵稽核.py',label='延伸：AI 文件稽核與補件建議',icon='🔎')
     st.divider()
-    st.button('下一步：產生文件',type='primary',use_container_width=True,
+    st.button('下一步：產生文件',type='primary',width='stretch',
               disabled=not context_saved,
               on_click=navigate,args=('產生文件',))
 
@@ -565,7 +565,7 @@ if active == '產生文件':
                 st.error(f'無法產生文件：{exc}')
     st.divider()
     st.page_link('pages/1_AI_法遵稽核.py',label='延伸：AI 法遵稽核助手',icon='🔎')
-    st.button('下一步：官方法規查詢（選用）',use_container_width=True,
+    st.button('下一步：官方法規查詢（選用）',width='stretch',
               on_click=navigate,args=('官方法規查詢',))
 
 if active == 'AI 輔助':
@@ -607,12 +607,12 @@ if active == 'AI 輔助':
     else:
         st.info('請先選擇已匯入的 PDF 商品文件。')
     st.divider()
-    st.button('下一步：官方法規查詢（選用）',use_container_width=True,
+    st.button('下一步：官方法規查詢（選用）',width='stretch',
               on_click=navigate,args=('官方法規查詢',))
 
 if active == '操作紀錄':
     st.subheader('來源與稽核軌跡')
-    st.dataframe(s.list_sources(),hide_index=True,use_container_width=True)
+    st.dataframe(s.list_sources(),hide_index=True,width='stretch')
     st.caption('每位使用者只能查看自己的檔案及變更紀錄')
     st.download_button('下載原始文件',s.get_bytes(sha),file_name=analysis.filename,
                        mime='application/octet-stream')
@@ -626,7 +626,7 @@ if active == '操作紀錄':
                 st.rerun()
             except (CloudError,ValueError) as exc: st.error(str(exc))
     acts=s.activity(sha)
-    if acts: st.dataframe(acts,hide_index=True,use_container_width=True)
+    if acts: st.dataframe(acts,hide_index=True,width='stretch')
     else: st.info('這份文件尚無人工覆核／情境調整紀錄。')
     if st.button('檢查來源引句完整性'):
         issues=verify_evidence([base_analysis])
@@ -635,4 +635,4 @@ if active == '操作紀錄':
 
 if active == '操作紀錄':
     st.divider()
-    st.button('返回總覽',use_container_width=True,on_click=navigate,args=('總覽',))
+    st.button('返回總覽',width='stretch',on_click=navigate,args=('總覽',))
