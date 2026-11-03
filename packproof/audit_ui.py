@@ -59,7 +59,7 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
             st.dataframe([{'證據 ID':r['id'],'文件':r['file'],
                 '頁碼':r['page'],'欄位':FIELD_NAMES.get(r['field'],r['field']),
                 '資料值':r['value'],'原文引句':r['quote']}
-                for r in case['evidence']],hide_index=True,use_container_width=True)
+                for r in case['evidence']],hide_index=True,width='stretch')
         else:
             st.warning('這個商品沒有可逐字核對的來源引句。AI 無法產生有來源的文件事實判斷。')
         st.caption('來源引句存在性不等於欄位與商品的二維位置配對已完成驗證。')
@@ -75,7 +75,7 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
          '不會上傳整份 PDF、其他商品或 API 金鑰。',key='audit_consent')
     st.caption('每個帳號每日最多進行 10 次 AI 呼叫。')
     if st.button('開始 AI 案件稽核',type='primary',
-                 disabled=not (api_key and consent),use_container_width=True):
+                 disabled=not (api_key and consent),width='stretch'):
         try:
             prompt=build_audit_prompt(case,question)
             with st.spinner('正在整理文件疑點與補件清單…'):
@@ -124,7 +124,7 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
             audit_memo_docx(case,result,letter),
             file_name=f"{case['sku']}_{market}_audit_memo.docx",
             mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            use_container_width=True)
+            width='stretch')
         archive={'sku':case['sku'],'market':market,
                  'documents':case['documents'],'source_evidence':case['evidence'],
                  'ai_audit':result}
