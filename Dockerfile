@@ -7,7 +7,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 # Verify all market rules and Word output before replacing the running service.
 RUN python -m pip install --no-cache-dir pytest && \
-    python -m compileall -q app.py packproof scripts && \
+    python -m compileall -q app.py packproof scripts pages && \
     python -m pytest -q tests && \
     python -m pip uninstall -y pytest
 RUN useradd --create-home --uid 10001 appuser && chown -R appuser:appuser /app
