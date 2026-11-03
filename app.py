@@ -165,7 +165,8 @@ with st.sidebar:
         st.session_state.clear()
         st.rerun()
     st.divider()
-    active = st.radio('功能選單', ['總覽','匯入文件','商品覆核','法規預審','官方法規','產生文件','AI 輔助','操作紀錄'], label_visibility='collapsed',key='page')
+    st.caption('主要流程：匯入文件 → 商品覆核 → 法規預審 → 產生文件')
+    active = st.radio('功能選單', ['總覽','匯入文件','商品覆核','法規預審','產生文件','AI 輔助','官方法規查詢','操作紀錄'], label_visibility='collapsed',key='page')
     st.divider()
     st.caption('文件存放於私人雲端空間')
 st.title(active)
@@ -181,23 +182,30 @@ if active == '總覽':
     b.metric('商品',sum(v['products'] for v in existing_sources))
     c.metric('儲存位置','私人雲端')
     st.markdown('### 工作流程')
-    st.write('匯入規格書或型錄、確認商品資料、完成法規預審，即可產生中英文文件。')
-    a,b,c=st.columns(3)
-    with a:
+    st.caption('每一步操作完成後，點選頁面下方「下一步」即可直接切換。')
+    c1,c2=st.columns(2)
+    with c1:
         st.markdown('**1. 匯入文件**')
-        st.caption('新增 PDF、Word、Excel 或圖片。')
-        st.button('新增文件', type='primary', use_container_width=True,
-                  on_click=navigate, args=('匯入文件',))
-    with b:
-        st.markdown('**2. 覆核商品**')
-        st.caption('對照來源確認商品資訊。')
-        st.button('查看商品', disabled=not existing_sources, use_container_width=True,
-                  on_click=navigate, args=('商品覆核',))
-    with c:
-        st.markdown('**3. 產生報告**')
-        st.caption('匯出繁體中文及英文 Word。')
-        st.button('查看匯出', disabled=not existing_sources, use_container_width=True,
-                  on_click=navigate, args=('產生文件',))
+        st.caption('上傳 PDF、Word、Excel、圖片或型錄。')
+        st.button('開始匯入',type='primary',use_container_width=True,
+                  on_click=navigate,args=('匯入文件',))
+    with c2:
+        st.markdown('**2. 商品覆核**')
+        st.caption('檢查辨識資訊與文件來源。')
+        st.button('前往商品覆核',disabled=not existing_sources,use_container_width=True,
+                  on_click=navigate,args=('商品覆核',))
+    c3,c4=st.columns(2)
+    with c3:
+        st.markdown('**3. 法規預審**')
+        st.caption('選擇出口國家並確認適用情境。')
+        st.button('前往法規預審',disabled=not existing_sources,use_container_width=True,
+                  on_click=navigate,args=('法規預審',))
+    with c4:
+        st.markdown('**4. 產生文件**')
+        st.caption('取得目的國中英文預審報告。')
+        st.button('前往產生文件',disabled=not existing_sources,use_container_width=True,
+                  on_click=navigate,args=('產生文件',))
+    st.page_link('pages/1_AI_法遵稽核.py',label='AI 法遵稽核助手（延伸工具）',icon='🔎')
     if existing_sources:
         st.markdown('### 最近文件')
         st.dataframe([{'檔案':x['name'],'商品數':x['products']} for x in existing_sources[:10]],hide_index=True,use_container_width=True)
@@ -236,9 +244,12 @@ if active == '匯入文件':
     current_sources=s.list_sources()
     if current_sources:
         st.metric('已匯入文件', len(current_sources))
+        st.divider()
+        st.button('下一步：商品覆核',type='primary',use_container_width=True,
+                  on_click=navigate,args=('商品覆核',))
 
 
-if active == '官方法規':
+if active == '官方法規查詢':
     st.subheader('常見出口市場｜官方法規資料庫')
     st.write('已內建各市場的政府官方法規連結與預審清單。可另上傳官方 PDF 建立個人全文索引。')
     st.caption('內建連結並非系統已逐條解讀的法規全文；申報門檻、版本及地域適用性仍需核對。')
@@ -288,6 +299,9 @@ if active == '官方法規':
                 st.caption(hit['quote'])
                 if hit['url']:
                     st.link_button('查看官方法規來源', hit['url'])
+    st.divider()
+    st.button('下一步：操作紀錄',use_container_width=True,
+              on_click=navigate,args=('操作紀錄',))
     st.stop()
 
 sources=s.list_sources()
@@ -296,7 +310,12 @@ if not sources:
     if active == '法規預審': st.info('尚無商品可查核。')
     if active == '產生文件': st.info('尚無商品可輸出。')
     if active == 'AI 輔助': st.info('尚未匯入文件，請先新增文件。')
-    if active == '操作紀錄': st.info('目前沒有操作紀錄。')
+    if active == 'AI 輔助':
+    st.divider()
+    st.button('下一步：官方法規查詢（選用）',use_container_width=True,
+              on_click=navigate,args=('官方法規查詢',))
+
+if active == '操作紀錄': st.info('目前沒有操作紀錄。')
     st.stop()
 
 source_labels={f'{v["name"]} • {v["sha"][:10]} • {v["products"]} 筆':v['sha'] for v in sources}
@@ -400,6 +419,12 @@ if active == '商品覆核':
             st.warning('偵測到來源核對問題：請先覆核下列項目，可能限制文件輸出。')
             st.dataframe([asdict(x) for x in relevant],hide_index=True)
 
+if active == '商品覆核':
+    st.divider()
+    st.button('下一步：法規預審',type='primary',use_container_width=True,
+              disabled=not bool(selected_product),
+              on_click=navigate,args=('法規預審',))
+
 if active == '法規預審':
     st.subheader('目的市場與法規適用性評估')
     if not selected_product:
@@ -413,8 +438,7 @@ if active == '法規預審':
             index=available.index(initial_market) if initial_market in available else 0,
             format_func=lambda value: MARKETS[value],
             key=f'ctx_{sha}_{p.sku}_{p.page}_market')
-        if market != 'EU':
-            st.info('將依選定國家使用不同的包裝法規預審清單；不套用 EU PPWR 的符合性聲明格式。')
+        st.caption('目前選擇：'+MARKETS[market])
         def choice(field_key, label, options):
             names = {'unknown':'尚未確認','yes':'是','no':'否'}
             current = existing.get(field_key,'unknown')
@@ -429,7 +453,7 @@ if active == '法規預審':
                     target = choice('target', '是否將商品提供至歐盟', ['unknown','yes','no'])
                 else:
                     target = 'no'
-                    st.caption('本次為非歐盟目的地。')
+                    st.caption('依目的市場進行查核')
             with c2:
                 packaging = choice('is_packaging','是否屬於包裝材料／容器',
                                    ['unknown','yes','no'])
@@ -477,7 +501,12 @@ if active == '法規預審':
             st.write('**' + title + '**')
             st.caption(note)
             st.link_button('前往官方來源',official_url)
-        st.caption('新增 PDF 與查詢原文請至側邊選單「官方法規」；已上傳的法規作為來源參考，並未被自動逐條判讀。')
+        st.caption('官方全文查詢可在「官方法規查詢」使用；已上傳原文供參考，系統尚未逐條自動完成法律解釋。')
+        st.page_link('pages/1_AI_法遵稽核.py',label='延伸：AI 文件稽核與補件建議',icon='🔎')
+    st.divider()
+    st.button('下一步：產生文件',type='primary',use_container_width=True,
+              disabled=not bool(selected_product) or not bool(s.get_context(sha,selected_product)),
+              on_click=navigate,args=('產生文件',))
 
 if active == '產生文件':
     st.subheader('產生目的國中英文預審底稿')
@@ -521,6 +550,10 @@ if active == '產生文件':
                     file_name=f'{p.sku}_{tag}_documents.zip',mime='application/zip')
             except (ValueError, RuntimeError, CloudError, OSError) as exc:
                 st.error(f'無法產生文件：{exc}')
+    st.divider()
+    st.page_link('pages/1_AI_法遵稽核.py',label='延伸：AI 法遵稽核助手',icon='🔎')
+    st.button('下一步：官方法規查詢（選用）',use_container_width=True,
+              on_click=navigate,args=('官方法規查詢',))
 
 if active == 'AI 輔助':
     st.subheader('AI 輔助辨識')
@@ -583,3 +616,7 @@ if active == '操作紀錄':
         issues=verify_evidence([base_analysis])
         if issues: st.dataframe([asdict(i) for i in issues],hide_index=True)
         else: st.success('檔案引用、原文引句存在性檢查通過（不代表多欄商品配對準確）。')
+
+if active == '操作紀錄':
+    st.divider()
+    st.button('返回總覽',use_container_width=True,on_click=navigate,args=('總覽',))
