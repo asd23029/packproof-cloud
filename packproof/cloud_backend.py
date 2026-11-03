@@ -309,9 +309,25 @@ class CloudLegalIndex:
                    revision: str, expected_market: str | None = None) -> dict:
         from .markets import market_from_url
         jurisdiction = market_from_url(official_url)
-        if jurisdiction is None:
-            raise ValueError('請使用系統已列入白名單的政府官方 HTTPS 網址。')
-        if expected_market and expected_market != jurisdiction:
+        if expected_market == 'OTHER':
+            if jurisdiction is not None:
+                raise ValueError('這份法規來源屬於已支援市場，請切換至對應國家上傳。')
+            # A user-provided custom-country URL is only a reference, NOT
+            # a verified government source. No server-side URL fetch occurs.
+            parsed = urlparse(official_url.strip())
+            try:
+                valid = (parsed.scheme == 'https' and bool(parsed.hostname)
+                         and '.' in parsed.hostname and not parsed.username
+                         and not parsed.password and parsed.port in (None, 443)
+                         and parsed.hostname.lower() not in ('localhost', 'local'))
+            except ValueError:
+                valid = False
+            if not valid:
+                raise ValueError('自訂國家的文件來源必須使用有效的 HTTPS 網址。')
+            jurisdiction = 'OTHER'
+        elif jurisdiction is None:
+            raise ValueError('此市場只接受系統列入白名單的政府官方 HTTPS 網址。')
+        elif expected_market and expected_market != jurisdiction:
             raise ValueError('法規網址所屬國家與所選目的市場不一致。')
         if not content.startswith(b'%PDF-') or len(content) > 15 * 1024 * 1024:
             raise ValueError('僅支援 15 MB 以下、具有 PDF 檔頭的文件。')
