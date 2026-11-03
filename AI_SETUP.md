@@ -1,25 +1,36 @@
-# PackProof AI 設定
+# PackProof｜AI 多供應商設定與操作
 
-## 方法 A：在網站輸入自己的 API Key
-1. 登入 PackProof Cloud，前往「AI 輔助」。
-2. 在密碼輸入框貼上自己建立的 OpenAI API Key。
-3. 選取已匯入的 PDF 商品，閱讀資料傳輸說明並勾選同意。
-4. 點擊「開始分析」，查看附原文引句的候選資料並進行人工覆核。
+## 支援的 AI 供應商
 
-金鑰只保留於當次 Streamlit 工作階段的記憶體中，不寫入 Supabase、程式碼或 GitHub。登出將清空工作階段。建議在 OpenAI Platform 為金鑰設定專案、使用額度及適當的權限。
+- OpenAI（預設 GPT-4.1 mini） — https://platform.openai.com/api-keys
+- Google Gemini（預設 Gemini 3.8 Flash） — https://aistudio.google.com/apikey
+- Anthropic Claude（預設 Claude Haiku 5.5） — https://platform.claude.com/settings/keys
 
-## 方法 B：Render 管理員一次設定
-1. 開啟 Render Dashboard → packproof-cloud → Environment。
-2. 增加 `OPENAI_API_KEY`，值為你自己建立的 API Key；這是私密環境變數，不可提交到 GitHub。
-3. 儲存並重新部署；網站會優先使用 Render 上的金鑰，無須使用者另外輸入。
+以上模型名稱與可用性以各供應商實際帳戶權限為準。系統也提供自訂模型 ID 欄位。
 
-OpenAI 金鑰建立：https://platform.openai.com/api-keys
-OpenAI API 用量：https://platform.openai.com/usage
+## 網站使用者自行啟用
 
-## 範圍與限制
-- AI 僅在已登入使用者手動勾選同意並按下「開始分析」時呼叫。
-- 傳送選中 PDF 頁面的擷取文字，不會直接上傳整份原始 PDF。
-- AI 回傳欄位必須附能在本頁文字中逐字對應的引句；不保證準確，需人工覆核。
-- 每帳號每天最多 10 次，另有全站使用額度限制。
-- API 服務與 ChatGPT 訂閱獨立計費。建立 API Key 可能需要開通 API 帳務；請先設定花費上限。
-- 未持有 API 金鑰時，OCR、規則預審和 Word 輸出仍可使用。
+1. 登入 PackProof Cloud，匯入產品文件。
+2. 依畫面上的「下一步」完成商品覆核、目的市場法規預審與報告。
+3. 開啟「AI 法遵稽核」頁面，勾選同一案件的關聯文件及商品 SKU。
+4. 從下拉式選單選擇 OpenAI、Gemini 或 Claude，再選擇模型。
+5. 輸入相應供應商的 API Key；勾選資料傳輸同意後點擊「開始 AI 案件稽核」。
+6. 依原文證據檢視疑點，取得供應商補件函及 Word 稽核摘要。
+7. AI 稽核頁面下方「下一步：產生文件」可直接切回報告頁面。
+
+金鑰僅在當次 Streamlit 工作階段使用，不會寫入 GitHub、Supabase 或稽核底稿；登出會清除。不同供應商 API 獨立計費，請自行設定預算與額度。
+
+## 管理員可在 Render 設定環境變數
+
+- `OPENAI_API_KEY` / `OPENAI_MODEL`
+- `GEMINI_API_KEY` / `GEMINI_MODEL`
+- `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL`
+
+若管理員未設定某供應商的金鑰，使用者仍能在登入工作階段自行輸入；有管理員金鑰時也能切換使用自己的金鑰。金鑰不要貼在訊息或提交到 GitHub。
+
+## 產品與法遵限制
+
+- 規則型跨文件比對不需要 AI Key。
+- AI 只會在使用者同意並按下分析時傳送選定案件 SKU 的必要欄位、引用文字、法規預審清單；不會直接上傳整份原始 PDF。
+- AI 結論都需人工覆核；缺少證據不等於違規。
+- 模擬 API 測試可以驗證串接格式，但不能證明實際帳號金鑰權限或模型執行成功。
