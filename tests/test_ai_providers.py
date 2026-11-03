@@ -22,7 +22,10 @@ def test_api_provider_payload(provider, data):
         assert endpoint.startswith('https://')
         assert 'do-not-log-test-key' not in endpoint
         assert kwargs['allow_redirects'] is False
-        assert kwargs['json']['model'] == PROVIDERS[provider]['models'][0]
+        if provider == 'gemini':
+            assert '/models/' + PROVIDERS[provider]['models'][0] + ':generateContent' in endpoint
+        else:
+            assert kwargs['json']['model'] == PROVIDERS[provider]['models'][0]
         if provider=='openai':
             assert endpoint=='https://api.openai.com/v1/chat/completions'
             assert kwargs['headers']['Authorization']=='Bearer do-not-log-test-key'
