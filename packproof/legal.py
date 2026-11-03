@@ -36,6 +36,9 @@ class CaseContext:
     market_date: str = ''
     actor: str = ''
     intended_use: str = ''
+    market: str = 'EU'
+    subregion: str = ''
+    custom_market: str = ''
 
 
 @dataclass(frozen=True)
