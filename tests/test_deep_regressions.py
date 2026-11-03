@@ -1,0 +1,123 @@
+"""Regression tests for upload safety, country-flow integrity, and AI evidence."""
+from dataclasses import asdict
+from io import BytesIO
+from unittest.mock import Mock, patch
+import json
+import pymupdf
+import pytest
+from openpyxl import Workbook
+
+from packproof.offline_engine import (
+    Analysis, Evidence, Product, DocumentReadError,
+    analyze_pdf, analyze_upload, MAX_OCR_PAGES_PER_DOCUMENT)
+from packproof.offline_ocr import ocr_image, ocr_pdf_page
+from packproof.audit_assistant import prepare_case, validate_audit_result
+
+
+def test_large_pdf_raster_is_rejected_before_allocating_pixmap():
+    fake=Mock()
+    fake.rect.width=12000
+    fake.rect.height=16000
+    with pytest.raises(DocumentReadError,match="尺寸過大"):
+        ocr_pdf_page(fake,1)
+    fake.get_pixmap.assert_not_called()
+
+
+def test_compressed_image_with_giant_dimensions_stopped_before_decode():
+    with patch('PIL.Image.open') as opener:
+        opener.return_value.size=(12000,12000)
+        with pytest.raises(DocumentReadError,match="解析度過大"):
+            ocr_image(b"FAKE")
+        opener.return_value.convert.assert_not_called()
+
+
+def test_pdf_scanned_page_processing_is_bounded():
+    pdf=pymupdf.open()
+    for _ in range(MAX_OCR_PAGES_PER_DOCUMENT + 3):
+        pdf.new_page(width=595,height=842)
+    blob=pdf.tobytes()
+    pdf.close()
+    with patch("packproof.offline_ocr.ocr_pdf_page",return_value=[]) as processor:
+        result=analyze_pdf(blob,"scan.pdf",use_ocr=True)
+    assert processor.call_count==MAX_OCR_PAGES_PER_DOCUMENT
+    assert len(result.pages)==MAX_OCR_PAGES_PER_DOCUMENT+3
+    assert any("尚未 OCR" in warning for warning in result.warnings)
+
+
+def test_excel_sheet_limit_enforced():
+    wb=Workbook()
+    for index in range(50):
+        wb.create_sheet("sheet"+str(index))
+    stream=BytesIO()
+    wb.save(stream)
+    with pytest.raises(DocumentReadError,match="超過 50"):
+        analyze_upload(stream.getvalue(),"many.xlsx")
+
+
+def test_csv_reader_does_not_parse_unbounded_rows():
+    content=("sku,name\n" + "\n".join(f"SKU{n},Item {n}" for n in range(10030))).encode()
+    result=analyze_upload(content,"big.csv")
+    assert len(result.products)==10000
+
+
+def _paired_documents():
+    a=Product(sku="SKU1",name="Cup",material="PP",source="a.pdf",page=1)
+    a.fields['material']=Evidence('a.pdf',1,'材質：PP')
+    b=Product(sku="SKU1",name="Cup",material="PET",source="b.pdf",page=1)
+    b.fields['material']=Evidence('b.pdf',1,'材質：PET')
+    a_doc=Analysis('a.pdf','a'*64,1,[a],[],{1:'材質：PP'})
+    b_doc=Analysis('b.pdf','b'*64,1,[b],[],{1:'材質：PET'})
+    return a,[a_doc,b_doc]
+
+
+def test_ai_conflict_must_reference_both_different_values():
+    product,docs=_paired_documents()
+    case=prepare_case(product,docs,"JP")
+    result=validate_audit_result(json.dumps({
+        "summary":"待人工查核","findings":[
+            {"title":"單一資料不足以支持衝突","type":"conflict",
+             "evidence_ids":["E1"],"next_step":"核對"},
+            {"title":"材質存在不一致","type":"conflict",
+             "evidence_ids":["E1","E2"],"next_step":"請供應商確認版本"}]
+    },ensure_ascii=False),case)
+    assert len(result['findings'])==1
+    assert result['findings'][0]['evidence_ids']==["E1","E2"]
+    assert result['discarded_unverified']==1
+
+
+def test_ai_claiming_formal_legal_clearance_is_suppressed():
+    product,docs=_paired_documents()
+    case=prepare_case(product,docs,"JP")
+    result=validate_audit_result(json.dumps({
+        "summary":"本商品已符合全部法規。",
+        "findings":[
+            {"title":"完全合規","type":"review","evidence_ids":["E1"],
+             "next_step":"無需覆核"}
+        ],
+        "supplier_questions":[]
+    },ensure_ascii=False),case)
+    assert len(result['findings'])==0
+    assert '已隱藏' in result['summary']
+
+
+def test_country_next_button_stays_disabled_until_context_saved():
+    from test_streamlit_smoke import FakeCaseStore, FakeLegalIndex, app_test
+    with patch("packproof.cloud_backend.CloudCaseStore",FakeCaseStore), \
+         patch("packproof.cloud_backend.CloudLegalIndex",FakeLegalIndex):
+        at=app_test("法規預審").run()
+        assert not at.exception
+        nxt=[b for b in at.button if b.label=="下一步：產生文件"]
+        assert len(nxt)==1 and not nxt[0].disabled
+        selectors=[x for x in at.selectbox if x.label=="出口目的市場"]
+        assert len(selectors)==1
+        selectors[0].select("US").run()
+        assert not at.exception
+        nxt=[b for b in at.button if b.label=="下一步：產生文件"]
+        assert nxt[0].disabled
+
+
+def test_ai_related_document_cap_visible_in_source():
+    from pathlib import Path
+    page=(Path(__file__).resolve().parents[1]/"pages"/"1_AI_法遵稽核.py").read_text()
+    assert "max_selections=3" in page
+    assert "linked_shas={labels[label] for label in linked}|{selected_sha}" in page
