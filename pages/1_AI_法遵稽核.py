@@ -1,0 +1,115 @@
+"""Separate, case-centered AI review page in PackProof Cloud."""
+from __future__ import annotations
+from pathlib import Path
+import os
+import sys
+import time
+
+import streamlit as st
+
+ROOT=Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0,str(ROOT))
+
+from packproof.cloud_backend import CloudCaseStore, CloudError, refresh_login
+from packproof.audit_ui import render_audit_ui
+
+st.set_page_config(page_title='PackProof｜AI 法遵稽核助手',page_icon='🔎',
+                   layout='wide',initial_sidebar_state='expanded')
+
+
+def setting(key):
+    val=os.environ.get(key,'')
+    if val:return val
+    try:return str(st.secrets.get(key,'') or '')
+    except (FileNotFoundError,KeyError):return ''
+
+
+url=setting('SUPABASE_URL')
+key=setting('SUPABASE_ANON_KEY')
+if not url or not key:
+    st.error('服務資料庫尚未設定完成。')
+    st.stop()
+
+login=st.session_state.get('cloud_login')
+if not login:
+    st.title('PackProof｜AI 法遵稽核助手')
+    st.info('請先至 PackProof 首頁登入後，再開啟 AI 法遵稽核。')
+    st.page_link('app.py',label='返回首頁登入',icon='house')
+    st.stop()
+
+if time.time()+60>=st.session_state.get('cloud_exp',0):
+    try:
+        login=refresh_login(url,key,login['refresh_token'])
+        st.session_state['cloud_login']=login
+        st.session_state['cloud_exp']=time.time()+int(login.get('expires_in',3600))
+    except (CloudError,KeyError):
+        st.session_state.pop('cloud_login',None)
+        st.warning('登入已過期，請返回首頁重新登入。')
+        st.page_link('app.py',label='返回首頁',icon='house')
+        st.stop()
+
+user_id=login.get('user',{}).get('id','')
+if not user_id:
+    st.error('無法驗證登入身分。')
+    st.stop()
+
+# When another account logs in within the same browser, clear all previous AI data.
+if st.session_state.get('_audit_user') != user_id:
+    for item in tuple(st.session_state):
+        if item.startswith(('audit_', 'user_openai_api_key')):
+            st.session_state.pop(item,None)
+    st.session_state['_audit_user']=user_id
+
+store=CloudCaseStore(url,key,login['access_token'],user_id)
+with st.sidebar:
+    st.markdown('## PackProof AI')
+    st.caption(login.get('user',{}).get('email','已登入'))
+    st.page_link('app.py',label='返回文件管理',icon='house')
+    st.divider()
+
+try:
+    sources=store.list_sources()
+except CloudError as exc:
+    st.error(str(exc))
+    st.stop()
+
+if not sources:
+    st.title('AI 法遵稽核助手')
+    st.info('尚未匯入文件。請先回到首頁上傳供應商型錄、規格書或測試報告。')
+    st.page_link('app.py',label='上傳文件',icon='upload')
+    st.stop()
+
+labels={f'{v["name"]} · {v["sha"][:10]} · {v["products"]} 個商品':v['sha']
+        for v in sources}
+options=list(labels)
+with st.sidebar:
+    current=st.selectbox('目前文件',options,key='audit_current_source')
+    linked=st.multiselect('關聯文件（最多 4 份）',options,
+            default=[current],max_selections=4,key='audit_related_sources',
+            help='只選確定是同一產品與供應鏈的文件。')
+    selected_sha=labels[current]
+    linked_shas={labels[label] for label in linked}|{selected_sha}
+
+try:
+    documents=[store.get_analysis(source_hash) for source_hash in sorted(linked_shas)]
+    selected=next(doc for doc in documents if doc.sha256==selected_sha)
+    analysis=store.apply_corrections(selected)
+    products=analysis.products
+except (CloudError,KeyError,ValueError) as exc:
+    st.error('文件資料讀取失敗：'+str(exc))
+    st.stop()
+
+if not products:
+    st.title('AI 法遵稽核助手')
+    st.warning('這份文件未找到可辨識的商品編碼。請先回到「商品覆核」新增或確認商品。')
+    st.page_link('app.py',label='返回商品覆核',icon='file-search')
+    st.stop()
+
+with st.sidebar:
+    product_index=st.selectbox('要稽核的商品',range(len(products)),
+        format_func=lambda i:f'{products[i].sku}｜{products[i].name[:23]}',
+        key='audit_selected_product')
+product=products[product_index]
+
+render_audit_ui(store,selected_sha,analysis,documents,product,setting)
