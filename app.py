@@ -22,6 +22,7 @@ from packproof.engineering_quality import (
 )
 from packproof.legal import CaseContext, evaluate
 from packproof.official_docs import two_language_documents
+from packproof.markets import MARKETS, OFFICIAL_LAWS, evaluate_market, market_documents
 from packproof.local_model import verify_fields, _parse_model_json, LocalModelError
 
 ROOT = Path(__file__).resolve().parent
@@ -122,11 +123,12 @@ s=CloudCaseStore(url,key,session['access_token'],user_id)
 idx=CloudLegalIndex(s.api,s.user_id)
 
 
-def download_zip(zh_bytes: bytes, en_bytes: bytes, sku: str) -> bytes:
+def download_zip(zh_bytes: bytes, en_bytes: bytes, sku: str, market: str = 'EU') -> bytes:
     stream = BytesIO()
+    marker = 'PPWR_AnnexVII-VIII' if market == 'EU' else f'{market}_pre_review'
     with zipfile.ZipFile(stream, 'w',zipfile.ZIP_DEFLATED) as z:
-        z.writestr(f'{sku}_PPWR_AnnexVII-VIII_zh-TW.docx', zh_bytes)
-        z.writestr(f'{sku}_PPWR_AnnexVII-VIII_EN.docx', en_bytes)
+        z.writestr(f'{sku}_{marker}_zh-TW.docx', zh_bytes)
+        z.writestr(f'{sku}_{marker}_EN.docx', en_bytes)
     return stream.getvalue()
 
 
@@ -162,11 +164,11 @@ with st.sidebar:
         st.session_state.clear()
         st.rerun()
     st.divider()
-    active = st.radio('功能選單', ['總覽','匯入文件','商品覆核','法規預審','產生文件','AI 輔助','操作紀錄'], label_visibility='collapsed',key='page')
+    active = st.radio('功能選單', ['總覽','匯入文件','商品覆核','法規預審','官方法規','產生文件','AI 輔助','操作紀錄'], label_visibility='collapsed',key='page')
     st.divider()
     st.caption('文件存放於私人雲端空間')
 st.title(active)
-st.caption('包裝文件與歐盟 PPWR 預審')
+st.caption('供應鏈包裝文件辨識與多國法規預審')
 try:
     existing_sources = s.list_sources()
 except CloudError as exc:
@@ -233,6 +235,59 @@ if active == '匯入文件':
     current_sources=s.list_sources()
     if current_sources:
         st.metric('已匯入文件', len(current_sources))
+
+
+if active == '官方法規':
+    st.subheader('常見出口市場｜官方法規資料庫')
+    st.write('已內建各市場的政府官方法規連結與預審清單。可另上傳官方 PDF 建立個人全文索引。')
+    st.caption('內建連結並非系統已逐條解讀的法規全文；申報門檻、版本及地域適用性仍需核對。')
+    law_market = st.selectbox('選擇目的市場', list(MARKETS),
+                              format_func=lambda v: MARKETS[v], key='law_library_market')
+    refs = OFFICIAL_LAWS.get(law_market, ())
+    if refs:
+        for i, (title, official_url, note) in enumerate(refs):
+            with st.container(border=True):
+                st.markdown('**' + title + '**')
+                st.caption(note)
+                st.link_button('查看政府官方法規', official_url, key=f'law_link_{law_market}_{i}')
+    else:
+        st.warning('這個目的地尚無內建法規規則；請先確認主管機關及現行法規。')
+    uploaded_laws = [v for v in idx.sources() if v['market'] == law_market]
+    st.markdown('#### 已建立的私人法規全文索引')
+    st.caption(f'這個市場已匯入 {len(uploaded_laws)} 份 PDF；不同使用者的資料彼此隔離。')
+    if uploaded_laws:
+        st.dataframe([{'文件': v['title'], '頁數':v['pages'], '版本':v['revision'],
+                       '官方來源':v['url']} for v in uploaded_laws],
+                     hide_index=True, use_container_width=True)
+    with st.expander('上傳政府官方法規 PDF 並建立全文索引'):
+        with st.form('legal_pdf_import_' + law_market):
+            pdf = st.file_uploader('官方法規 PDF（15MB 以下、含文字層）', type=['pdf'],
+                                   key='legal_pdf_' + law_market)
+            law_url = st.text_input('PDF 對應的政府官方網址（必填）',
+                                    placeholder='https:// 政府網站的實際文件來源')
+            revision = st.text_input('法規版次或取得日期', value='')
+            submitted = st.form_submit_button('匯入此市場的法規全文', type='primary')
+        if submitted:
+            if pdf is None or not law_url.strip() or not revision.strip():
+                st.error('請選擇 PDF，填寫實際的政府官方來源網址與版本／取得日期。')
+            else:
+                try:
+                    result = idx.import_pdf(pdf.getvalue(), pdf.name, law_url.strip(), revision.strip(),
+                        expected_market=law_market if law_market != 'OTHER' else None)
+                    st.success(f"已匯入 {result['pages']} 頁，建立 {result['fragments']} 個文字索引段落。")
+                    st.caption('僅確認網址屬於政府網站白名單，尚未自動證實上傳 PDF 與該網址內容完全相同。')
+                except (ValueError, RuntimeError, CloudError, OSError) as exc:
+                    st.error(str(exc))
+    if uploaded_laws:
+        st.markdown('#### 搜尋已上傳的法規全文')
+        query = st.text_input('條號或關鍵字（目前選擇的市場）', key='law_query_' + law_market)
+        if query.strip():
+            for hit in idx.search(query, market=law_market):
+                st.write(f'**{hit["section"]}｜第 {hit["page"]} 頁**')
+                st.caption(hit['quote'])
+                if hit['url']:
+                    st.link_button('查看官方法規來源', hit['url'])
+    st.stop()
 
 sources=s.list_sources()
 if not sources:
@@ -345,94 +400,125 @@ if active == '商品覆核':
             st.dataframe([asdict(x) for x in relevant],hide_index=True)
 
 if active == '法規預審':
-    st.subheader('法規適用性評估')
+    st.subheader('目的市場與法規適用性評估')
     if not selected_product:
         st.warning('目前無可選商品。')
     else:
-        p=selected_product
-        existing=s.get_context(sha,p)
-        def choice(key,label,options):
-            vals={'unknown':'尚未確認','yes':'是','no':'否'}
-            current=existing.get(key,'unknown')
+        p = selected_product
+        existing = s.get_context(sha, p)
+        available = list(MARKETS)
+        initial_market = existing.get('market', 'EU')
+        market = st.selectbox('出口目的市場', available,
+            index=available.index(initial_market) if initial_market in available else 0,
+            format_func=lambda value: MARKETS[value],
+            key=f'ctx_{sha}_{p.sku}_{p.page}_market')
+        if market != 'EU':
+            st.info('將依選定國家使用不同的包裝法規預審清單；不套用 EU PPWR 的符合性聲明格式。')
+        def choice(field_key, label, options):
+            names = {'unknown':'尚未確認','yes':'是','no':'否'}
+            current = existing.get(field_key,'unknown')
             return st.selectbox(label, options,
                 index=options.index(current) if current in options else 0,
-                format_func=lambda x:vals[x], key=f'ctx_{sha}_{p.sku}_{p.page}_{key}')
+                format_func=lambda value: names[value],
+                key=f'ctx_{sha}_{p.sku}_{p.page}_{field_key}')
         with st.form('market_form'):
-            c1,c2,c3=st.columns(3)
-            with c1: target=choice('target','是否將商品提供至歐盟',['unknown','yes','no'])
-            with c2: packaging=choice('is_packaging','是否為 PPWR 意義的包裝',['unknown','yes','no'])
-            with c3: food_contact=choice('food_contact','是否接觸食品',['unknown','yes','no'])
-            eu_state=st.text_input('目的會員國',value=existing.get('eu_state',''),placeholder='例如 Germany')
-            mdate=st.text_input('預計進入歐盟市場日期',value=existing.get('market_date',''),placeholder='YYYY-MM-DD')
-            actor=st.text_input('企業在交易中的角色',value=existing.get('actor',''),placeholder='例如：臺灣供應商／歐盟進口商')
-            intended=st.text_area('客戶實際用途與填裝／銷售方式',value=existing.get('intended_use',''))
-            saved=st.form_submit_button('保存情境並重新評估',type='primary')
-        ctx=CaseContext(target=target,is_packaging=packaging,
-                        food_contact=food_contact,eu_state=eu_state,
-                        market_date=mdate,actor=actor,intended_use=intended)
+            c1,c2,c3 = st.columns(3)
+            with c1:
+                if market == 'EU':
+                    target = choice('target', '是否將商品提供至歐盟', ['unknown','yes','no'])
+                else:
+                    target = 'no'
+                    st.caption('本次為非歐盟目的地。')
+            with c2:
+                packaging = choice('is_packaging','是否屬於包裝材料／容器',
+                                   ['unknown','yes','no'])
+            with c3:
+                food_contact = choice('food_contact','是否接觸食品',
+                                      ['unknown','yes','no'])
+            eu_state = st.text_input('歐盟目的會員國',value=existing.get('eu_state','')) if market == 'EU' else ''
+            subregion = st.text_input('州／省／領地（如有適用）',
+                value=existing.get('subregion',''),
+                placeholder='例如 California、Ontario、Victoria') if market in ('US','CA','AU') else ''
+            custom_market = st.text_input('其他國家／地區名稱',
+                value=existing.get('custom_market','')) if market == 'OTHER' else ''
+            mdate = st.text_input('預計上市／供應日期',
+                value=existing.get('market_date',''),placeholder='YYYY-MM-DD')
+            actor = st.text_input('供應鏈角色／當地責任主體',
+                value=existing.get('actor',''),placeholder='例如：台灣供應商、目的國進口商')
+            intended = st.text_area('商品實際用途與包裝供應方式',
+                value=existing.get('intended_use',''))
+            saved = st.form_submit_button('儲存情境並重新評估',type='primary')
+        ctx = CaseContext(target=target, is_packaging=packaging,
+                          food_contact=food_contact,eu_state=eu_state,
+                          market_date=mdate,actor=actor,intended_use=intended,
+                          market=market,subregion=subregion,custom_market=custom_market)
         if saved:
-            s.save_context(sha,p,asdict(ctx))
-            st.success('已記錄到稽核軌跡。')
-        findings=evaluate(p,ctx)
-        t1,t2=st.columns([3,1])
-        with t1: st.write(f'共 {len(findings)} 項，包含文件事實與條件式法規查核。')
-        with t2: st.download_button('下載 JSON 查核紀錄',
-                  json.dumps([x.asdict() for x in findings],ensure_ascii=False,indent=2).encode('utf-8'),
-                  file_name=f'{p.sku}_legal_review.json',mime='application/json')
+            try:
+                s.save_context(sha,p,asdict(ctx))
+                st.success('已儲存目的市場與查核情境。')
+            except (ValueError, CloudError) as exc:
+                st.error(str(exc))
+        findings = evaluate(p,ctx) if market == 'EU' else evaluate_market(p,market,asdict(ctx))
+        st.write(f'目前市場：{MARKETS[market]}；查核項目：{len(findings)}。')
+        st.download_button('下載 JSON 查核紀錄',
+            json.dumps([f.asdict() for f in findings],ensure_ascii=False,indent=2).encode('utf-8'),
+            file_name=f'{p.sku}_{market}_legal_review.json',mime='application/json')
         for f in findings:
-            with st.expander(f'{f.code}｜{f.subject}｜{f.status}', expanded=f.code in ['SCOPE','CLASSIFY']):
-                st.write(f'**證據：** {f.evidence or "尚無"}')
-                st.write(f'**判斷：** {f.conclusion}')
+            with st.expander(f'{f.code}｜{f.subject}｜{f.status}',expanded=f.code in ['SCOPE','CLASSIFY']):
+                st.write(f'**資料證據：** {f.evidence or "尚無"}')
+                st.write(f'**預審結果：** {f.conclusion}')
                 st.write(f'**下一步：** {f.action}')
-                st.caption(f'{f.law}｜{f.law_version}')
-                st.link_button('查看官方法規原文',f.legal_url)
-        st.markdown('### 官方法規全文檢索')
-        
-        current=idx.sources()
-        st.write(f'已儲存官方文件：{len(current)} 份')
-        with st.expander('新增官方法規 PDF'):
-            pdf=st.file_uploader('歐盟官方 PDF 原文',type='pdf',key='law_pdf')
-            url=st.text_input('EUR-Lex 官方 PDF 來源網址',
-                              value='https://eur-lex.europa.eu/legal-content/EN/TXT/PDF/?uri=CELEX:32025R0040')
-            revision=st.text_input('法規版本／取得日期',value='OJ publication / verify current version')
-            if st.button('建立法規全文索引',disabled=pdf is None):
-                try: st.success('已建立索引：'+str(idx.import_pdf(pdf.getvalue(),pdf.name,url,revision)))
-                except (ValueError,RuntimeError,CloudError) as exc: st.error(str(exc))
-        if current:
-            query=st.text_input('搜尋官方原文（英文條號／關鍵字）',value='Article 39 conformity')
-            for hit in idx.search(query):
-                st.write(f'**{hit["section"]}／p.{hit["page"]}** — {hit["revision"]}')
-                st.caption(hit['quote'][:350])
-                st.link_button('開啟法規原文',hit['url'])
+                st.caption(f.law + '｜' + getattr(f,'law_version','版本與時點待核對'))
+                if f.legal_url:
+                    st.link_button('查看官方法規', f.legal_url)
+        st.markdown('#### 對應市場官方法規')
+        for title,official_url,note in OFFICIAL_LAWS.get(market,()):
+            st.write('**' + title + '**')
+            st.caption(note)
+            st.link_button('前往官方來源',official_url)
+        st.caption('新增 PDF 與查詢原文請至側邊選單「官方法規」；已上傳的法規作為來源參考，並未被自動逐條判讀。')
 
 if active == '產生文件':
-    st.subheader('產生中英文文件')
+    st.subheader('產生目的國中英文預審底稿')
     if not selected_product:
         st.warning('尚無可輸出商品。')
     else:
-        p=selected_product
-        st.caption('待確認的資料將以紅字顯示，請在提交前完成核對。')
-        blockers=export_blockers(case_analyses,base_analysis.products[chosen_idx])
+        p = selected_product
+        context = s.get_context(sha,p)
+        market = context.get('market','EU')
+        if market not in MARKETS:
+            market = 'OTHER'
+        st.write(f'目前目的市場：**{MARKETS[market]}**')
+        st.caption('待確認資料以紅字標記；輸出為預審工作底稿，不等同主管機關核准或正式法規符合性聲明。')
+        st.caption('更改市場請先到「法規預審」選擇目的國並儲存。')
+        blockers = export_blockers(case_analyses,base_analysis.products[chosen_idx])
         if blockers:
-            st.error('文件內容有待確認的差異，請先至商品覆核處理。')
-            st.dataframe([asdict(x) for x in blockers],hide_index=True)
+            st.error('來源存在尚未處理的重大證據問題，請先到商品覆核確認。')
+            st.dataframe([asdict(entry) for entry in blockers],hide_index=True)
         else:
-            # Corrected fields without direct supporting evidence must not appear verified in black.
             from copy import deepcopy
-            report_product=deepcopy(p)
+            report_product = deepcopy(p)
             for fld in FIELDS:
                 if any(note.startswith(f'{fld}：') and '人工修正' in note for note in p.notes):
-                    val=getattr(report_product,fld,'')
-                    setattr(report_product,fld,f'[人工修正待佐證] {val}' if val else '[待確認]')
+                    value = getattr(report_product,fld,'')
+                    setattr(report_product,fld,f'[人工修正待佐證] {value}' if value else '[待確認]')
             try:
-                zh,en=two_language_documents(report_product,analysis)
-                st.download_button('下載繁體中文 Word',zh,file_name=f'{p.sku}_PPWR_zh-TW.docx',
-                                   mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-                st.download_button('Download English Word',en,file_name=f'{p.sku}_PPWR_EN.docx',
-                                   mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-                st.download_button('下載中英雙語 ZIP',download_zip(zh,en,p.sku),
-                                   file_name=f'{p.sku}_PPWR_documents.zip',mime='application/zip')
-            except (ValueError,RuntimeError) as exc:
+                if market == 'EU':
+                    zh,en = two_language_documents(report_product,analysis)
+                else:
+                    imported = [row for row in idx.sources() if row['market'] == market]
+                    zh,en = market_documents(report_product,analysis,market,context,imported)
+                tag = 'PPWR' if market == 'EU' else market + '_pre_review'
+                st.download_button('下載繁體中文 Word',zh,
+                    file_name=f'{p.sku}_{tag}_zh-TW.docx',
+                    mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+                st.download_button('Download English Word',en,
+                    file_name=f'{p.sku}_{tag}_EN.docx',
+                    mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+                st.download_button('下載中英雙語 ZIP',
+                    download_zip(zh,en,p.sku,market),
+                    file_name=f'{p.sku}_{tag}_documents.zip',mime='application/zip')
+            except (ValueError, RuntimeError, CloudError, OSError) as exc:
                 st.error(f'無法產生文件：{exc}')
 
 if active == 'AI 輔助':
