@@ -5,6 +5,7 @@ from datetime import date
 from hashlib import sha256
 from io import BytesIO
 import json
+import re
 from docx import Document
 from docx.shared import RGBColor
 
@@ -124,7 +125,13 @@ def validate_audit_result(raw: str, case: dict) -> dict:
         raise ValueError('AI 回傳格式無法解析，請重新分析。') from exc
     if not isinstance(obj,dict):
         raise ValueError('AI 回傳的格式不正確。')
-    ids={v['id'] for v in case['evidence']}
+    evidence_by_id={v['id']:v for v in case['evidence']}
+    ids=set(evidence_by_id)
+    actual_conflict_fields={i['field'] for i in case['deterministic_issues']
+                            if i['code']=='POTENTIAL_CONFLICT'}
+    unsafe_claim=re.compile(
+        r'(?i)(?:完全合規|已符合(?:全部)?法規|確定(?:合規|違法)|證實(?:合規|違法)|'
+        r'無需(?:覆核|查核)|fully compliant|certified compliant|definitively illegal)')
     valid=[]; seen=set()
     proposed=obj.get('findings',[])
     if not isinstance(proposed,list): proposed=[]
@@ -140,10 +147,20 @@ def validate_audit_result(raw: str, case: dict) -> dict:
         if item['type']=='missing' and not any(
                 i['code']=='MISSING_EVIDENCE' for i in case['deterministic_issues']):
             continue
+        if item['type']=='conflict':
+            cited=[evidence_by_id[r] for r in refs]
+            # A material conflict needs at least two distinct cited values of
+            # the same field, actually flagged by the deterministic checker.
+            if (len(cited)<2 or len({e['field'] for e in cited})!=1
+                    or cited[0]['field'] not in actual_conflict_fields
+                    or len({e['value'].strip().casefold() for e in cited})<2):
+                continue
         title=str(item.get('title','')).strip()[:110]
         reason=str(item.get('reason','')).strip()[:350]
         step=str(item.get('next_step','')).strip()[:300]
         if not title or not step: continue
+        if any(unsafe_claim.search(x) for x in (title,reason,step)):
+            continue
         signature=(title,tuple(refs))
         if signature in seen: continue
         seen.add(signature)
@@ -155,7 +172,10 @@ def validate_audit_result(raw: str, case: dict) -> dict:
     questions=obj.get('supplier_questions',[])
     if not isinstance(questions,list): questions=[]
     questions=[q.strip()[:250] for q in questions if isinstance(q,str) and q.strip()][:6]
-    return {'summary':str(obj.get('summary',''))[:350],
+    summary=str(obj.get('summary',''))[:350]
+    if unsafe_claim.search(summary):
+        summary='AI 摘要含未經佐證的法律判定，已隱藏；請檢查下方原始文件與待覆核事項。'
+    return {'summary':summary,
             'findings':valid,'supplier_questions':questions,
             'discarded_unverified':max(0,len(proposed)-len(valid))}
 
