@@ -16,6 +16,7 @@ from packproof.cloud_backend import (CloudCaseStore, CloudLegalIndex, CloudError
     sign_in,sign_up,refresh_login)
 from packproof.ai_providers import generate_json
 from packproof.ai_settings import provider_controls
+from packproof.file_safety import safe_download_stem, safe_download_filename
 from packproof.offline_engine import analyze_upload, DocumentReadError
 from packproof.offline_ocr import ocr_ready
 from packproof.engineering_quality import (
@@ -126,6 +127,7 @@ idx=CloudLegalIndex(s.api,s.user_id)
 
 def download_zip(zh_bytes: bytes, en_bytes: bytes, sku: str, market: str = 'EU') -> bytes:
     stream = BytesIO()
+    sku = safe_download_stem(sku)
     marker = 'PPWR_AnnexVII-VIII' if market == 'EU' else f'{market}_pre_review'
     with zipfile.ZipFile(stream, 'w',zipfile.ZIP_DEFLATED) as z:
         z.writestr(f'{sku}_{marker}_zh-TW.docx', zh_bytes)
@@ -500,7 +502,7 @@ if active == '法規預審':
         st.write(f'目前市場：{MARKETS[market]}；查核項目：{len(findings)}。')
         st.download_button('下載 JSON 查核紀錄',
             json.dumps([f.asdict() for f in findings],ensure_ascii=False,indent=2).encode('utf-8'),
-            file_name=f'{p.sku}_{market}_legal_review.json',mime='application/json')
+            file_name=f'{safe_download_stem(p.sku)}_{market}_legal_review.json',mime='application/json')
         for f in findings:
             with st.expander(f'{f.code}｜{f.subject}｜{f.status}',expanded=f.code in ['SCOPE','CLASSIFY']):
                 st.write(f'**資料證據：** {f.evidence or "尚無"}')
@@ -553,14 +555,14 @@ if active == '產生文件':
                     zh,en = market_documents(report_product,analysis,market,context,imported)
                 tag = 'PPWR' if market == 'EU' else market + '_pre_review'
                 st.download_button('下載繁體中文 Word',zh,
-                    file_name=f'{p.sku}_{tag}_zh-TW.docx',
+                    file_name=f'{safe_download_stem(p.sku)}_{tag}_zh-TW.docx',
                     mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
                 st.download_button('Download English Word',en,
-                    file_name=f'{p.sku}_{tag}_EN.docx',
+                    file_name=f'{safe_download_stem(p.sku)}_{tag}_EN.docx',
                     mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
                 st.download_button('下載中英雙語 ZIP',
                     download_zip(zh,en,p.sku,market),
-                    file_name=f'{p.sku}_{tag}_documents.zip',mime='application/zip')
+                    file_name=f'{safe_download_stem(p.sku)}_{tag}_documents.zip',mime='application/zip')
             except (ValueError, RuntimeError, CloudError, OSError) as exc:
                 st.error(f'無法產生文件：{exc}')
     st.divider()
@@ -614,7 +616,7 @@ if active == '操作紀錄':
     st.subheader('來源與稽核軌跡')
     st.dataframe(s.list_sources(),hide_index=True,width='stretch')
     st.caption('每位使用者只能查看自己的檔案及變更紀錄')
-    st.download_button('下載原始文件',s.get_bytes(sha),file_name=analysis.filename,
+    st.download_button('下載原始文件',s.get_bytes(sha),file_name=safe_download_filename(analysis.filename),
                        mime='application/octet-stream')
     with st.expander('刪除文件'):
         st.warning('刪除後，這份文件及其商品覆核、法規情境和操作紀錄都無法復原。')
