@@ -46,6 +46,12 @@ class FakeCaseStore:
         return b"Mock Word source"
     def consume_ai_credit(self):
         return 9
+    def _activity(self, sha, sku, action, payload):
+        assert sha == FILE_SHA
+        assert sku == ITEM.sku
+        assert action == "AI_CASE_REVIEW"
+        assert payload["provider"] in ("openai","gemini","anthropic")
+        return None
 
 
 class FakeLegalIndex:
