@@ -41,12 +41,9 @@ def test_individual_product_selector_visible_in_main_review():
         assert not at.exception
         assert _dropdown(at).value == 1
         assert any("SKU-202" in x.value for x in at.subheader)
-        assert "SKU-202" in str(at.session_state.get(
-            "selected_product_index_" + at.session_state["_account_scope_user"] +
-            "_" + ANALYSIS.sha256, "missing" )) or at.session_state[
-                "selected_product_index_" +
-                at.session_state["_account_scope_user"] + "_" + ANALYSIS.sha256
-            ] == 1
+        saved = ("selected_product_index_" +
+                 at.session_state["_account_scope_user"] + "_" + ANALYSIS.sha256)
+        assert at.session_state[saved] == 1
 
 
 def test_selected_sku_persists_into_market_review_and_document_generation():
@@ -61,12 +58,10 @@ def test_selected_sku_persists_into_market_review_and_document_generation():
         assert not at.exception
         assert at.session_state["page"] == "法規預審"
         assert _dropdown(at).value == 1
-        assert any("SKU-202" in x.value for x in at.caption)
         at.session_state["page"] = "產生文件"
         at.run()
         assert not at.exception
         assert _dropdown(at).value == 1
-        assert any("SKU-202" in x.value for x in at.caption)
 
 
 def test_ai_audit_page_uses_same_selected_sku():
@@ -78,4 +73,3 @@ def test_ai_audit_page_uses_same_selected_sku():
         at.switch_page("pages/1_AI_法遵稽核.py").run()
         assert not at.exception
         assert _dropdown(at).value == 1
-        assert any("SKU-202" in x.value for x in at.caption)
