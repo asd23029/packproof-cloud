@@ -22,7 +22,7 @@ from packproof.batch_export import batch_documents, MAX_BATCH_PRODUCTS
 from packproof.case_workspace_ui import render_workspace
 from packproof.case_workflow import (deliverables, internal_review, customer_packet,
                                     signature_readiness, epr_workbook, supplier_request,
-                                    readiness)
+                                    readiness, customer_packet_en)
 from packproof.offline_engine import analyze_upload, DocumentReadError
 from packproof.offline_ocr import ocr_ready
 from packproof.engineering_quality import (
@@ -623,14 +623,16 @@ if active == '產生文件':
                          f"｜待補／待確認項目 {len(ready['missing'])} 項")
                 purpose=st.selectbox('文件用途與收件人',[
                     '內部品保／法遵預審底稿',
-                    '國外客戶技術資料包',
+                    '國外客戶技術資料包（英文）',
+                    '客戶技術資料包（繁體中文）',
                     '法定製造商簽署前檢查表',
                     '供應商補件要求',
                     'EPR 重量資料準備',
                     '完整資料包（ZIP）'],key='report_audience')
                 exports={
                     '內部品保／法遵預審底稿':(internal_review,'internal_review.docx'),
-                    '國外客戶技術資料包':(customer_packet,'customer_packet.docx'),
+                    '國外客戶技術資料包（英文）':(customer_packet_en,'customer_packet_EN.docx'),
+                    '客戶技術資料包（繁體中文）':(customer_packet,'customer_packet_zh.docx'),
                     '法定製造商簽署前檢查表':(signature_readiness,'signature_checklist.docx'),
                     '供應商補件要求':(supplier_request,'supplier_request.docx'),
                     'EPR 重量資料準備':(epr_workbook,'epr_data.xlsx')}
@@ -648,7 +650,7 @@ if active == '產生文件':
                               else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
                     st.download_button('下載：'+purpose,blob,file_name=filename,mime=mime,
                                        type='primary',width='stretch')
-                    if purpose=='國外客戶技術資料包':
+                    if purpose.startswith(('國外客戶技術資料包','客戶技術資料包')):
                         st.caption('客戶資料包包含測試與聲明文件的索引，'
                                    '尚未包含可供外部驗證的原始檢測 PDF；請由負責人逐份核實並另附。')
                 except (ValueError,RuntimeError,CloudError,OSError) as exc:
