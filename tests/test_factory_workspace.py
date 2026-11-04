@@ -68,6 +68,11 @@ def test_customer_document_indicates_recipient_and_missing_evidence_attachment()
     text=read_text(customer_packet(p,context))
     assert "Test Packaging Ltd." in text
     assert "Test Buyer GmbH" in text
+    from packproof.case_workflow import customer_packet_en
+    english=read_text(customer_packet_en(p,context))
+    assert "Importer / Customer Quality Assurance" in english
+    assert "Test Buyer GmbH" in english
+    assert "not an issued declaration" in english
     assert "測試" in text or "材料規格" in text
     assert "不包含" in text
 
@@ -87,7 +92,7 @@ def test_full_zip_contains_recipient_epr_and_eu_drafts_with_context():
     data=deliverables(p,analysis,ctx)
     with ZipFile(BytesIO(data)) as archive:
         names=archive.namelist()
-        assert len(names)==7
+        assert len(names)==8
         assert any("customer_technical_packet.docx" in name for name in names)
         assert any("_EPR_data_prep.xlsx" in name for name in names)
         draft=read_text(archive.read(next(n for n in names if n.endswith("_EU_PPWR_unsigned_en.docx"))))
@@ -101,7 +106,7 @@ def test_non_eu_packet_does_not_contain_eu_declaration():
     data=deliverables(p,analysis,ctx)
     with ZipFile(BytesIO(data)) as archive:
         names=archive.namelist()
-        assert len(names)==5
+        assert len(names)==6
         assert not any("EU_PPWR" in n for n in names)
 
 
