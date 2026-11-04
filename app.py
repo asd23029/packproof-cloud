@@ -19,6 +19,10 @@ from packproof.ai_settings import provider_controls
 from packproof.file_safety import safe_download_stem, safe_download_filename
 from packproof.product_selector import choose_product
 from packproof.batch_export import batch_documents, MAX_BATCH_PRODUCTS
+from packproof.case_workspace_ui import render_workspace
+from packproof.case_workflow import (deliverables, internal_review, customer_packet,
+                                    signature_readiness, epr_workbook, supplier_request,
+                                    readiness)
 from packproof.offline_engine import analyze_upload, DocumentReadError
 from packproof.offline_ocr import ocr_ready
 from packproof.engineering_quality import (
@@ -522,12 +526,12 @@ if active == '法規預審':
                           market=market,subregion=subregion,custom_market=custom_market)
         if saved:
             try:
-                s.save_context(sha,p,asdict(ctx))
-                existing = asdict(ctx)
+                s.save_context(sha,p,{**existing,**asdict(ctx)})
+                existing = {**existing,**asdict(ctx)}
                 st.success('已儲存目的市場與查核情境。')
             except (ValueError, CloudError) as exc:
                 st.error(str(exc))
-        context_saved = existing == asdict(ctx)
+        context_saved = all(existing.get(key)==value for key,value in asdict(ctx).items())
         if not context_saved:
             st.warning('目的市場或查核條件有尚未儲存的修改，請先儲存後再繼續。')
         findings = evaluate(p,ctx) if market == 'EU' else evaluate_market(p,market,asdict(ctx))
@@ -549,6 +553,11 @@ if active == '法規預審':
             st.caption(note)
             st.link_button('前往官方來源',official_url)
         st.caption('官方全文查詢可在「官方法規查詢」使用；已上傳原文供參考，系統尚未逐條自動完成法律解釋。')
+        st.markdown('### 出口案件工作台｜組件、證據、補件及 EPR')
+        if context_saved:
+            render_workspace(s,sha,p,existing)
+        else:
+            st.info('先儲存上方出口市場與交易情境，即可管理這筆商品的 BOM、證據與補件。')
         st.page_link('pages/1_AI_法遵稽核.py',label='延伸：AI 文件稽核與補件建議',icon='🔎')
     st.divider()
     st.button('下一步：產生文件',type='primary',width='stretch',
@@ -584,7 +593,7 @@ if active == '產生文件':
                         setattr(report_product,fld,f'[人工修正待佐證] {value}' if value else '[待確認]')
                 try:
                     if market=='EU':
-                        zh,en=two_language_documents(report_product,analysis)
+                        zh,en=two_language_documents(report_product,analysis,context=context)
                     else:
                         imported=[row for row in idx.sources() if row['market']==market]
                         zh,en=market_documents(report_product,analysis,market,context,imported)
