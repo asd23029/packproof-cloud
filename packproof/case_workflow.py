@@ -221,7 +221,10 @@ def customer_packet(product,context:dict)->bytes:
                         ("dimensions","尺寸"),("capacity","容量"),
                         ("packing","包裝數量"),("properties","性能／商業宣稱")):
         val=str(getattr(product,field,"") or "[待確認]")
-        doc.add_paragraph(label+"："+val)
+        citation=getattr(product,"fields",{}).get(field)
+        status=("供應商文件引文，產品關聯待人工核對" if citation and getattr(citation,"quote","")
+                else "尚無直接文件引文，需補證")
+        doc.add_paragraph(label+"："+val+"｜"+status)
     _append_bom(doc,context)
     doc.add_heading("隨附證據索引（本文件不包含檢驗報告原檔）",1)
     evidence=w["evidence"]
@@ -237,6 +240,63 @@ def customer_packet(product,context:dict)->bytes:
                       "列名的證據文件仍需經人工檢查後另行附上。")
     return _doc_bytes(doc)
 
+
+
+
+def customer_packet_en(product,context:dict)->bytes:
+    """English evidence index for importers' technical review; not a signed DoC."""
+    w=normalize_workspace(context.get("workflow"))
+    doc=Document()
+    doc.add_heading("PackProof | Packaging Technical Information Packet",0)
+    doc.add_paragraph("Recipient: Importer / Customer Quality Assurance (pre-review only)")
+    doc.add_paragraph("Prepared: "+date.today().isoformat())
+    doc.add_paragraph("Product code: "+str(product.sku))
+    doc.add_paragraph("Product description (supplier wording): "+str(product.name))
+    doc.add_paragraph("Destination: "+MARKETS.get(context.get("market"),"Other market"))
+    doc.add_paragraph("Member state / province: "+
+                      str(context.get("eu_state") or context.get("subregion") or "[TO BE VERIFIED]"))
+    doc.add_paragraph("Declared manufacturer: "+(w["manufacturer"] or "[TO BE CONFIRMED]"))
+    doc.add_paragraph("Manufacturer address: "+(w["manufacturer_address"] or "[TO BE CONFIRMED]"))
+    doc.add_paragraph("Importer: "+(w["importer"] or "[TO BE CONFIRMED]"))
+    doc.add_paragraph("Customer: "+(w["customer"] or "[TO BE CONFIRMED]"))
+    doc.add_paragraph("Operator role: "+(context.get("actor") or "[TO BE VERIFIED]"))
+    doc.add_paragraph("Supply / market date: "+(context.get("market_date") or "[TO BE VERIFIED]"))
+    doc.add_paragraph("Intended use: "+(context.get("intended_use") or
+                                        product.intended_use or "[TO BE VERIFIED]"))
+    doc.add_heading("Product specification as reported by the supplier",1)
+    for field,label in (("material","Material"),("weight","Unit weight"),
+                        ("dimensions","Dimensions"),("capacity","Capacity"),
+                        ("packing","Pack size"),("properties","Performance claim")):
+        val=str(getattr(product,field,"") or "[NOT PROVIDED]")
+        cited=getattr(product,"fields",{}).get(field)
+        status=("Supplier source quote is recorded; verify SKU/version association"
+                if cited and getattr(cited,"quote","")
+                else "No directly traceable quote; evidence required")
+        doc.add_paragraph(label+": "+val+" | "+status)
+    doc.add_heading("Packaging component BOM",1)
+    if not w["components"]:
+        doc.add_paragraph("[MISSING] Component-level material/weight details.")
+    else:
+        for c in w["components"]:
+            doc.add_paragraph(str(c.get("name",""))+": "+str(c.get("material",""))+
+                ", "+str(c.get("weight_g",""))+" g per unit; supplier: "+
+                str(c.get("supplier","Not recorded")))
+    doc.add_heading("Document register (supporting PDFs not included)",1)
+    if not w["evidence"]:
+        doc.add_paragraph("[MISSING] No supporting test/declaration documents registered.")
+    for item in w["evidence"]:
+        doc.add_paragraph(str(item.get("type","Evidence"))+" | "+
+            str(item.get("document","No document ID"))+" | "+
+            str(item.get("status","Review pending"))+" | Reviewer: "+
+            str(item.get("reviewer","Not recorded")))
+    doc.add_heading("Review and handover limitations",1)
+    doc.add_paragraph(
+        "This document records supplier-declared specifications and uploaded-document "
+        "references for commercial review. Referenced test reports and declarations must "
+        "be reviewed and shared separately. It is not an issued declaration of conformity, "
+        "does not validate food-contact migration testing, and does not substitute for "
+        "manufacturer responsibilities, applicable regulations, or EPR registration.")
+    return _doc_bytes(doc)
 
 def signature_readiness(product,context:dict)->bytes:
     status=readiness(product,context)
@@ -298,6 +358,7 @@ def deliverables(product,analysis,context:dict,include_eu_draft:bool=True)->byte
     docs={
         stem+"_internal_review.docx":internal_review(product,context),
         stem+"_customer_technical_packet.docx":customer_packet(product,context),
+        stem+"_customer_technical_packet_EN.docx":customer_packet_en(product,context),
         stem+"_pre_signature_checklist.docx":signature_readiness(product,context),
         stem+"_supplier_followup.docx":supplier_request(product,context),
         stem+"_EPR_data_prep.xlsx":epr_workbook(product,context),
