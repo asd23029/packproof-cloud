@@ -120,6 +120,7 @@ if not user_id:
 if st.session_state.get('_account_scope_user') != user_id:
     for state_key in tuple(st.session_state.keys()):
         if state_key in {'ai_proposals','ai_proposal_sha','ai_proposal_page',
+                         'ai_proposal_provider','ai_proposal_model',
                          'user_openai_api_key', 'page','目前文件','關聯文件','商品／料號'} or state_key.startswith(('ctx_', 'audit_', 'extract_', 'user_')):
             st.session_state.pop(state_key,None)
     st.session_state['_account_scope_user'] = user_id
@@ -694,11 +695,15 @@ if active == 'AI 輔助':
                     st.session_state['ai_proposals']=proposals
                     st.session_state['ai_proposal_sha']=sha
                     st.session_state['ai_proposal_page']=selected_product.page
+                    st.session_state['ai_proposal_provider']=provider
+                    st.session_state['ai_proposal_model']=model
                     st.success('分析完成，請確認以下建議。')
             except (CloudError,LocalModelError,OSError,RuntimeError,KeyError,ValueError,TypeError) as exc:
                 st.error(str(exc))
         if (st.session_state.get('ai_proposal_sha')==sha and
-            st.session_state.get('ai_proposal_page')==selected_product.page):
+            st.session_state.get('ai_proposal_page')==selected_product.page and
+            st.session_state.get('ai_proposal_provider')==provider and
+            st.session_state.get('ai_proposal_model')==model):
             selected=st.session_state.get('ai_proposals',{}).get(selected_product.sku,{})
             if selected:
                 st.markdown('#### AI 提取的候選欄位')
