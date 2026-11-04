@@ -556,46 +556,115 @@ if active == '法規預審':
 
 if active == '產生文件':
     st.subheader('產生目的國中英文預審底稿')
-    if not selected_product:
-        st.warning('尚無可輸出商品。')
-    else:
-        p = selected_product
-        context = s.get_context(sha,p)
-        market = context.get('market','EU')
-        if market not in MARKETS:
-            market = 'OTHER'
-        st.write(f'目前目的市場：**{MARKETS[market]}**')
-        st.caption('待確認資料以紅字標記；輸出為預審工作底稿，不等同主管機關核准或正式法規符合性聲明。')
-        st.caption('更改市場請先到「法規預審」選擇目的國並儲存。')
-        blockers = export_blockers(case_analyses,base_analysis.products[chosen_idx])
-        if blockers:
-            st.error('來源存在尚未處理的重大證據問題，請先到商品覆核確認。')
-            st.dataframe([asdict(entry) for entry in blockers],hide_index=True)
+    export_mode=st.radio('報告產生方式',['單筆產品','批次產品'],
+                         horizontal=True,key='export_mode')
+    if export_mode == '單筆產品':
+        if not selected_product:
+            st.warning('尚無可輸出商品。')
         else:
-            from copy import deepcopy
-            report_product = deepcopy(p)
-            for fld in FIELDS:
-                if any(note.startswith(f'{fld}：') and '人工修正' in note for note in p.notes):
-                    value = getattr(report_product,fld,'')
-                    setattr(report_product,fld,f'[人工修正待佐證] {value}' if value else '[待確認]')
-            try:
-                if market == 'EU':
-                    zh,en = two_language_documents(report_product,analysis)
-                else:
-                    imported = [row for row in idx.sources() if row['market'] == market]
-                    zh,en = market_documents(report_product,analysis,market,context,imported)
-                tag = 'PPWR' if market == 'EU' else market + '_pre_review'
-                st.download_button('下載繁體中文 Word',zh,
-                    file_name=f'{safe_download_stem(p.sku)}_{tag}_zh-TW.docx',
-                    mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-                st.download_button('Download English Word',en,
-                    file_name=f'{safe_download_stem(p.sku)}_{tag}_EN.docx',
-                    mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-                st.download_button('下載中英雙語 ZIP',
-                    download_zip(zh,en,p.sku,market),
-                    file_name=f'{safe_download_stem(p.sku)}_{tag}_documents.zip',mime='application/zip')
-            except (ValueError, RuntimeError, CloudError, OSError) as exc:
-                st.error(f'無法產生文件：{exc}')
+            p=selected_product
+            context=s.get_context(sha,p)
+            market=context.get('market','EU')
+            if market not in MARKETS:
+                market='OTHER'
+            st.write(f'目前目的市場：**{MARKETS[market]}**')
+            st.caption('待確認資料以紅字標記；輸出為預審工作底稿，不等同主管機關核准或正式法規符合性聲明。')
+            st.caption('更改市場請先到「法規預審」選擇目的國並儲存。')
+            blockers=export_blockers(case_analyses,base_analysis.products[chosen_idx])
+            if blockers:
+                st.error('來源存在尚未處理的重大證據問題，請先到商品覆核確認。')
+                st.dataframe([asdict(entry) for entry in blockers],hide_index=True)
+            else:
+                from copy import deepcopy
+                report_product=deepcopy(p)
+                for fld in FIELDS:
+                    if any(note.startswith(f'{fld}：') and '人工修正' in note for note in p.notes):
+                        value=getattr(report_product,fld,'')
+                        setattr(report_product,fld,f'[人工修正待佐證] {value}' if value else '[待確認]')
+                try:
+                    if market=='EU':
+                        zh,en=two_language_documents(report_product,analysis)
+                    else:
+                        imported=[row for row in idx.sources() if row['market']==market]
+                        zh,en=market_documents(report_product,analysis,market,context,imported)
+                    tag='PPWR' if market=='EU' else market+'_pre_review'
+                    st.download_button('下載繁體中文 Word',zh,
+                        file_name=f'{safe_download_stem(p.sku)}_{tag}_zh-TW.docx',
+                        mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+                    st.download_button('Download English Word',en,
+                        file_name=f'{safe_download_stem(p.sku)}_{tag}_EN.docx',
+                        mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+                    st.download_button('下載中英雙語 ZIP',
+                        download_zip(zh,en,p.sku,market),
+                        file_name=f'{safe_download_stem(p.sku)}_{tag}_documents.zip',mime='application/zip')
+                except (ValueError,RuntimeError,CloudError,OSError) as exc:
+                    st.error(f'無法產生文件：{exc}')
+    else:
+        st.write('選擇本次要檢驗的多個 SKU。每筆使用自己已儲存的出口市場與查核情境，'
+                 '獨立輸出中英文 Word，並附 Excel 批次預審總表。')
+        st.caption(f'單次最多 {MAX_BATCH_PRODUCTS} 筆；未設定市場、資料缺漏或有矛盾的商品'
+                   '會在總表分別註記，不會影響其他商品。')
+        resolved=[]
+        seen_source=set()
+        for doc in [analysis]+case_analyses:
+            if doc.sha256 in seen_source:
+                continue
+            seen_source.add(doc.sha256)
+            current_doc=analysis if doc.sha256==sha else s.apply_corrections(doc)
+            for product in current_doc.products:
+                resolved.append((current_doc,product))
+        if not resolved:
+            st.info('尚無已辨識商品可供批次處理。請先至商品覆核確認。')
+        else:
+            choices=list(range(len(resolved)))
+            default=choices[:min(10,len(choices))]
+            selected_ids=st.multiselect('勾選要產生報告的產品',
+                options=choices,default=default,
+                max_selections=MAX_BATCH_PRODUCTS,
+                format_func=lambda i:(
+                    f'{resolved[i][1].sku}｜{resolved[i][1].name[:28]}｜'
+                    f'{resolved[i][0].filename}｜第 {resolved[i][1].page} 頁'
+                ),
+                key='batch_product_choices')
+            st.caption(f'已選擇 {len(selected_ids)} / {len(resolved)} 筆商品')
+            if selected_ids:
+                preview=[{'SKU':resolved[i][1].sku,'品名':resolved[i][1].name,
+                          '來源':resolved[i][0].filename,'頁碼':resolved[i][1].page}
+                         for i in selected_ids]
+                st.dataframe(preview,hide_index=True,width='stretch')
+            selection_key=tuple((resolved[i][0].sha256,resolved[i][1].sku,
+                                  resolved[i][1].page,i) for i in selected_ids)
+            if st.button('開始批次檢驗並產生報告',type='primary',
+                         disabled=not bool(selected_ids),width='stretch'):
+                try:
+                    selected_items=[resolved[i] for i in selected_ids]
+                    contexts={(doc.sha256,p.sku,p.page):s.get_context(doc.sha256,p)
+                              for doc,p in selected_items}
+                    laws_by_market={}
+                    for row in idx.sources():
+                        laws_by_market.setdefault(row['market'],[]).append(row)
+                    with st.spinner('正在逐筆產生預審報告與總表...'):
+                        archive,rows=batch_documents(
+                            selected_items,
+                            [doc for doc,_ in selected_items],
+                            contexts,laws_by_market)
+                    st.session_state['batch_export_result']=(selection_key,archive,rows)
+                    st.success(f'已完成 {len(rows)} 筆批次預審。')
+                except (CloudError,ValueError,RuntimeError,OSError) as exc:
+                    st.session_state.pop('batch_export_result',None)
+                    st.error('批次報告產生失敗：'+str(exc))
+            cached=st.session_state.get('batch_export_result')
+            if cached and cached[0]==selection_key:
+                _,archive,rows=cached
+                st.markdown('#### 批次檢驗結果')
+                st.dataframe([{'SKU':x['sku'],'出口市場':x['market_label'],
+                               '狀態':x['status'],'缺漏數量':len(x['missing']),
+                               '說明':x['error'] or '；'.join(x['issues'])[:130]} for x in rows],
+                             hide_index=True,width='stretch')
+                st.download_button('下載批次報告（Excel 總表＋逐 SKU 中英文 Word）',
+                    archive,file_name='PackProof_Batch_Review.zip',
+                    mime='application/zip',type='primary',width='stretch')
+                st.caption('報告為資料預審與補件底稿，仍須核對來源與各國現行法律。')
     st.divider()
     st.page_link('pages/1_AI_法遵稽核.py',label='延伸：AI 法遵稽核助手',icon='🔎')
     st.button('下一步：官方法規查詢（選用）',width='stretch',
