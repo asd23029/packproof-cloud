@@ -20,7 +20,11 @@ TASK_COLS=['title','owner','due_date','status','note']
 
 
 def _edit_rows(rows,columns,labels,key,max_rows)->list[dict]:
-    frame=pd.DataFrame([{k:r.get(k,"") for k in columns} for r in rows],columns=columns)
+    frame=pd.DataFrame([
+        {k:", ".join(str(x) for x in r.get(k,[]) if str(x).strip())
+             if isinstance(r.get(k),list)
+             else r.get(k,"") for k in columns}
+        for r in rows],columns=columns)
     edited=st.data_editor(frame,hide_index=True,num_rows='dynamic',
                           width='stretch',key=key,
                           column_config={k:st.column_config.TextColumn(labels.get(k,k))
