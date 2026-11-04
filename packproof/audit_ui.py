@@ -117,6 +117,34 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
                 st.write('**下一步：** '+item['next_step'])
     else:
         st.info('目前顯示的是規則型初步檢查；選擇 AI 供應商並設定 API 金鑰後可產生進一步建議。')
+    with st.expander('核對 AI 建議後，在此補填商品缺漏欄位',expanded=False):
+        fillable=[field for field in FIELD_NAMES
+                  if not str(getattr(product,field,'') or '').strip()
+                  or field not in product.fields]
+        if fillable:
+            st.caption('AI 的判斷只能供參考。請依供應商回覆或正式規格書確認數值，'
+                       '每項補填均保留人員與操作紀錄，並標示為人工修正待佐證。')
+            with st.form('audit_fill_'+source_sha+'_'+safe_download_stem(product.sku)+'_'+str(product.page)):
+                fill_field=st.selectbox('選擇待補或待確認欄位',fillable,
+                    format_func=lambda field:FIELD_NAMES[field])
+                new_value=st.text_input('覆核後的欄位內容',
+                    value=str(getattr(product,fill_field,'') or ''))
+                reviewer=st.text_input('覆核人員（必填）')
+                verified=st.checkbox('我已依原始文件或供應商正式回覆核對此資料')
+                submit=st.form_submit_button('儲存這項修正')
+            if submit:
+                if not verified or not reviewer.strip() or not new_value.strip():
+                    st.error('請完成欄位、覆核人員及確認勾選。')
+                else:
+                    try:
+                        store.record_correction(source_sha,product,fill_field,
+                                                new_value.strip(),reviewer.strip())
+                        st.success('已儲存修正。請重新檢查稽核結果。')
+                        st.rerun()
+                    except (CloudError,ValueError) as exc:
+                        st.error(str(exc))
+        else:
+            st.success('此商品目前沒有尚待補填或無原文引句的欄位。')
     st.markdown('### 供應商補件函')
     letter=st.text_area('可編輯後複製給供應商',value=supplier_request(case,result),
         height=200,key='audit_supplier_'+request_fp+('_ai' if result else '_basic'))
