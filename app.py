@@ -686,11 +686,11 @@ if active == '產生文件':
                           '來源':resolved[i][0].filename,'頁碼':resolved[i][1].page}
                          for i in selected_ids]
                 st.dataframe(preview,hide_index=True,width='stretch')
+            include_delivery=st.checkbox('批次包含內部底稿、客戶資料包及 EPR 數據',
+                value=True,key='batch_delivery_documents')
             selection_key=(tuple((resolved[i][0].sha256,resolved[i][1].sku,
                                    resolved[i][1].page,i) for i in selected_ids),
                            include_delivery)
-            include_delivery=st.checkbox('批次包含內部底稿、客戶資料包及 EPR 數據',
-                value=True,key='batch_delivery_documents')
             if st.button('開始批次檢驗並產生報告',type='primary',
                          disabled=not bool(selected_ids),width='stretch'):
                 try:
