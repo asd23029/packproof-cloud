@@ -118,7 +118,7 @@ def batch_documents(items, analyses: list, contexts: dict,
                 actor=context.get('actor','')
                 market_date=context.get('market_date','')
             try:
-                if context is None:
+                if not context:
                     raise ValueError('尚未儲存此 SKU 的目的市場與查核情境。')
                 blockers=export_blockers(analyses,product)
                 if blockers:
@@ -145,7 +145,9 @@ def batch_documents(items, analyses: list, contexts: dict,
                 unique=f'{stem}_{names[stem]:03d}_{analysis.sha256[:8]}_p{product.page}'
                 archive.writestr(f'{unique}/{unique}_zh-TW.docx',zh)
                 archive.writestr(f'{unique}/{unique}_EN.docx',en)
-                status='預審底稿已產生' if not missing else '待補資料'
+                missing_essential=[key for key in ('name','material','weight','intended_use')
+                                   if key in missing]
+                status='預審底稿已產生' if not missing_essential else '待補資料'
             except (ValueError, KeyError, TypeError, RuntimeError, OSError) as exc:
                 err=str(exc)[:240]
                 if status != '已阻擋':
