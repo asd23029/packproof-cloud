@@ -38,7 +38,9 @@ def test_batch_export_user_flow_on_streamlit_page():
         assert len(rows)==1
         with ZipFile(BytesIO(blob)) as archive:
             assert any(name.endswith('.xlsx') for name in archive.namelist())
-            assert sum(name.endswith('.docx') for name in archive.namelist())==2
+            assert sum(name.endswith('.docx') for name in archive.namelist())>=6
+            assert any('customer_packet.docx' in name for name in archive.namelist())
+            assert any('EPR_data.xlsx' in name for name in archive.namelist())
 
 
 def test_missing_fields_can_be_entered_and_saved_from_review_screen():
