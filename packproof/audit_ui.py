@@ -72,7 +72,8 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
          key='audit_question')
     request_fp=sha256((case_fp+'\0'+question.strip()+'\0'+provider+'\0'+model).encode()).hexdigest()
     consent=st.checkbox(
-         '我同意將選中 SKU 的欄位、相關原文引句、目的市場與預審清單傳送至所選 AI 供應商。'
+         '我同意將選中 SKU 的欄位、原文引句、BOM、已登錄證據摘要、缺失待辦、'
+         '目的市場及預審清單傳送至所選 AI 供應商。'
          '不會上傳整份 PDF、其他商品或 API 金鑰。',key='audit_consent')
     st.caption('每個帳號每日最多進行 10 次 AI 呼叫。')
     if st.button('開始 AI 案件稽核',type='primary',
@@ -117,6 +118,50 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
                 st.write('**下一步：** '+item['next_step'])
     else:
         st.info('目前顯示的是規則型初步檢查；選擇 AI 供應商並設定 API 金鑰後可產生進一步建議。')
+    if result and result.get('findings'):
+        st.markdown('### 將 AI 建議轉成待辦')
+        st.caption('AI 僅提出補件建議。由你選擇要追蹤的問題，指派責任人後才寫入案件。')
+        with st.form('accept_ai_tasks_'+request_fp):
+            chosen={}
+            for idx, finding in enumerate(result['findings'][:5]):
+                chosen[idx]=st.checkbox(
+                    f"新增待辦：{finding['title'][:85]}",value=False,
+                    key='ai_task_'+request_fp+'_'+str(idx))
+            owner=st.text_input('待辦責任人／供應商（必填）')
+            due=st.text_input('預計完成日期（可留空）',placeholder='YYYY-MM-DD')
+            approved=st.checkbox('我已檢查 AI 建議與原始證據，確認建立待辦')
+            sent=st.form_submit_button('將勾選建議加入缺失追蹤')
+        if sent:
+            from datetime import date
+            from .case_workflow import normalize_workspace, MAX_TASKS
+            selected=[result['findings'][i] for i,v in chosen.items() if v]
+            if not selected or not owner.strip() or not approved:
+                st.error('請選擇至少一項、填寫負責人並確認。')
+            else:
+                try:
+                    if due.strip():date.fromisoformat(due.strip())
+                    current=store.get_context(source_sha,product)
+                    workspace=normalize_workspace(current.get('workflow'))
+                    if len(workspace['tasks'])+len(selected)>MAX_TASKS:
+                        raise ValueError('待辦數量已達上限，請先完成或整理舊項目。')
+                    existing={(t.get('title',''),t.get('owner','')) for t in workspace['tasks']}
+                    added=0
+                    for item in selected:
+                        title=item['title'][:130]
+                        if (title,owner.strip()) in existing:
+                            continue
+                        workspace['tasks'].append({
+                            'title':title,'owner':owner.strip()[:150],
+                            'due_date':due.strip(),'status':'待處理',
+                            'note':'AI 建議：'+item['next_step'][:170]+
+                                   '｜引用：'+','.join(item['evidence_ids']),
+                        })
+                        added+=1
+                    store.save_context(source_sha,product,{**current,'workflow':workspace})
+                    st.success(f'已新增 {added} 項待辦。請到「法規預審」的證據／缺失追蹤管理。')
+                    st.rerun()
+                except (CloudError,ValueError) as exc:
+                    st.error(str(exc))
     with st.expander('核對 AI 建議後，在此補填商品缺漏欄位',expanded=False):
         fillable=[field for field in FIELD_NAMES
                   if not str(getattr(product,field,'') or '').strip()
