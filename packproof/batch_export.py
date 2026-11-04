@@ -22,7 +22,7 @@ from .file_safety import safe_download_stem
 from .legal import evaluate, CaseContext
 from .markets import MARKETS, evaluate_market, market_documents
 from .official_docs import two_language_documents
-from .case_workflow import internal_review, customer_packet, signature_readiness, supplier_request, epr_workbook
+from .case_workflow import internal_review, customer_packet, customer_packet_en, signature_readiness, supplier_request, epr_workbook
 
 MAX_BATCH_PRODUCTS = 50
 MAX_ARCHIVE_BYTES = 45 * 1024 * 1024
@@ -159,6 +159,8 @@ def batch_documents(items, analyses: list, contexts: dict,
                                      internal_review(report_product,context))
                     archive.writestr(f'{unique}/{unique}_customer_packet.docx',
                                      customer_packet(report_product,context))
+                    archive.writestr(f'{unique}/{unique}_customer_packet_EN.docx',
+                                     customer_packet_en(report_product,context))
                     archive.writestr(f'{unique}/{unique}_signature_checklist.docx',
                                      signature_readiness(report_product,context))
                     archive.writestr(f'{unique}/{unique}_supplier_request.docx',
