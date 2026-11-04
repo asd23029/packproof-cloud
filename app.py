@@ -18,6 +18,7 @@ from packproof.ai_providers import generate_json
 from packproof.ai_settings import provider_controls
 from packproof.file_safety import safe_download_stem, safe_download_filename
 from packproof.product_selector import choose_product
+from packproof.batch_export import batch_documents, MAX_BATCH_PRODUCTS
 from packproof.offline_engine import analyze_upload, DocumentReadError
 from packproof.offline_ocr import ocr_ready
 from packproof.engineering_quality import (
@@ -412,6 +413,35 @@ if active == '商品覆核':
                     st.rerun()
                 except (ValueError,CloudError) as exc:
                     st.error(str(exc))
+        with left:
+            missing_fields=[field for field in FIELDS if not str(getattr(p,field,'') or '').strip()]
+            with st.expander(f'在 App 內補齊缺漏資料（{len(missing_fields)} 項）',expanded=bool(missing_fields)):
+                st.caption('補填值會列為「人工修正待佐證」，保留原始文件及修正紀錄。'
+                           '填入數值不會自動取得法規合規資格。')
+                if missing_fields:
+                    with st.form('fill_missing_fields_'+sha+'_'+str(p.page)+'_'+safe_download_stem(p.sku)):
+                        reviewer_missing=st.text_input('覆核人員（必填）')
+                        filled={}
+                        for field in missing_fields:
+                            filled[field]=st.text_input(FIELDS[field],key='fill_'+sha+'_'+str(p.page)+'_'+safe_download_stem(p.sku)+'_'+field)
+                        confirm_missing=st.checkbox('我已根據供應商資料或內部紀錄確認補填內容')
+                        commit_missing=st.form_submit_button('儲存已填寫的缺漏欄位',type='primary')
+                    if commit_missing:
+                        provided={field:value.strip() for field,value in filled.items() if value.strip()}
+                        if not reviewer_missing.strip() or not confirm_missing or not provided:
+                            st.error('請輸入覆核人員、至少一個補填欄位，並勾選人工確認。')
+                        else:
+                            completed=0
+                            try:
+                                for field,value in provided.items():
+                                    s.record_correction(sha,p,field,value,reviewer_missing)
+                                    completed+=1
+                                st.success(f'已儲存 {completed} 個補填欄位。')
+                                st.rerun()
+                            except (CloudError,ValueError) as exc:
+                                st.error(f'已儲存 {completed} 項，其餘失敗：{exc}')
+                else:
+                    st.success('目前沒有空白商品欄位。資料是否有充分原始證據，仍請檢視來源查核。')
         with right:
             st.markdown('#### 原始文件來源')
             field_key=st.selectbox('定位原始證據',list(p.fields),
