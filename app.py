@@ -17,6 +17,7 @@ from packproof.cloud_backend import (CloudCaseStore, CloudLegalIndex, CloudError
 from packproof.ai_providers import generate_json
 from packproof.ai_settings import provider_controls
 from packproof.file_safety import safe_download_stem, safe_download_filename
+from packproof.product_selector import choose_product
 from packproof.offline_engine import analyze_upload, DocumentReadError
 from packproof.offline_ocr import ocr_ready
 from packproof.engineering_quality import (
@@ -341,13 +342,13 @@ case_analyses = [s.get_analysis(x) for x in linked_shas]
 base_analysis = s.get_analysis(sha)
 analysis = s.apply_corrections(base_analysis)
 products = analysis.products
-selected_product = None
-if products:
-    with st.sidebar:
-        # index 0 is stable for rerun; filenames have hash-based unique identity
-        chosen_idx = st.selectbox('商品／料號',range(len(products)),
-             format_func=lambda i:f'{products[i].sku} • {products[i].name[:22]} • p.{products[i].page}')
-    selected_product=products[chosen_idx]
+# Product selection is the first visible control on every case workflow page.
+# A dedicated session value preserves the chosen SKU across those pages.
+chosen_idx, selected_product = choose_product(
+    products, sha, user_id, active
+)
+if selected_product is None and active in ('法規預審', '產生文件', 'AI 輔助'):
+    st.info('尚無可檢驗產品，請先至「商品覆核」建立或確認產品。')
 
 if active == '商品覆核':
     if not selected_product:
