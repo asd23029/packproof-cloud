@@ -25,7 +25,7 @@ class AuditQuote:
     quote: str
 
 
-def prepare_case(product, analyses, market: str, context=None, market_rules=None) -> dict:
+def prepare_case(product, analyses, market: str, context=None, market_rules=None, candidate_docs=None) -> dict:
     """Only selected SKU data; repeat SKUs across suppliers are candidate matches."""
     context=context or {}
     sku=str(product.sku).strip().upper()
@@ -95,10 +95,13 @@ def prepare_case(product, analyses, market: str, context=None, market_rules=None
         'open_tasks':[str(t.get('title',''))[:160] for t in workflow['tasks']
                       if t.get('status')!='已完成'][:10],
     }
+    from .report_recognition import scan_candidate_reports
+    report_candidates=scan_candidate_reports(candidate_docs if candidate_docs is not None
+                                             else analyses,sku)
     case={'sku':sku,'market':market,'documents':documents,'records':records[:20],
           'evidence':evidence,'deterministic_issues':issues[:20],
           'context':safe_context,'rule_checklist':rules,
-          'workbook_context':case_metadata}
+          'workbook_context':case_metadata,'test_report_candidates':report_candidates}
     case['fingerprint']=sha256(json.dumps(case,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     return case
 
@@ -112,6 +115,7 @@ def build_audit_prompt(case: dict, question: str='') -> str:
         payload['evidence']=payload['evidence'][:22]
         payload['rule_checklist']=payload['rule_checklist'][:5]
         payload['deterministic_issues']=payload['deterministic_issues'][:10]
+        payload['test_report_candidates']=payload.get('test_report_candidates',[])[:3]
         if 'workbook_context' in payload:
             payload['workbook_context']['bom']=payload['workbook_context']['bom'][:6]
             payload['workbook_context']['evidence_register']=payload['workbook_context']['evidence_register'][:8]
@@ -128,6 +132,8 @@ def build_audit_prompt(case: dict, question: str='') -> str:
         '法規規則為初步核對清單，並非法律全文；需要覆核的規定請以官方原文再確認。'
         'workbook_context 僅是使用者登錄的 BOM、測試文件名稱及工作項目；'
         '沒有逐字原文的測試報告不能當作已通過試驗，也不能捏造其測試結果。'
+        'test_report_candidates 僅是文字關鍵字找到的候選頁面，未見相同SKU不得推斷文件適用，'
+        '不得宣稱測試通過、合法或檢驗結果；可以提出確認報告編號、版本、批次及測試方法的問題。'
         '以台灣繁體中文只回傳單一 JSON：'
         '{"summary":"稽核摘要","findings":[{"title":"問題","type":"conflict|missing|review",'
         '"priority":"high|medium|low","reason":"原因","evidence_ids":["E1"],'
