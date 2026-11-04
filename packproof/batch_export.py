@@ -22,6 +22,7 @@ from .file_safety import safe_download_stem
 from .legal import evaluate, CaseContext
 from .markets import MARKETS, evaluate_market, market_documents
 from .official_docs import two_language_documents
+from .case_workflow import internal_review, customer_packet, signature_readiness, supplier_request, epr_workbook
 
 MAX_BATCH_PRODUCTS = 50
 MAX_ARCHIVE_BYTES = 45 * 1024 * 1024
@@ -87,7 +88,8 @@ def make_batch_summary(rows: list[dict]) -> bytes:
 
 
 def batch_documents(items, analyses: list, contexts: dict,
-                    imported_laws: dict | None=None, max_items: int=MAX_BATCH_PRODUCTS):
+                    imported_laws: dict | None=None, max_items: int=MAX_BATCH_PRODUCTS,
+                    include_delivery: bool=False):
     """Return ZIP and complete row results for independent product pre-reviews.
 
     items: list of (analysis, product) tuples after user corrections have been
@@ -141,7 +143,7 @@ def batch_documents(items, analyses: list, contexts: dict,
                     allowed=set(CaseContext.__dataclass_fields__)
                     ctx=CaseContext(**{k:v for k,v in context.items() if k in allowed})
                     findings=evaluate(product,ctx)
-                    zh,en=two_language_documents(report_product,analysis)
+                    zh,en=two_language_documents(report_product,analysis,context=context)
                 else:
                     findings=evaluate_market(product,market,context)
                     zh,en=market_documents(report_product,analysis,market,context,laws.get(market,[]))
@@ -152,6 +154,17 @@ def batch_documents(items, analyses: list, contexts: dict,
                 unique=f'{stem}_{names[stem]:03d}_{analysis.sha256[:8]}_p{product.page}'
                 archive.writestr(f'{unique}/{unique}_zh-TW.docx',zh)
                 archive.writestr(f'{unique}/{unique}_EN.docx',en)
+                if include_delivery:
+                    archive.writestr(f'{unique}/{unique}_internal_review.docx',
+                                     internal_review(report_product,context))
+                    archive.writestr(f'{unique}/{unique}_customer_packet.docx',
+                                     customer_packet(report_product,context))
+                    archive.writestr(f'{unique}/{unique}_signature_checklist.docx',
+                                     signature_readiness(report_product,context))
+                    archive.writestr(f'{unique}/{unique}_supplier_request.docx',
+                                     supplier_request(report_product,context))
+                    archive.writestr(f'{unique}/{unique}_EPR_data.xlsx',
+                                     epr_workbook(report_product,context))
                 missing_essential=[key for key in ('name','material','weight','intended_use')
                                    if key in missing]
                 status='預審底稿已產生' if not missing_essential else '待補資料'
