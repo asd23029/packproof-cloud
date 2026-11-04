@@ -273,9 +273,11 @@ def english_rendering(value: str, kind: str) -> str:
         return '[ENGLISH TRANSLATION NOT VERIFIED] (original: ' + value + ')'
     return value
 
-def _strings_for_product(lang, product=None, analysis=None, source_hash=''):
+def _strings_for_product(lang, product=None, analysis=None, source_hash='', context=None):
     """Preserve the statutory headings while tailoring body to uploaded product."""
     s = deepcopy(T[lang])
+    context = context if isinstance(context,dict) else {}
+    workspace = context.get("workflow") if isinstance(context.get("workflow"),dict) else {}
     if product is None:
         raise ValueError('A selected uploaded product is required to generate a document')
 
@@ -286,7 +288,7 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash=''):
     weight = _v(getattr(product, 'weight', ''), lang)
     cap = _v(getattr(product, 'capacity', ''), lang)
     packing = _v(getattr(product, 'packing', ''), lang)
-    use = _v(getattr(product, 'intended_use', ''), lang)
+    use = _v(context.get('intended_use') or getattr(product, 'intended_use', ''), lang)
     claims = _v(getattr(product, 'properties', ''), lang)
     page = getattr(product, 'page', '') or '[TO BE CONFIRMED]'
     origin = Path(str(getattr(product, 'source', '') or 'uploaded_document')).name
@@ -391,16 +393,45 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash=''):
         s['refbody'] = (f'上傳原始檔案：{origin}；第 {page} 頁；'
                          f'SHA-256：{digest}。歐盟官方條文：{EU_URL}。'
                          '產品規格來源索引。')
+    # Surface recorded deal context instead of leaving already-entered values
+    # as entirely unknown. These are USER-DECLARED until corroborated.
+    maker=str(workspace.get('manufacturer','') or '').strip()
+    address=str(workspace.get('manufacturer_address','') or '').strip()
+    state=str(context.get('eu_state','') or '').strip()
+    actor=str(context.get('actor','') or '').strip()
+    date=str(context.get('market_date','') or '').strip()
+    importer=str(workspace.get('importer','') or '').strip()
+    addendum=(
+        (('User-provided export context (subject to verification): ' if lang=='en'
+          else '使用者填寫的出口情境（待核對）：')+
+          '; '.join(
+              (('EU destination: ' if lang=='en' else '歐盟目的國：')+state if state else '',
+               ('Supply role: ' if lang=='en' else '交易角色：')+actor if actor else '',
+               ('Placing on market date: ' if lang=='en' else '供應／上市日期：')+date if date else '',
+               ('Importer: ' if lang=='en' else '進口商：')+importer if importer else '')
+          ).strip('; ')))
+    if any((state,actor,date,importer)):
+        s['a_body'] += '\n'+addendum
+        s['one_content'] += '\n'+addendum
+        old_field=s['eight_fields'][7]
+        s['eight_fields'][7]=(old_field[0],old_field[1]+'\n'+addendum)
+    if maker or address:
+        desc=(maker if maker else ('[MANUFACTURER NOT PROVIDED]' if lang=='en' else '[製造商待提供]'))
+        desc+='; '+(address if address else
+            ('[FULL ADDRESS TO BE CONFIRMED]' if lang=='en' else '[完整地址待確認]'))
+        desc+=('; [USER-DECLARED — LEGAL IDENTITY TO BE VERIFIED]' if lang=='en'
+               else '；[使用者提供，法定身分待確認]')
+        s['eight_fields'][1]=(s['eight_fields'][1][0],desc)
     return s
 
 
-def create_document(language: str, product=None, analysis=None) -> bytes:
+def create_document(language: str, product=None, analysis=None, context=None) -> bytes:
     """Create the official-Annex structure as an UNSIGNED/UNISSUED draft."""
     if language not in ('zh', 'en'):
         raise ValueError('language must be zh or en')
     if product is None:
         raise ValueError('必須提供實際分析產品，禁止沿用示範料號或產品資料。')
-    s = _strings_for_product(language, product, analysis)
+    s = _strings_for_product(language, product, analysis, context=context)
     doc = Document()
     section = doc.sections[0]
     section.page_width = Cm(21)
@@ -462,7 +493,7 @@ def create_document(language: str, product=None, analysis=None) -> bytes:
     return output.getvalue()
 
 
-def two_language_documents(product=None, analysis=None) -> tuple[bytes, bytes]:
+def two_language_documents(product=None, analysis=None, context=None) -> tuple[bytes, bytes]:
     """Return independently editable Traditional Chinese and English DOCX bytes."""
-    return (create_document('zh', product, analysis),
-            create_document('en', product, analysis))
+    return (create_document('zh', product, analysis, context=context),
+            create_document('en', product, analysis, context=context))
