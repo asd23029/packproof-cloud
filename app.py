@@ -609,6 +609,50 @@ if active == '產生文件':
                         file_name=f'{safe_download_stem(p.sku)}_{tag}_documents.zip',mime='application/zip')
                 except (ValueError,RuntimeError,CloudError,OSError) as exc:
                     st.error(f'無法產生文件：{exc}')
+            if context:
+                st.markdown('### 依收件對象產生實用文件')
+                st.caption('內部底稿給品保與法遵、技術資料包給國外客戶、簽署前檢查給責任製造商。'
+                           'EPR 表僅為數據準備，尚非主管機關申報文件。')
+                from packproof.case_workflow import normalize_workspace
+                ws=normalize_workspace(context.get('workflow'))
+                if not ws['manufacturer'] or not ws['components']:
+                    st.warning('尚未完成製造商資料或 BOM；可先產生待補資料底稿，'
+                               '請至「法規預審」的出口案件工作台補齊。')
+                ready=readiness(p,context)
+                st.write('**案件狀態：** '+ready['state']+
+                         f"｜待補／待確認項目 {len(ready['missing'])} 項")
+                purpose=st.selectbox('文件用途與收件人',[
+                    '內部品保／法遵預審底稿',
+                    '國外客戶技術資料包',
+                    '法定製造商簽署前檢查表',
+                    '供應商補件要求',
+                    'EPR 重量資料準備',
+                    '完整資料包（ZIP）'],key='report_audience')
+                exports={
+                    '內部品保／法遵預審底稿':(internal_review,'internal_review.docx'),
+                    '國外客戶技術資料包':(customer_packet,'customer_packet.docx'),
+                    '法定製造商簽署前檢查表':(signature_readiness,'signature_checklist.docx'),
+                    '供應商補件要求':(supplier_request,'supplier_request.docx'),
+                    'EPR 重量資料準備':(epr_workbook,'epr_data.xlsx')}
+                try:
+                    if purpose == '完整資料包（ZIP）':
+                        blob=deliverables(p,analysis,context)
+                        filename=safe_download_stem(p.sku)+'_export_delivery.zip'
+                        mime='application/zip'
+                    else:
+                        writer,suffix=exports[purpose]
+                        blob=writer(p,context)
+                        filename=safe_download_stem(p.sku)+'_'+suffix
+                        mime=('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                              if suffix.endswith('xlsx')
+                              else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+                    st.download_button('下載：'+purpose,blob,file_name=filename,mime=mime,
+                                       type='primary',width='stretch')
+                    if purpose=='國外客戶技術資料包':
+                        st.caption('客戶資料包包含測試與聲明文件的索引，'
+                                   '尚未包含可供外部驗證的原始檢測 PDF；請由負責人逐份核實並另附。')
+                except (ValueError,RuntimeError,CloudError,OSError) as exc:
+                    st.error('文件產生失敗：'+str(exc))
     else:
         st.write('選擇本次要檢驗的多個 SKU。每筆使用自己已儲存的出口市場與查核情境，'
                  '獨立輸出中英文 Word，並附 Excel 批次預審總表。')
@@ -642,8 +686,11 @@ if active == '產生文件':
                           '來源':resolved[i][0].filename,'頁碼':resolved[i][1].page}
                          for i in selected_ids]
                 st.dataframe(preview,hide_index=True,width='stretch')
-            selection_key=tuple((resolved[i][0].sha256,resolved[i][1].sku,
-                                  resolved[i][1].page,i) for i in selected_ids)
+            selection_key=(tuple((resolved[i][0].sha256,resolved[i][1].sku,
+                                   resolved[i][1].page,i) for i in selected_ids),
+                           include_delivery)
+            include_delivery=st.checkbox('批次包含內部底稿、客戶資料包及 EPR 數據',
+                value=True,key='batch_delivery_documents')
             if st.button('開始批次檢驗並產生報告',type='primary',
                          disabled=not bool(selected_ids),width='stretch'):
                 try:
@@ -657,7 +704,7 @@ if active == '產生文件':
                         archive,rows=batch_documents(
                             selected_items,
                             [doc for doc,_ in selected_items],
-                            contexts,laws_by_market)
+                            contexts,laws_by_market,include_delivery=include_delivery)
                     st.session_state['batch_export_result']=(selection_key,archive,rows)
                     st.success(f'已完成 {len(rows)} 筆批次預審。')
                 except (CloudError,ValueError,RuntimeError,OSError) as exc:
