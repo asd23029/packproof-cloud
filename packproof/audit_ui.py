@@ -40,7 +40,8 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
     else:
         legal=evaluate_market(product,market,context)
     try:
-        case=prepare_case(product,relevant,market,context,legal)
+        case=prepare_case(product,relevant,market,context,legal,
+                          candidate_docs=case_analyses)
     except ValueError as exc:
         st.warning(str(exc));return
     case_fp=case['fingerprint']
@@ -64,6 +65,14 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
         else:
             st.warning('這個商品沒有可逐字核對的來源引句。AI 無法產生有來源的文件事實判斷。')
         st.caption('來源引句存在性不等於欄位與商品的二維位置配對已完成驗證。')
+    if case.get('test_report_candidates'):
+        with st.expander('已選文件中的檢驗／測試報告候選頁面',expanded=False):
+            st.info('這些是關鍵字辨識的可能報告頁面，不代表報告正確、測試通過或適用所選 SKU。')
+            for item in case['test_report_candidates']:
+                st.write(f"**{item['file']}｜第 {item['page']} 頁｜{item['kind']}**")
+                st.caption(item['relation'])
+                st.code(item['excerpt'],language='text',wrap_lines=True)
+            st.caption('如需作為正式證據，請在「法規預審」的證據登錄中填寫文件版本、負責人和對應規則。')
     st.markdown('### 使用 AI 產生可執行的稽核建議')
     st.write('**交付內容：** 可追溯的風險摘要、逐項核對方式、供應商補件問題、Word 稽核紀錄。')
     provider, model, api_key = provider_controls(setting, 'audit')
@@ -73,8 +82,8 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
     request_fp=sha256((case_fp+'\0'+question.strip()+'\0'+provider+'\0'+model).encode()).hexdigest()
     consent=st.checkbox(
          '我同意將選中 SKU 的欄位、原文引句、BOM、已登錄證據摘要、缺失待辦、'
-         '目的市場及預審清單傳送至所選 AI 供應商。'
-         '不會上傳整份 PDF、其他商品或 API 金鑰。',key='audit_consent')
+         '目的市場、預審清單與已選文件的候選測試頁文字傳送至所選 AI 供應商。'
+         '不會上傳整份 PDF、其他商品或 API 金鑰；候選測試頁與本 SKU 的關聯仍需人工確認。',key='audit_consent')
     st.caption('每個帳號每日最多進行 10 次 AI 呼叫。')
     if st.button('開始 AI 案件稽核',type='primary',
                  disabled=not (api_key and consent),width='stretch'):
