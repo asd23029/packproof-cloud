@@ -80,9 +80,25 @@ def prepare_case(product, analyses, market: str, context=None, market_rules=None
             'official_url':str(getattr(f,'legal_url',''))[:240]} for f in (market_rules or [])[:12]]
     safe_context={k:str(context.get(k,'') or '')[:150] for k in
                   ('market','subregion','actor','market_date','is_packaging','food_contact','intended_use')}
+    from .case_workflow import normalize_workspace
+    workflow=normalize_workspace(context.get('workflow'))
+    # Structured metadata is supporting *context*, not independent proof of
+    # material claims or verified test results.
+    case_metadata={
+        'manufacturer_recorded':bool(workflow['manufacturer']),
+        'bom':[{k:str(c.get(k,'') or '')[:110] for k in ('name','material','weight_g','supplier')}
+               for c in workflow['components'][:15]],
+        'evidence_register':[{'type':str(e.get('type',''))[:55],
+            'document':str(e.get('document',''))[:150],
+            'review_status':str(e.get('status',''))[:45]}
+            for e in workflow['evidence'][:20]],
+        'open_tasks':[str(t.get('title',''))[:160] for t in workflow['tasks']
+                      if t.get('status')!='已完成'][:10],
+    }
     case={'sku':sku,'market':market,'documents':documents,'records':records[:20],
           'evidence':evidence,'deterministic_issues':issues[:20],
-          'context':safe_context,'rule_checklist':rules}
+          'context':safe_context,'rule_checklist':rules,
+          'workbook_context':case_metadata}
     case['fingerprint']=sha256(json.dumps(case,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     return case
 
@@ -96,6 +112,10 @@ def build_audit_prompt(case: dict, question: str='') -> str:
         payload['evidence']=payload['evidence'][:22]
         payload['rule_checklist']=payload['rule_checklist'][:5]
         payload['deterministic_issues']=payload['deterministic_issues'][:10]
+        if 'workbook_context' in payload:
+            payload['workbook_context']['bom']=payload['workbook_context']['bom'][:6]
+            payload['workbook_context']['evidence_register']=payload['workbook_context']['evidence_register'][:8]
+            payload['workbook_context']['open_tasks']=payload['workbook_context']['open_tasks'][:5]
         text=json.dumps(payload,ensure_ascii=False,separators=(',',':'))
     if len(text)>17000:
         raise ValueError('案件資料過多，請縮減關聯文件後重試。')
@@ -106,6 +126,8 @@ def build_audit_prompt(case: dict, question: str='') -> str:
         '明確的文件事實只可引用 evidence 中的有效 E 編號。'
         '缺漏資料用 type=missing，evidence_ids 為空；其他問題必須附有效 E 編號。'
         '法規規則為初步核對清單，並非法律全文；需要覆核的規定請以官方原文再確認。'
+        'workbook_context 僅是使用者登錄的 BOM、測試文件名稱及工作項目；'
+        '沒有逐字原文的測試報告不能當作已通過試驗，也不能捏造其測試結果。'
         '以台灣繁體中文只回傳單一 JSON：'
         '{"summary":"稽核摘要","findings":[{"title":"問題","type":"conflict|missing|review",'
         '"priority":"high|medium|low","reason":"原因","evidence_ids":["E1"],'
