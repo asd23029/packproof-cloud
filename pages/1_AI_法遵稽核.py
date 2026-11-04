@@ -13,6 +13,7 @@ if str(ROOT) not in sys.path:
 
 from packproof.cloud_backend import CloudCaseStore, CloudError, refresh_login
 from packproof.audit_ui import render_audit_ui
+from packproof.product_selector import choose_product
 
 st.set_page_config(page_title='PackProof｜AI 法遵稽核助手',page_icon='🔎',
                    layout='wide',initial_sidebar_state='expanded')
@@ -107,11 +108,10 @@ if not products:
     st.page_link('app.py',label='返回商品覆核',icon='🔍')
     st.stop()
 
-with st.sidebar:
-    product_index=st.selectbox('要稽核的商品',range(len(products)),
-        format_func=lambda i:f'{products[i].sku}｜{products[i].name[:23]}',
-        key='audit_selected_product')
-product=products[product_index]
+# Keep the selected SKU aligned with the main review / report workflow.
+product_index, product = choose_product(
+    products, selected_sha, user_id, 'AI法遵稽核'
+)
 
 render_audit_ui(store,selected_sha,analysis,documents,product,setting)
 
