@@ -130,14 +130,21 @@ def batch_documents(items, analyses: list, contexts: dict,
                         if field not in product.fields and str(getattr(product,field,'') or '').strip()]
                 if manual:
                     issue_titles.append('人工修正／補填尚無原始直接引句：'+', '.join(manual))
+                report_product=deepcopy(product)
+                # Preserve human-supplied/unverifiable entries, but mark them
+                # visibly as unconfirmed in both the EU and other-market Word.
+                for field in CHECK_FIELDS:
+                    value=str(getattr(report_product,field,'') or '').strip()
+                    if value and field not in report_product.fields:
+                        setattr(report_product,field,'[來源引句待確認] '+value)
                 if market=='EU':
                     allowed=set(CaseContext.__dataclass_fields__)
                     ctx=CaseContext(**{k:v for k,v in context.items() if k in allowed})
                     findings=evaluate(product,ctx)
-                    zh,en=two_language_documents(product,analysis)
+                    zh,en=two_language_documents(report_product,analysis)
                 else:
                     findings=evaluate_market(product,market,context)
-                    zh,en=market_documents(product,analysis,market,context,laws.get(market,[]))
+                    zh,en=market_documents(report_product,analysis,market,context,laws.get(market,[]))
                 issue_titles.extend(f.subject for f in findings
                                     if f.status not in ('資料已取得',)) 
                 stem=safe_download_stem(product.sku)
