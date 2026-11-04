@@ -244,7 +244,8 @@ def market_documents(product, analysis, market: str, context: dict | None = None
             line.add_run(label + ": ")
             info = str(value).strip()
             run = line.add_run(info if info else ("[待確認]" if zh else "[TO BE CONFIRMED]"))
-            if not info:
+            if (not info or info.startswith(('[來源引句待確認]', '[人工修正待佐證]',
+                                                   '[待確認]', '[TO BE CONFIRMED]'))):
                 run.font.color.rgb = RGBColor(188, 32, 46)
         doc.add_heading("二、國別法規與證據缺口" if zh else "2. Country-specific preliminary checks", 1)
         for finding in findings:
