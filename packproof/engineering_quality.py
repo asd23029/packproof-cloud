@@ -16,7 +16,6 @@ import json
 
 from .offline_engine import Analysis, DocumentReadError, Product
 
-MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 160 * 1024 * 1024
 MAX_ARCHIVE_MEMBERS = 2000
 ARCHIVE_EXTENSIONS = {".docx", ".xlsx"}
@@ -34,11 +33,9 @@ class QualityIssue:
 
 
 def validate_upload(filename: str, data: bytes) -> None:
-    """Reject invalid/overlarge data before handing it to a document parser."""
+    """Check document integrity and guard against malicious archive expansion."""
     if not data:
         raise DocumentReadError("檔案為空；請重新上傳。")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise DocumentReadError("檔案超過 100 MB；請先拆分。")
     suffix = PurePath(filename).suffix.lower()
     if suffix == ".pdf" and not data.startswith(b"%PDF-"):
         raise DocumentReadError("檔案副檔名為 PDF，但不是有效的 PDF 檔頭。")
