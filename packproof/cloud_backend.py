@@ -186,10 +186,32 @@ def auth_call(url: str, anon_key: str, method: str, route: str, payload=None) ->
     except requests.RequestException as exc:
         raise CloudError('登入服務無法連線，請檢查網路。') from exc
     if not r.ok:
-        if r.status_code in (400,401,422):
+        # Supabase Auth uses distinct error codes for global outgoing-email
+        # quota versus per-client throttling. Do not tell users they made too
+        # many attempts when the project's shared email allowance is exhausted.
+        try:
+            body = r.json()
+        except (ValueError, TypeError):
+            body = {}
+        body = body if isinstance(body, dict) else {}
+        code = str(body.get('code') or body.get('error_code')
+                   or r.headers.get('x-sb-error-code', '')).lower()
+        if code == 'over_email_send_rate_limit':
+            raise CloudError(
+                '目前網站共用的驗證信寄送額度已滿，註冊暫時無法完成。'
+                '請勿反覆提交；網站管理員需要設定自訂 SMTP 寄信服務。'
+                '在此之前可先使用訪客模式。')
+        if code == 'email_address_not_authorized':
+            raise CloudError(
+                '目前網站寄信服務尚未開放一般使用者信箱。'
+                '管理員需要設定自訂 SMTP 寄信服務，才能寄送註冊驗證信。'
+                '可先使用訪客模式。')
+        if r.status_code == 429:
+            raise CloudError('短時間內請求次數過多，請稍後再試，避免重複送出。')
+        if r.status_code in (400, 401, 422):
+            if route == 'signup':
+                raise CloudError('無法建立帳號，請檢查電子郵件格式與密碼要求。')
             raise CloudError('帳號或密碼不正確，或尚未完成信箱驗證。')
-        if r.status_code==429:
-            raise CloudError('嘗試次數過多，請稍後再試。')
         raise CloudError('帳號服務暫時無法使用。')
     return r.json()
 
