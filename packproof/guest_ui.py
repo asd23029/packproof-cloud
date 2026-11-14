@@ -1,7 +1,7 @@
 """Session-only guest workspace. Never touches Supabase or other users' data."""
 from __future__ import annotations
-from dataclasses import asdict
 import json
+import pymupdf
 import streamlit as st
 from packproof.offline_engine import analyze_upload, DocumentReadError
 from packproof.engineering_quality import validate_upload
@@ -10,20 +10,24 @@ from packproof.markets import MARKETS, evaluate_market
 
 def render_guest():
     st.title("PackProof｜訪客體驗")
-    st.info("訪客模式：無須註冊。文件僅在本次 Streamlit 工作階段處理，不會寫入 Supabase；重新整理或工作階段結束後可能遺失。請勿上傳機密文件。")
+    st.info("訪客模式：無須註冊，資料不寫入 Supabase。這是快速文字辨識，掃描頁及圖片 OCR 暫不開放，以避免免費服務長時間卡住。工作階段結束資料會遺失；請勿上傳機密文件。")
     if st.button("返回登入／建立帳號"):
         st.session_state.pop("guest_mode", None)
         st.session_state.pop("guest_analysis", None)
         st.rerun()
-    file = st.file_uploader("上傳文件進行辨識（最大 25 MB）", type=["pdf","docx","xlsx","csv","txt","png","jpg","jpeg"], key="guest_file")
+    file = st.file_uploader("上傳文件進行快速辨識（最大 8 MB；PDF 最多 12 頁）", type=["pdf","docx","xlsx","csv","txt"], key="guest_file")
     if st.button("開始辨識", type="primary", disabled=file is None):
         try:
             content=file.getvalue()
-            if len(content)>25*1024*1024:
-                raise ValueError("檔案不可超過 25 MB")
+            if len(content)>8*1024*1024:
+                raise ValueError("訪客模式每份檔案不可超過 8 MB")
+            if file.name.lower().endswith(".pdf"):
+                with pymupdf.open(stream=content, filetype="pdf") as doc:
+                    if len(doc)>12:
+                        raise ValueError("訪客模式 PDF 最多辨識 12 頁；請先拆分文件")
             validate_upload(file.name,content)
             with st.spinner("正在分析文件…"):
-                st.session_state["guest_analysis"]=analyze_upload(content,file.name,use_ocr=True)
+                st.session_state["guest_analysis"]=analyze_upload(content,file.name,use_ocr=False)
             st.success("文件辨識完成")
         except (ValueError,DocumentReadError,OSError) as exc:
             st.error(str(exc))
