@@ -142,7 +142,7 @@ def test_custom_country_law_pdf_can_be_indexed_as_unverified_source():
         def __init__(self):
             self.tables=[]
             self.storage=[]
-        def storage_upload(self,path,data,mime):
+        def storage_upload_document(self,path,data,mime):
             self.storage.append((path,len(data),mime))
         def upsert(self,table,payload,keys):
             self.tables.append(table)
