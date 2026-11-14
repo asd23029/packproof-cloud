@@ -100,6 +100,73 @@ class SupabaseAPI:
         return self.request('POST', '/storage/v1/object/packproof-private/' + quote(path, safe='/'),
                             content=data, headers={'Content-Type':mime,'x-upsert':'true'},timeout=120)
 
+    # Keep every Storage request small, even for a large logical document.
+    # The manifest occupies the original path, so existing database rows and
+    # ownership-based Storage policies do not need to change.
+    _CHUNK_SIZE = 4 * 1024 * 1024
+    _CHUNK_MARKER = b'PACKPROOF-CHUNKED-STORAGE-V1\\n'
+
+    def storage_upload_document(self, path: str, data: bytes, mime: str):
+        if len(data) <= self._CHUNK_SIZE:
+            return self.storage_upload(path, data, mime)
+        uploaded = []
+        try:
+            for index, start in enumerate(range(0, len(data), self._CHUNK_SIZE)):
+                part_path = f'{path}.parts/{index:06d}'
+                self.storage_upload(part_path, data[start:start + self._CHUNK_SIZE],
+                                    'application/octet-stream')
+                uploaded.append(part_path)
+            manifest = {
+                'parts': len(uploaded),
+                'size': len(data),
+                'sha256': sha256(data).hexdigest(),
+            }
+            self.storage_upload(path,
+                self._CHUNK_MARKER + json.dumps(manifest, separators=(',', ':')).encode('ascii'),
+                'application/json')
+        except Exception:
+            for part_path in uploaded:
+                try:
+                    self.storage_remove(part_path)
+                except Exception:
+                    pass
+            raise
+
+    def _document_manifest(self, data: bytes):
+        if not data.startswith(self._CHUNK_MARKER):
+            return None
+        try:
+            obj = json.loads(data[len(self._CHUNK_MARKER):].decode('ascii'))
+            count, size, digest = obj['parts'], obj['size'], obj['sha256']
+            if (not isinstance(count, int) or isinstance(count, bool) or count < 1
+                or not isinstance(size, int) or size <= self._CHUNK_SIZE
+                or count != (size + self._CHUNK_SIZE - 1) // self._CHUNK_SIZE
+                or not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest)):
+                raise ValueError('invalid manifest')
+            return obj
+        except (ValueError, KeyError, TypeError, UnicodeError) as exc:
+            raise CloudError('雲端文件的分段資訊損壞，請聯絡管理員。') from exc
+
+    def storage_download_document(self, path: str) -> bytes:
+        data = self.storage_download(path)
+        manifest = self._document_manifest(data)
+        if manifest is None:
+            return data
+        pieces = []
+        for index in range(manifest['parts']):
+            pieces.append(self.storage_download(f'{path}.parts/{index:06d}'))
+        joined = b''.join(pieces)
+        if len(joined) != manifest['size'] or sha256(joined).hexdigest() != manifest['sha256']:
+            raise CloudError('雲端文件驗證失敗，請重新上傳。')
+        return joined
+
+    def storage_remove_document(self, path: str):
+        manifest = self._document_manifest(self.storage_download(path))
+        if manifest is not None:
+            for index in range(manifest['parts']):
+                self.storage_remove(f'{path}.parts/{index:06d}')
+        return self.storage_remove(path)
+
     def storage_remove(self, path: str):
         return self.request('DELETE', '/storage/v1/object/packproof-private/' + quote(path,safe='/'))
 
@@ -178,7 +245,7 @@ class CloudCaseStore:
                   'xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                   'png':'image/png','jpg':'image/jpeg','jpeg':'image/jpeg',
                   'csv':'text/csv','txt':'text/plain'}.get(suffix.removeprefix('.'),'application/octet-stream')
-            self.api.storage_upload(f'{self.user_id}/documents/{sha}',contents,mime)
+            self.api.storage_upload_document(f'{self.user_id}/documents/{sha}',contents,mime)
         self.api.upsert('pp_sources',{'user_id':self.user_id,'sha':sha,
                         'name':Path(filename).name[:255], 'size':len(contents)},'user_id,sha')
         return sha
@@ -207,14 +274,14 @@ class CloudCaseStore:
         # After that, remove the database row; child rows cascade.
         if not self._exists(sha):
             raise CloudError('找不到此文件。')
-        self.api.storage_remove(f'{self.user_id}/documents/{sha}')
+        self.api.storage_remove_document(f'{self.user_id}/documents/{sha}')
         self.api.request('DELETE','/rest/v1/pp_sources',params=self._scope(sha))
 
     def get_bytes(self, sha: str) -> bytes:
         self._scope(sha)
         if not self._exists(sha):
             raise KeyError('找不到此文件。')
-        return self.api.storage_download(f'{self.user_id}/documents/{sha}')
+        return self.api.storage_download_document(f'{self.user_id}/documents/{sha}')
 
     def get_analysis(self, sha: str) -> Analysis:
         rows=self.api.rows('pp_results',{**self._scope(sha),'select':'payload','limit':'1'})
@@ -329,12 +396,12 @@ class CloudLegalIndex:
             raise ValueError('此市場只接受系統列入白名單的政府官方 HTTPS 網址。')
         elif expected_market and expected_market != jurisdiction:
             raise ValueError('法規網址所屬國家與所選目的市場不一致。')
-        if not content.startswith(b'%PDF-') or len(content) > 15 * 1024 * 1024:
-            raise ValueError('僅支援 15 MB 以下、具有 PDF 檔頭的文件。')
+        if not content.startswith(b'%PDF-'):
+            raise ValueError('法規文件必須具有有效的 PDF 檔頭。')
         try:
             with pymupdf.open(stream=content, filetype='pdf') as pdf:
-                if not 1 <= len(pdf) <= 300:
-                    raise ValueError('法規文件頁數須介於 1–300 頁。')
+                if len(pdf) < 1:
+                    raise ValueError('法規 PDF 不可為空。')
                 pages = [(i + 1, page.get_text('text', sort=True)) for i, page in enumerate(pdf)]
         except (pymupdf.FileDataError, pymupdf.FileNotFoundError) as exc:
             raise ValueError('無法解析法規 PDF。') from exc
@@ -359,9 +426,7 @@ class CloudLegalIndex:
                         'section': match.group(0) if match else '法規段落未辨識',
                         'content': snippet,
                     })
-        if len(fragments) > 800:
-            raise ValueError('法規文件過長，請拆分 PDF 後匯入。')
-        self.api.storage_upload(f'{self.uid}/laws/{digest}', content, 'application/pdf')
+        self.api.storage_upload_document(f'{self.uid}/laws/{digest}', content, 'application/pdf')
         self.api.upsert('pp_legal_sources', {
             'user_id': self.uid, 'sha': digest,
             'title': Path(filename).name[:255],
