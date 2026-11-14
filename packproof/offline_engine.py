@@ -276,11 +276,9 @@ def _assign_page(filename: str, page_num: int, lines: list[Line]) -> list[Produc
     return result
 
 
-MAX_OCR_PAGES_PER_DOCUMENT = 25
-
-def analyze_pdf(data: bytes, name: str, max_pages: int = 250, use_ocr: bool = False) -> Analysis:
-    if not data or len(data) > 100 * 1024 * 1024:
-        raise DocumentReadError("PDF 為空或超過 100 MB；請拆分後再上傳。")
+def analyze_pdf(data: bytes, name: str, max_pages: int | None = None, use_ocr: bool = False, progress=None) -> Analysis:
+    if not data:
+        raise DocumentReadError("PDF 內容為空。")
     try:
         pdf = pymupdf.open(stream=data, filetype="pdf")
     except Exception as exc:
@@ -288,14 +286,13 @@ def analyze_pdf(data: bytes, name: str, max_pages: int = 250, use_ocr: bool = Fa
     try:
         if pdf.is_encrypted:
             raise DocumentReadError("加密 PDF 請先取得合法密碼並解除保護。")
-        if len(pdf) > max_pages:
-            raise DocumentReadError(f"文件超過 {max_pages} 頁，請拆分後上傳。")
+        if max_pages is not None and len(pdf) > max_pages:
+            raise DocumentReadError(f"PDF 超過指定的 {max_pages} 頁處理範圍。")
         products: list[Product] = []
         warnings: list[str] = []
         page_text: dict[int, str] = {}
         scanned_pages = []
         recognized_pages = []
-        ocr_attempts = 0
         skipped_ocr_pages = []
         for n, pg in enumerate(pdf, start=1):
             lines = _page_lines(pg, n)
@@ -314,29 +311,26 @@ def analyze_pdf(data: bytes, name: str, max_pages: int = 250, use_ocr: bool = Fa
             needs_ocr = text_length < 20 or (text_length < 90 and almost_full_page_image)
             if needs_ocr:
                 if use_ocr:
-                    if ocr_attempts >= MAX_OCR_PAGES_PER_DOCUMENT:
+                    from .offline_ocr import ocr_pdf_page
+                    try:
+                        detected = ocr_pdf_page(pg, n)
+                        if detected:
+                            lines = sorted(lines + detected, key=lambda row: (row.y0, row.x0))
+                            recognized_pages.append(n)
+                    except DocumentReadError as exc:
                         skipped_ocr_pages.append(n)
-                    else:
-                        from .offline_ocr import ocr_pdf_page
-                        try:
-                            ocr_attempts += 1
-                            detected = ocr_pdf_page(pg, n)
-                            if detected:
-                                lines = sorted(lines + detected, key=lambda row: (row.y0, row.x0))
-                                recognized_pages.append(n)
-                        except DocumentReadError as exc:
-                            skipped_ocr_pages.append(n)
-                            warnings.append(f'第 {n} 頁 OCR 未完成：{exc}')
+                        warnings.append(f'第 {n} 頁 OCR 未完成：{exc}')
                 if sum(len(l.text) for l in lines) < 20:
                     scanned_pages.append(n)
             page_text[n] = "\n".join(row.text for row in sorted(lines, key=lambda t: (t.y0, t.x0)))
             products.extend(_assign_page(name, n, lines))
+            if progress is not None:
+                progress(n, len(pdf))
         if recognized_pages:
             warnings.append(f"已完成 {len(recognized_pages)} 頁圖片文字辨識，請檢查商品編碼及各項資料。")
         if skipped_ocr_pages:
             warnings.append(f"有 {len(skipped_ocr_pages)} 頁尚未 OCR（頁碼：{skipped_ocr_pages[:30]}）。"
-                            f"為避免運算資源耗盡，單次最多辨識 {MAX_OCR_PAGES_PER_DOCUMENT} 頁；"
-                            "請拆分文件後分批處理。")
+                            "可重新上傳失敗頁面重試辨識。")
         if scanned_pages:
             warnings.append(f"有 {len(scanned_pages)} 頁未取得足夠文字（頁碼：{scanned_pages[:30]}），請確認掃描品質。")
         if not products:
@@ -369,7 +363,7 @@ def _from_rows(rows: list[dict[str, Any]], filename: str, hash_: str) -> Analysi
     return Analysis(filename, hash_, 1, items, ["表格內容僅按原欄名對應，不推定尚未提供的檢測證據"], {})
 
 
-def analyze_upload(data: bytes, filename: str, use_ocr: bool = False) -> Analysis:
+def analyze_upload(data: bytes, filename: str, use_ocr: bool = False, progress=None) -> Analysis:
     """無須固定 Excel 模板，直接分析公司原有的 PDF/Word/Excel 等文件。"""
     extension = filename.rsplit(".", 1)[-1].lower()
     if extension not in SUPPORTED_EXTENSIONS:
@@ -378,7 +372,7 @@ def analyze_upload(data: bytes, filename: str, use_ocr: bool = False) -> Analysi
     from .engineering_quality import validate_upload
     validate_upload(filename, data)
     if extension == "pdf":
-        return analyze_pdf(data, filename, use_ocr=use_ocr)
+        return analyze_pdf(data, filename, use_ocr=use_ocr, progress=progress)
     hash_ = hashlib.sha256(data).hexdigest()
     try:
         if extension == "docx":
