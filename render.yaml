@@ -4,6 +4,8 @@ services:
     runtime: docker
     plan: free
     region: singapore
+    # In a Blueprint-managed service, wait for GitHub Actions to pass.
+    autoDeployTrigger: checksPass
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /_stcore/health
