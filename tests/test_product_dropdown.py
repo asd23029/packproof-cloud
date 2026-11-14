@@ -70,6 +70,7 @@ def test_ai_audit_page_uses_same_selected_sku():
         at = app_test("商品覆核").run()
         _dropdown(at).select(1).run()
         assert not at.exception
-        at.switch_page("pages/1_AI_法遵稽核.py").run()
+        at.session_state["page"] = "AI 分析與稽核"
+        at.run()
         assert not at.exception
         assert _dropdown(at).value == 1

@@ -189,6 +189,12 @@ def navigate(page: str) -> None:
     st.session_state['page'] = page
 
 
+def navigate_ai_audit() -> None:
+    """Open the primary audit workflow from any other PackProof step."""
+    st.session_state['page'] = 'AI 分析與稽核'
+    st.session_state['ai_workspace_mode'] = '法遵稽核'
+
+
 with st.sidebar:
     st.markdown('## 📦 PackProof')
     st.caption('文件合規管理')
@@ -198,7 +204,9 @@ with st.sidebar:
         st.rerun()
     st.divider()
     st.caption('主要流程：匯入文件 → 商品覆核 → 法規預審 → 產生文件')
-    active = st.radio('功能選單', ['總覽','匯入文件','商品覆核','法規預審','產生文件','AI 輔助','官方法規查詢','操作紀錄'], label_visibility='collapsed',key='page')
+    if st.session_state.get('page') == 'AI 輔助':
+        st.session_state['page'] = 'AI 分析與稽核'
+    active = st.radio('功能選單', ['總覽','匯入文件','商品覆核','法規預審','產生文件','AI 分析與稽核','官方法規查詢','操作紀錄'], label_visibility='collapsed',key='page')
     st.divider()
     st.caption('訪客資料僅存於目前工作階段，離開後可能遺失。' if guest_mode else '文件存放於私人雲端空間')
 st.title(active)
@@ -237,7 +245,8 @@ if active == '總覽':
         st.caption('取得目的國中英文預審報告。')
         st.button('前往產生文件',disabled=not existing_sources,width='stretch',
                   on_click=navigate,args=('產生文件',))
-    st.page_link('pages/1_AI_法遵稽核.py',label='AI 法遵稽核助手（延伸工具）',icon='🔎')
+    st.button('開啟 AI 法遵稽核', disabled=not existing_sources,
+              on_click=navigate_ai_audit, width='stretch')
     if existing_sources:
         st.markdown('### 最近文件')
         st.dataframe([{'檔案':x['name'],'商品數':x['products']} for x in existing_sources[:10]],hide_index=True,width='stretch')
@@ -350,7 +359,7 @@ if not sources:
         st.info('尚無商品可查核。')
     elif active == '產生文件':
         st.info('尚無商品可輸出。')
-    elif active == 'AI 輔助':
+    elif active == 'AI 分析與稽核':
         st.info('尚未匯入文件，請先新增文件。')
     elif active == '操作紀錄':
         st.info('目前沒有操作紀錄。')
@@ -377,7 +386,7 @@ products = analysis.products
 chosen_idx, selected_product = choose_product(
     products, sha, user_id, active
 )
-if selected_product is None and active in ('法規預審', '產生文件', 'AI 輔助'):
+if selected_product is None and active in ('法規預審', '產生文件', 'AI 分析與稽核'):
     st.info('尚無可檢驗產品，請先至「商品覆核」建立或確認產品。')
 
 if active == '商品覆核':
@@ -749,91 +758,106 @@ if active == '產生文件':
                     mime='application/zip',type='primary',width='stretch')
                 st.caption('報告為資料預審與補件底稿，仍須核對來源與各國現行法律。')
     st.divider()
-    st.page_link('pages/1_AI_法遵稽核.py',label='延伸：AI 法遵稽核助手',icon='🔎')
+    st.button('前往 AI 法遵稽核', on_click=navigate_ai_audit,
+              width='stretch')
     st.button('下一步：官方法規查詢（選用）',width='stretch',
               on_click=navigate,args=('官方法規查詢',))
 
-if active == 'AI 輔助':
-    st.subheader('AI 輔助辨識')
-    st.write('AI 可協助找出商品欄位及原文依據。建議內容需要人工確認。')
-    st.caption('每日每個帳號最多分析 10 次。')
-    provider, model, api_key = provider_controls(setting, 'extract')
-    if selected_product and analysis.pages.get(selected_product.page,'').strip():
-        page_text=analysis.pages.get(selected_product.page,'')
-        st.caption(f'來源文件：{analysis.filename}，第 {selected_product.page} 頁')
-        consent=st.checkbox('我同意將目前這一頁的文字傳送至選定的 AI 供應商進行分析。')
-        if st.button('開始分析',type='primary',disabled=not bool(api_key) or not consent or not page_text):
-            try:
-                with st.spinner('正在分析文件...'):
-                    s.consume_ai_credit()
-                    allowed={p.sku for p in analysis.products if p.page==selected_product.page}
-                    prompt=('你是商品規格表候選資訊辨識工具。不要猜測或宣稱符合法規。'
-                            '只回傳JSON {"products":[{"sku":"...","fields":'
-                            '{"material":{"value":"...","quote":"原文逐字引句"}}}]}。'
-                            '當多欄可能混淆時不要給出欄位。每個quote必須原文完全一致。'
-                            f'允許商品編碼：{sorted(allowed)}。\n原文：\n{page_text[:14000]}')
-                    raw=generate_json(prompt,provider,api_key,model)
-                    proposals=verify_fields(_parse_model_json(raw),page_text,allowed)
-                    st.session_state['ai_proposals']=proposals
-                    st.session_state['ai_proposal_sha']=sha
-                    st.session_state['ai_proposal_page']=selected_product.page
-                    st.session_state['ai_proposal_provider']=provider
-                    st.session_state['ai_proposal_model']=model
-                    st.success('分析完成，請確認以下建議。')
-            except (CloudError,LocalModelError,OSError,RuntimeError,KeyError,ValueError,TypeError) as exc:
-                st.error(str(exc))
-        if (st.session_state.get('ai_proposal_sha')==sha and
-            st.session_state.get('ai_proposal_page')==selected_product.page and
-            st.session_state.get('ai_proposal_provider')==provider and
-            st.session_state.get('ai_proposal_model')==model):
-            selected=st.session_state.get('ai_proposals',{}).get(selected_product.sku,{})
-            if selected:
-                st.markdown('#### AI 提取的候選欄位')
-                st.caption('每個建議均含目前頁面可逐字查到的原文引句。'
-                           '仍需人工確認是否屬於所選 SKU、版本與正確單位。')
-                with st.form('accept_ai_fields_'+sha+'_'+str(selected_product.page)+'_'+safe_download_stem(selected_product.sku)):
-                    accepted_fields={}
-                    for field,suggestion in selected.items():
-                        if field not in FIELDS:
-                            continue
-                        st.markdown('**'+FIELDS[field]+'**')
-                        st.caption('原文引句：'+suggestion['quote'][:280])
-                        accepted_fields[field]=st.checkbox(
-                            '採用 AI 建議：'+suggestion['value'][:120],
-                            value=False,key='ai_accept_'+field)
-                    reviewer_ai=st.text_input('採用人員（必填）')
-                    confirmed_ai=st.checkbox('我已對照原始文件，確認這些候選資料屬於目前 SKU')
-                    apply_ai=st.form_submit_button('儲存已勾選的 AI 建議',type='primary')
-                if apply_ai:
-                    chosen=[field for field,ticked in accepted_fields.items() if ticked]
-                    if not chosen or not reviewer_ai.strip() or not confirmed_ai:
-                        st.error('請勾選至少一個欄位，填寫採用人員並確認原始文件。')
-                    else:
-                        completed=0
-                        try:
-                            for field in chosen:
-                                suggestion=selected[field]
-                                if suggestion['quote'] not in page_text:
-                                    raise ValueError('原文引句已變更，請重新辨識。')
-                                s.record_correction(sha,selected_product,field,
-                                                    suggestion['value'],reviewer_ai)
-                                s._activity(sha,selected_product.sku,'AI_SUGGESTION_ACCEPTED',{
-                                    'field':field,'source_quote':suggestion['quote'][:300],
-                                    'page':selected_product.page,'provider':provider,
-                                    'model':model,'reviewer':reviewer_ai.strip()})
-                                completed+=1
-                            st.success(f'已儲存 {completed} 項候選欄位，並保留人工覆核紀錄。')
-                            st.rerun()
-                        except (CloudError,ValueError) as exc:
-                            st.error(f'已儲存 {completed} 項，其餘失敗：{exc}')
-            else:
-                st.info('目前沒有找到足夠原文依據的補充資料。')
-        st.caption('只傳送目前頁面的擷取文字至選定的 AI 服務，不會傳送整份原始 PDF。請依供應商服務條款使用。')
+if active == 'AI 分析與稽核':
+    st.write('使用目前選定的 SKU 與來源文件，進行跨文件稽核或補全商品欄位。')
+    st.caption('側邊欄可切換目前文件，並選擇最多 3 份關聯文件；原始文件與覆核紀錄保持可追溯。')
+    ai_mode = st.radio(
+        '分析功能',
+        ['法遵稽核', '欄位辨識'],
+        horizontal=True, key='ai_workspace_mode',
+        help='法遵稽核適用跨文件風險與補件檢查；欄位辨識適用單一商品來源頁的資訊補全。'
+    )
+    if ai_mode == '法遵稽核':
+        st.caption('檢查供應商文件的規格衝突、來源證據及法規預審疑點，並產出補件清單與可下載的稽核文件。')
+        from packproof.audit_ui import render_audit_ui
+        render_audit_ui(s, sha, analysis, case_analyses, selected_product, setting)
     else:
-        st.info('請選擇有可搜尋原文的 PDF、Word 或文字商品。Excel 可先使用「商品覆核」補填，或至 AI 法遵稽核助手分析。')
+        st.caption('僅分析選定商品的原文頁面；產生候選欄位後，由人工逐項核對並決定是否採用。')
+        st.subheader('AI 欄位辨識與補全')
+        st.write('根據目前選定的商品與來源頁面，擷取可逐字核對的材質、重量、尺寸及其他缺漏欄位。所有建議須人工確認後才會寫入紀錄。')
+        st.caption('每日每個帳號最多分析 10 次。')
+        provider, model, api_key = provider_controls(setting, 'extract')
+        if selected_product and analysis.pages.get(selected_product.page,'').strip():
+            page_text=analysis.pages.get(selected_product.page,'')
+            st.caption(f'來源文件：{analysis.filename}，第 {selected_product.page} 頁')
+            consent=st.checkbox('我同意將目前這一頁的文字傳送至選定的 AI 供應商進行分析。')
+            if st.button('開始分析',type='primary',disabled=not bool(api_key) or not consent or not page_text):
+                try:
+                    with st.spinner('正在分析文件...'):
+                        s.consume_ai_credit()
+                        allowed={p.sku for p in analysis.products if p.page==selected_product.page}
+                        prompt=('你是商品規格表候選資訊辨識工具。不要猜測或宣稱符合法規。'
+                                '只回傳JSON {"products":[{"sku":"...","fields":'
+                                '{"material":{"value":"...","quote":"原文逐字引句"}}}]}。'
+                                '當多欄可能混淆時不要給出欄位。每個quote必須原文完全一致。'
+                                f'允許商品編碼：{sorted(allowed)}。\n原文：\n{page_text[:14000]}')
+                        raw=generate_json(prompt,provider,api_key,model)
+                        proposals=verify_fields(_parse_model_json(raw),page_text,allowed)
+                        st.session_state['ai_proposals']=proposals
+                        st.session_state['ai_proposal_sha']=sha
+                        st.session_state['ai_proposal_page']=selected_product.page
+                        st.session_state['ai_proposal_provider']=provider
+                        st.session_state['ai_proposal_model']=model
+                        st.success('分析完成，請確認以下建議。')
+                except (CloudError,LocalModelError,OSError,RuntimeError,KeyError,ValueError,TypeError) as exc:
+                    st.error(str(exc))
+            if (st.session_state.get('ai_proposal_sha')==sha and
+                st.session_state.get('ai_proposal_page')==selected_product.page and
+                st.session_state.get('ai_proposal_provider')==provider and
+                st.session_state.get('ai_proposal_model')==model):
+                selected=st.session_state.get('ai_proposals',{}).get(selected_product.sku,{})
+                if selected:
+                    st.markdown('#### AI 提取的候選欄位')
+                    st.caption('每個建議均含目前頁面可逐字查到的原文引句。'
+                               '仍需人工確認是否屬於所選 SKU、版本與正確單位。')
+                    with st.form('accept_ai_fields_'+sha+'_'+str(selected_product.page)+'_'+safe_download_stem(selected_product.sku)):
+                        accepted_fields={}
+                        for field,suggestion in selected.items():
+                            if field not in FIELDS:
+                                continue
+                            st.markdown('**'+FIELDS[field]+'**')
+                            st.caption('原文引句：'+suggestion['quote'][:280])
+                            accepted_fields[field]=st.checkbox(
+                                '採用 AI 建議：'+suggestion['value'][:120],
+                                value=False,key='ai_accept_'+field)
+                        reviewer_ai=st.text_input('採用人員（必填）')
+                        confirmed_ai=st.checkbox('我已對照原始文件，確認這些候選資料屬於目前 SKU')
+                        apply_ai=st.form_submit_button('儲存已勾選的 AI 建議',type='primary')
+                    if apply_ai:
+                        chosen=[field for field,ticked in accepted_fields.items() if ticked]
+                        if not chosen or not reviewer_ai.strip() or not confirmed_ai:
+                            st.error('請勾選至少一個欄位，填寫採用人員並確認原始文件。')
+                        else:
+                            completed=0
+                            try:
+                                for field in chosen:
+                                    suggestion=selected[field]
+                                    if suggestion['quote'] not in page_text:
+                                        raise ValueError('原文引句已變更，請重新辨識。')
+                                    s.record_correction(sha,selected_product,field,
+                                                        suggestion['value'],reviewer_ai)
+                                    s._activity(sha,selected_product.sku,'AI_SUGGESTION_ACCEPTED',{
+                                        'field':field,'source_quote':suggestion['quote'][:300],
+                                        'page':selected_product.page,'provider':provider,
+                                        'model':model,'reviewer':reviewer_ai.strip()})
+                                    completed+=1
+                                st.success(f'已儲存 {completed} 項候選欄位，並保留人工覆核紀錄。')
+                                st.rerun()
+                            except (CloudError,ValueError) as exc:
+                                st.error(f'已儲存 {completed} 項，其餘失敗：{exc}')
+                else:
+                    st.info('目前沒有找到足夠原文依據的補充資料。')
+            st.caption('只傳送目前頁面的擷取文字至選定的 AI 服務，不會傳送整份原始 PDF。請依供應商服務條款使用。')
+        else:
+            st.info('請選擇有可搜尋原文的 PDF、Word 或文字商品。Excel 可先使用「商品覆核」補填，或切換至上方的「法遵稽核」比對已選文件。')
     st.divider()
-    st.button('下一步：官方法規查詢（選用）',width='stretch',
-              on_click=navigate,args=('官方法規查詢',))
+    st.button('下一步：官方法規查詢（選用）', width='stretch',
+              on_click=navigate, args=('官方法規查詢',))
 
 if active == '操作紀錄':
     st.subheader('來源與稽核軌跡')

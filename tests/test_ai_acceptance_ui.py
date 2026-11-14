@@ -29,7 +29,9 @@ def test_openai_suggestions_require_review_and_can_be_saved():
     with patch("packproof.cloud_backend.CloudCaseStore",CorrectionStore), \
          patch("packproof.cloud_backend.CloudLegalIndex",FakeLegalIndex), \
          patch("packproof.ai_providers.generate_json",return_value=raw):
-        at=app_test("AI 輔助").run()
+        at=app_test("AI 分析與稽核")
+        at.session_state["ai_workspace_mode"] = "欄位辨識"
+        at.run()
         assert not at.exception
         at.session_state["user_openai_api_key"]="local-fake-key"
         at.run()

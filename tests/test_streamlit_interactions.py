@@ -38,10 +38,9 @@ def test_gemini_workflow_creates_auditable_result_without_real_api():
     with patch("packproof.cloud_backend.CloudCaseStore",FakeCaseStore), \
          patch("packproof.cloud_backend.CloudLegalIndex",FakeLegalIndex), \
          patch("packproof.audit_ui.generate_json",return_value=raw) as gen:
-        at=app_test("總覽").run()
+        at=app_test("AI 分析與稽核").run()
         assert not at.exception
-        at.switch_page("pages/1_AI_法遵稽核.py").run()
-        assert not at.exception
+        assert at.session_state["ai_workspace_mode"] == "法遵稽核"
         at.session_state["audit_provider"]="gemini"
         at.session_state["user_gemini_api_key"]="test-gemini-key"
         at.session_state["audit_consent"]=True

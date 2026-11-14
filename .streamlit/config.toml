@@ -1,0 +1,4 @@
+[client]
+# The main app's business workflow radio is the only public navigation.
+# The old AI subpage is retained only to redirect existing bookmarked URLs.
+showSidebarNavigation = false

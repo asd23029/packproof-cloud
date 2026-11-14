@@ -122,9 +122,9 @@ def test_country_next_button_stays_disabled_until_context_saved():
 
 def test_ai_related_document_cap_visible_in_source():
     from pathlib import Path
-    page=(Path(__file__).resolve().parents[1]/"pages"/"1_AI_法遵稽核.py").read_text()
+    page=(Path(__file__).resolve().parents[1]/"app.py").read_text()
     assert "max_selections=3" in page
-    assert "linked_shas={labels[label] for label in linked}|{selected_sha}" in page
+    assert "linked_shas = {source_labels[x] for x in linked_labels} | {sha}" in page
 
 
 

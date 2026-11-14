@@ -83,7 +83,7 @@ def app_test(page):
 
 @pytest.mark.parametrize("page",[
     "總覽","匯入文件","商品覆核","法規預審",
-    "產生文件","AI 輔助","官方法規查詢","操作紀錄"
+    "產生文件","AI 分析與稽核","官方法規查詢","操作紀錄"
 ])
 def test_streamlit_workflow_pages_render_without_exception(page):
     with patch("packproof.cloud_backend.CloudCaseStore",FakeCaseStore), \
@@ -95,14 +95,13 @@ def test_streamlit_workflow_pages_render_without_exception(page):
 def test_ai_audit_page_renders_for_signed_in_user():
     with patch("packproof.cloud_backend.CloudCaseStore",FakeCaseStore), \
          patch("packproof.cloud_backend.CloudLegalIndex",FakeLegalIndex):
-        at=app_test("總覽").run()
-        assert not at.exception
-        at.switch_page("pages/1_AI_法遵稽核.py").run()
+        at=app_test("AI 分析與稽核").run()
         assert not at.exception, [str(exc.message) for exc in at.exception]
         assert any("AI 法遵稽核" in element.value for element in at.subheader)
+        assert at.session_state["ai_workspace_mode"] == "法遵稽核"
 
 
 def test_previous_provider_keys_cleared_on_account_switch():
     from pathlib import Path
-    source=(ROOT/"pages"/"1_AI_法遵稽核.py").read_text(encoding="utf-8")
-    assert "('audit_', 'extract_', 'user_')" in source
+    source=(ROOT/"app.py").read_text(encoding="utf-8")
+    assert "('ctx_', 'audit_', 'extract_', 'user_')" in source
