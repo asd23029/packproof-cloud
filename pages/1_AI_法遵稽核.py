@@ -20,6 +20,8 @@ st.set_page_config(page_title='PackProof｜AI 法遵稽核助手',page_icon='�
 
 
 def setting(key):
+    if st.session_state.get('guest_mode') and key.endswith('_API_KEY'):
+        return ''
     val=os.environ.get(key,'')
     if val:return val
     try:return str(st.secrets.get(key,'') or '')
@@ -32,28 +34,33 @@ if not url or not key:
     st.error('服務資料庫尚未設定完成。')
     st.stop()
 
-login=st.session_state.get('cloud_login')
-if not login:
-    st.title('PackProof｜AI 法遵稽核助手')
-    st.info('請先至 PackProof 首頁登入後，再開啟 AI 法遵稽核。')
-    st.page_link('app.py',label='返回首頁登入',icon='🏠')
-    st.stop()
-
-if time.time()+60>=st.session_state.get('cloud_exp',0):
-    try:
-        login=refresh_login(url,key,login['refresh_token'])
-        st.session_state['cloud_login']=login
-        st.session_state['cloud_exp']=time.time()+int(login.get('expires_in',3600))
-    except (CloudError,KeyError):
-        st.session_state.pop('cloud_login',None)
-        st.warning('登入已過期，請返回首頁重新登入。')
+guest_mode=bool(st.session_state.get('guest_mode'))
+if guest_mode:
+    from packproof.guest_backend import get_guest_store
+    store=get_guest_store()
+    user_id=store.user_id
+    login={"user":{"id":user_id,"email":"訪客（暫存工作階段）"}}
+else:
+    login=st.session_state.get('cloud_login')
+    if not login:
+        st.title('PackProof｜AI 法遵稽核助手')
+        st.info('請先至 PackProof 首頁登入或啟用訪客模式，再開啟 AI 法遵稽核。')
         st.page_link('app.py',label='返回首頁',icon='🏠')
         st.stop()
-
-user_id=login.get('user',{}).get('id','')
-if not user_id:
-    st.error('無法驗證登入身分。')
-    st.stop()
+    if time.time()+60>=st.session_state.get('cloud_exp',0):
+        try:
+            login=refresh_login(url,key,login['refresh_token'])
+            st.session_state['cloud_login']=login
+            st.session_state['cloud_exp']=time.time()+int(login.get('expires_in',3600))
+        except (CloudError,KeyError):
+            st.session_state.pop('cloud_login',None)
+            st.warning('登入已過期，請返回首頁重新登入。')
+            st.page_link('app.py',label='返回首頁',icon='🏠')
+            st.stop()
+    user_id=login.get('user',{}).get('id','')
+    if not user_id:
+        st.error('無法驗證登入身分。')
+        st.stop()
 
 # When another account logs in within the same browser, clear all previous AI data.
 if st.session_state.get('_audit_user') != user_id:
@@ -62,10 +69,13 @@ if st.session_state.get('_audit_user') != user_id:
             st.session_state.pop(item,None)
     st.session_state['_audit_user']=user_id
 
-store=CloudCaseStore(url,key,login['access_token'],user_id)
+if not guest_mode:
+    store=CloudCaseStore(url,key,login['access_token'],user_id)
 with st.sidebar:
     st.markdown('## PackProof AI')
     st.caption(login.get('user',{}).get('email','已登入'))
+    if guest_mode:
+        st.caption('訪客資料僅保存於目前操作階段；AI 功能請使用自己的 API 金鑰。')
     st.page_link('app.py',label='返回文件管理',icon='🏠')
     st.divider()
 

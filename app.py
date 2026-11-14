@@ -53,6 +53,9 @@ h1 {font-size:2rem!important}
 
 
 def setting(name: str) -> str:
+    # Do not provide server-funded AI API keys to disposable guest sessions.
+    if st.session_state.get('guest_mode') and name.endswith('_API_KEY'):
+        return ''
     # Cloud secrets are read on the server, never embedded in GitHub.
     val=os.environ.get(name,'')
     if val: return val
@@ -117,15 +120,16 @@ if not url or not key:
     st.error('服務尚未完成設定，請聯絡網站管理員。')
     st.stop()
 
-if st.session_state.get('guest_mode'):
-    from packproof.guest_ui import render_guest
-    render_guest()
-    st.stop()
-
-session=get_login(url,key)
-if not session:
-    auth_screen(url,key)
-    st.stop()
+guest_mode=bool(st.session_state.get('guest_mode'))
+if guest_mode:
+    from packproof.guest_backend import get_guest_store, get_guest_legal_index
+    s=get_guest_store()
+    session={"user":{"id":s.user_id,"email":"訪客（暫存工作階段）"}}
+else:
+    session=get_login(url,key)
+    if not session:
+        auth_screen(url,key)
+        st.stop()
 user_id=session.get('user',{}).get('id','')
 if not user_id:
     st.session_state.pop('cloud_login',None)
@@ -139,8 +143,11 @@ if st.session_state.get('_account_scope_user') != user_id:
                          'user_openai_api_key', 'page','目前文件','關聯文件','商品／料號'} or state_key.startswith(('ctx_', 'audit_', 'extract_', 'user_')):
             st.session_state.pop(state_key,None)
     st.session_state['_account_scope_user'] = user_id
-s=CloudCaseStore(url,key,session['access_token'],user_id)
-idx=CloudLegalIndex(s.api,s.user_id)
+if guest_mode:
+    idx=get_guest_legal_index(s)
+else:
+    s=CloudCaseStore(url,key,session['access_token'],user_id)
+    idx=CloudLegalIndex(s.api,s.user_id)
 
 
 def download_zip(zh_bytes: bytes, en_bytes: bytes, sku: str, market: str = 'EU') -> bytes:
@@ -186,14 +193,14 @@ with st.sidebar:
     st.markdown('## 📦 PackProof')
     st.caption('文件合規管理')
     st.caption(session.get('user',{}).get('email','已登入'))
-    if st.button('登出',width='stretch'):
+    if st.button('結束訪客模式' if guest_mode else '登出',width='stretch'):
         st.session_state.clear()
         st.rerun()
     st.divider()
     st.caption('主要流程：匯入文件 → 商品覆核 → 法規預審 → 產生文件')
     active = st.radio('功能選單', ['總覽','匯入文件','商品覆核','法規預審','產生文件','AI 輔助','官方法規查詢','操作紀錄'], label_visibility='collapsed',key='page')
     st.divider()
-    st.caption('文件存放於私人雲端空間')
+    st.caption('訪客資料僅存於目前工作階段，離開後可能遺失。' if guest_mode else '文件存放於私人雲端空間')
 st.title(active)
 st.caption('供應鏈包裝文件辨識與多國法規預審')
 try:
@@ -205,7 +212,7 @@ if active == '總覽':
     a,b,c=st.columns(3)
     a.metric('文件',len(existing_sources))
     b.metric('商品',sum(v['products'] for v in existing_sources))
-    c.metric('儲存位置','私人雲端')
+    c.metric('儲存位置','訪客暫存' if guest_mode else '私人雲端')
     st.markdown('### 工作流程')
     st.caption('每一步操作完成後，點選頁面下方「下一步」即可直接切換。')
     c1,c2=st.columns(2)
@@ -831,7 +838,7 @@ if active == 'AI 輔助':
 if active == '操作紀錄':
     st.subheader('來源與稽核軌跡')
     st.dataframe(s.list_sources(),hide_index=True,width='stretch')
-    st.caption('每位使用者只能查看自己的檔案及變更紀錄')
+    st.caption('每位使用者只能查看自己的檔案及變更紀錄；訪客資料只存在目前工作階段。' if guest_mode else '每位使用者只能查看自己的檔案及變更紀錄')
     st.download_button('下載原始文件',s.get_bytes(sha),file_name=safe_download_filename(analysis.filename),
                        mime='application/octet-stream')
     with st.expander('刪除文件'):
