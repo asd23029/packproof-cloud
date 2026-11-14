@@ -88,7 +88,13 @@ def auth_screen(url: str, key: str) -> None:
                     sign_up(url,key,email.strip(),password)
                     st.success('已送出註冊資料。請依照信箱中的驗證信完成啟用，再回來登入。')
                 except CloudError as exc: st.error(str(exc))
-    st.caption('文件僅供帳號本人存取。上傳資料會儲存在受控的雲端空間。')
+    st.divider()
+    st.markdown('### 先體驗 PackProof')
+    st.caption('訪客可直接辨識文件並試用法規預審；不需註冊，也不會儲存至正式帳號資料庫。')
+    if st.button('以訪客身分體驗',type='primary',width='stretch'):
+        st.session_state['guest_mode']=True
+        st.rerun()
+    st.caption('正式帳號的私人文件會儲存在受控的雲端空間。')
 
 
 def get_login(url: str, key: str) -> dict | None:
@@ -109,6 +115,11 @@ url,key=setting('SUPABASE_URL'),setting('SUPABASE_ANON_KEY')
 if not url or not key:
     st.title('PackProof')
     st.error('服務尚未完成設定，請聯絡網站管理員。')
+    st.stop()
+
+if st.session_state.get('guest_mode'):
+    from packproof.guest_ui import render_guest
+    render_guest()
     st.stop()
 
 session=get_login(url,key)
