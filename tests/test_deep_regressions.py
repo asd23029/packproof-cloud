@@ -9,7 +9,7 @@ from openpyxl import Workbook
 
 from packproof.offline_engine import (
     Analysis, Evidence, Product, DocumentReadError,
-    analyze_pdf, analyze_upload, MAX_OCR_PAGES_PER_DOCUMENT)
+    analyze_pdf, analyze_upload)
 from packproof.offline_ocr import ocr_image, ocr_pdf_page
 from packproof.audit_assistant import prepare_case, validate_audit_result
 
@@ -31,17 +31,21 @@ def test_compressed_image_with_giant_dimensions_stopped_before_decode():
         opener.return_value.convert.assert_not_called()
 
 
-def test_pdf_scanned_page_processing_is_bounded():
+def test_pdf_scanned_page_processing_does_not_have_arbitrary_page_cap():
     pdf=pymupdf.open()
-    for _ in range(MAX_OCR_PAGES_PER_DOCUMENT + 3):
+    page_count=28
+    for _ in range(page_count):
         pdf.new_page(width=595,height=842)
     blob=pdf.tobytes()
     pdf.close()
+    progress_updates=[]
     with patch("packproof.offline_ocr.ocr_pdf_page",return_value=[]) as processor:
-        result=analyze_pdf(blob,"scan.pdf",use_ocr=True)
-    assert processor.call_count==MAX_OCR_PAGES_PER_DOCUMENT
-    assert len(result.pages)==MAX_OCR_PAGES_PER_DOCUMENT+3
-    assert any("尚未 OCR" in warning for warning in result.warnings)
+        result=analyze_pdf(blob,"scan.pdf",use_ocr=True,
+                           progress=lambda n,total: progress_updates.append((n,total)))
+    assert processor.call_count==page_count
+    assert len(result.pages)==page_count
+    assert progress_updates[-1]==(page_count,page_count)
+    assert not any("尚未 OCR" in warning for warning in result.warnings)
 
 
 def test_excel_sheet_limit_enforced():
