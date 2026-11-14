@@ -1,7 +1,6 @@
-"""Session-only guest workspace. Never touches Supabase or other users' data."""
+"""Session-only guest workspace; never grants access to another user's cloud data."""
 from __future__ import annotations
 import json
-import pymupdf
 import streamlit as st
 from packproof.offline_engine import analyze_upload, DocumentReadError
 from packproof.engineering_quality import validate_upload
@@ -10,30 +9,38 @@ from packproof.markets import MARKETS, evaluate_market
 
 def render_guest():
     st.title("PackProof｜訪客體驗")
-    st.info("訪客模式：無須註冊，資料不寫入 Supabase。這是快速文字辨識，掃描頁及圖片 OCR 暫不開放，以避免免費服務長時間卡住。工作階段結束資料會遺失；請勿上傳機密文件。")
+    st.info("訪客無須註冊，檔案不會儲存至正式帳號資料庫。分析結果只保留在本次操作階段，請勿上傳機密資料。")
     if st.button("返回登入／建立帳號"):
         st.session_state.pop("guest_mode", None)
-        st.session_state.pop("guest_analysis", None)
+        st.session_state.pop("guest_analyses", None)
         st.rerun()
-    file = st.file_uploader("上傳文件進行快速辨識（最大 8 MB；PDF 最多 12 頁）", type=["pdf","docx","xlsx","csv","txt"], key="guest_file")
-    if st.button("開始辨識", type="primary", disabled=file is None):
-        try:
-            content=file.getvalue()
-            if len(content)>8*1024*1024:
-                raise ValueError("訪客模式每份檔案不可超過 8 MB")
-            if file.name.lower().endswith(".pdf"):
-                with pymupdf.open(stream=content, filetype="pdf") as doc:
-                    if len(doc)>12:
-                        raise ValueError("訪客模式 PDF 最多辨識 12 頁；請先拆分文件")
-            validate_upload(file.name,content)
-            with st.spinner("正在分析文件…"):
-                st.session_state["guest_analysis"]=analyze_upload(content,file.name,use_ocr=False)
-            st.success("文件辨識完成")
-        except (ValueError,DocumentReadError,OSError) as exc:
-            st.error(str(exc))
-    analysis=st.session_state.get("guest_analysis")
-    if analysis is None:
+    uploads = st.file_uploader(
+        "選擇文件（可一次上傳多份）",
+        type=["pdf","docx","xlsx","csv","txt","png","jpg","jpeg"],
+        accept_multiple_files=True, key="guest_files")
+    enable_ocr = st.checkbox("對掃描 PDF／圖片啟用 OCR（依頁數可能需要較長時間）", value=False, key="guest_ocr")
+    if st.button("開始辨識", type="primary", disabled=not uploads):
+        results=[]
+        for uploaded in uploads or []:
+            try:
+                content=uploaded.getvalue()
+                validate_upload(uploaded.name,content)
+                progress=st.progress(0,text=f"{uploaded.name}：準備分析")
+                def report(page,total):
+                    progress.progress(min(page/max(total,1),1.0),text=f"{uploaded.name}：已處理 {page}/{total} 頁")
+                try:
+                    results.append(analyze_upload(content,uploaded.name,use_ocr=enable_ocr,progress=report))
+                finally:
+                    progress.empty()
+                st.success(f"{uploaded.name} 辨識完成")
+            except (ValueError,DocumentReadError,OSError) as exc:
+                st.error(f"{uploaded.name}：{exc}")
+        st.session_state["guest_analyses"]=results
+    analyses=st.session_state.get("guest_analyses",[])
+    if not analyses:
         return
+    file_index=st.selectbox("查看已辨識文件",range(len(analyses)),format_func=lambda i:analyses[i].filename,key="guest_analysis_choice")
+    analysis=analyses[file_index]
     st.subheader("辨識結果")
     st.write(f"文件：{analysis.filename}｜頁數：{analysis.page_count}｜商品數：{len(analysis.products)}")
     for warning in analysis.warnings:
