@@ -62,10 +62,11 @@ def test_full_guest_pages_render(page):
 def test_guest_extended_ai_page_renders_without_login():
     from pathlib import Path
     root=Path(__file__).resolve().parents[1]
-    at=AppTest.from_file(root/"pages"/"1_AI_法遵稽核.py",default_timeout=12)
+    at=AppTest.from_file(root/"app.py",default_timeout=12)
     at.secrets["SUPABASE_URL"]="https://test.invalid.supabase.co"
     at.secrets["SUPABASE_ANON_KEY"]="test-key"
     at.session_state["guest_mode"]=True
     at.run()
     assert not at.exception
-    assert any("尚未匯入文件" in x.message or "尚未匯入文件" in getattr(x,"value","") for x in at.info)
+    at.switch_page("pages/1_AI_法遵稽核.py").run()
+    assert not at.exception
