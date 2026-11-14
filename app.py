@@ -242,22 +242,28 @@ if active == '匯入文件':
     files = st.file_uploader('選擇文件',
                              type=['pdf','docx','xlsx','csv','txt','png','jpg','jpeg'],
                              accept_multiple_files=True)
+    use_ocr = st.checkbox('掃描 PDF 啟用 OCR（逐頁辨識，可能較久）', value=False, key='cloud_upload_ocr')
     if not ocr_ready():
-        st.warning('掃描文件辨識服務目前無法使用，請聯絡網站管理員。')
+        st.warning('掃描文字 OCR 尚未準備完成；仍可辨識具有文字層的 PDF、Word、Excel 或 CSV。')
     if st.button('匯入並分析',type='primary',disabled=not files):
         succeeded = 0
         for file in files or []:
             try:
                 content=file.getvalue()
                 validate_upload(file.name,content)
-                if len(content)>25*1024*1024:
-                    raise ValueError('線上版每份文件上限 25 MB，請先壓縮或分割。')
-                with st.spinner(f'分析 {file.name} ...'):
-                    obj=analyze_upload(content,file.name,use_ocr=True)
-                    digest=s.add_source(file.name,content)
-                    if digest != obj.sha256:
-                        raise ValueError('來源 SHA-256 與解析結果不一致')
-                    s.save_analysis(obj)
+                progress=st.progress(0,text=f'{file.name}：準備分析')
+                def report(page,total):
+                    progress.progress(min(page/max(total,1),1.0),text=f'{file.name}：已處理 {page}/{total} 頁')
+                try:
+                    with st.spinner(f'分析並儲存 {file.name} ...'):
+                        image_file=file.name.lower().endswith(('.png','.jpg','.jpeg'))
+                        obj=analyze_upload(content,file.name,use_ocr=(use_ocr or image_file),progress=report)
+                        digest=s.add_source(file.name,content)
+                        if digest != obj.sha256:
+                            raise ValueError('來源 SHA-256 與解析結果不一致')
+                        s.save_analysis(obj)
+                finally:
+                    progress.empty()
                 st.success(f'{file.name} 已匯入，找到 {len(obj.products)} 筆商品資料。')
                 for warn in obj.warnings[:3]:
                     st.caption(warn)
@@ -298,7 +304,7 @@ if active == '官方法規查詢':
                      hide_index=True, width='stretch')
     with st.expander('上傳政府官方法規 PDF 並建立全文索引'):
         with st.form('legal_pdf_import_' + law_market):
-            pdf = st.file_uploader('官方法規 PDF（15MB 以下、含文字層）', type=['pdf'],
+            pdf = st.file_uploader('官方法規 PDF（須有可搜尋的文字層）', type=['pdf'],
                                    key='legal_pdf_' + law_market)
             law_url = st.text_input('PDF 原始來源網址（必填，其他國家須人工確認官方身分）',
                                     placeholder='https:// 政府網站的實際文件來源')
