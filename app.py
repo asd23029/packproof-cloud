@@ -591,7 +591,8 @@ if active == '法規預審':
             render_workspace(s,sha,p,existing)
         else:
             st.info('先儲存上方出口市場與交易情境，即可管理這筆商品的 BOM、證據與補件。')
-        st.page_link('pages/1_AI_法遵稽核.py',label='延伸：AI 文件稽核與補件建議',icon='🔎')
+        st.button('前往 AI 法遵稽核', on_click=navigate_ai_audit,
+                  width='stretch', key='audit_from_compliance')
     st.divider()
     st.button('下一步：產生文件',type='primary',width='stretch',
               disabled=not context_saved,
