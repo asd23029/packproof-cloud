@@ -268,10 +268,10 @@ def _assign_page(filename: str, page_num: int, lines: list[Line]) -> list[Produc
         product = item["product"]
         count = sum(bool(getattr(product, k)) for k in ("material", "dimensions", "weight", "capacity", "packing"))
         # 分類是資料抽取信心，不是法規認證信心。
-        product.confidence = "高（仍需覆核）" if item["title_score"] < 50 and count >= 2 else (
+        product.confidence = "高（引句已擷取）" if item["title_score"] < 50 and count >= 2 else (
             "中（建議核對版面）" if item["title_score"] < 100 and count >= 1 else "待人工確認")
         if not product.material:
-            product.notes.append("此產品未可靠找到材料組成；不可借用同頁其他商品材質")
+            product.notes.append("材料組成待補；請核對本商品專屬材料證據。")
         result.append(product)
     return result
 
@@ -334,7 +334,7 @@ def analyze_pdf(data: bytes, name: str, max_pages: int | None = None, use_ocr: b
         if scanned_pages:
             warnings.append(f"有 {len(scanned_pages)} 頁未取得足夠文字（頁碼：{scanned_pages[:30]}），請確認掃描品質。")
         if not products:
-            warnings.append("未找到明確產品編碼，不代表沒有產品；請檢視原文件或改用本機 AI 輔助辨識。")
+            warnings.append("尚未辨識到明確產品編碼；請檢視原文件或使用 AI 輔助辨識。")
         warnings.append("多欄型錄由座標推測歸屬，品名／材質配對需人工抽查；置信度不是正確率。")
         return Analysis(name, hashlib.sha256(data).hexdigest(), len(pdf), products, warnings, page_text)
     finally:
@@ -462,9 +462,9 @@ def compliance_review(product: Product, market: str = "歐盟（會員國未指�
                  "先確認該產品及目標日期適用的分階段要求，建立計算與評估紀錄。"))
     if any(q in product.name + product.intended_use + product.properties for q in ["蛋糕", "食品", "布丁", "果醬", "烘焙", "慕斯", "餅乾", "茶葉", "餐", "水晶杯", "奶油"]):
         out.append(f("食品接觸用途及適用物質限制", "Article 5; Article 16(2)（視適用性）", "待確認 / Review",
-                     "釐清是否直接接觸食品，確認適用的食品接觸材料規範與檢測證據；『食品級』不能當成檢測證明。"))
+                     "釐清是否直接接觸食品，確認適用的食品接觸材料規範與檢測證據；『食品級』宣稱請對應正式檢測證明。"))
     out.append(f("符合性評估、技術文件及 EU DoC", "Articles 38–39; Annexes VII–VIII", "尚不可簽署 / Not ready",
-                 "製造商須完成適用的符合性評估、保存證據並對聲明負責；此預審報告不能替代 EU DoC。"))
+                 "待確認項目：製造商符合性評估、技術證據保存及 EU DoC 簽署流程。"))
     return out
 
 

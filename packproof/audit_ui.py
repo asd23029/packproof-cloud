@@ -56,7 +56,7 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
                 st.markdown('**'+issue['title']+'**')
                 st.caption(issue['action'])
         else:
-            st.success('未發現目前規則可識別的明顯矛盾；仍需人工抽查。')
+            st.success('目前規則未偵測到明顯矛盾。可針對高風險欄位抽樣覆核。')
         if case['evidence']:
             st.dataframe([{'證據 ID':r['id'],'文件':r['file'],
                 '頁碼':r['page'],'欄位':FIELD_NAMES.get(r['field'],r['field']),
@@ -64,10 +64,10 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
                 for r in case['evidence']],hide_index=True,width='stretch')
         else:
             st.warning('這個商品沒有可逐字核對的來源引句。AI 無法產生有來源的文件事實判斷。')
-        st.caption('來源引句存在性不等於欄位與商品的二維位置配對已完成驗證。')
+        st.caption('已確認來源引句存在。商品與欄位的位置配對狀態：待確認。')
     if case.get('test_report_candidates'):
         with st.expander('已選文件中的檢驗／測試報告候選頁面',expanded=False):
-            st.info('這些是關鍵字辨識的可能報告頁面，不代表報告正確、測試通過或適用所選 SKU。')
+            st.info('以下是候選測試報告頁面。請核對報告編號、版本、SKU 與測試結果。')
             for item in case['test_report_candidates']:
                 st.write(f"**{item['file']}｜第 {item['page']} 頁｜{item['kind']}**")
                 st.caption(item['relation'])
@@ -83,7 +83,7 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
     consent=st.checkbox(
          '我同意將選中 SKU 的欄位、原文引句、BOM、已登錄證據摘要、缺失待辦、'
          '目的市場、預審清單與已選文件的候選測試頁文字傳送至所選 AI 供應商。'
-         '不會上傳整份 PDF、其他商品或 API 金鑰；候選測試頁與本 SKU 的關聯仍需人工確認。',key='audit_consent')
+         'AI 只接收這次選取的案件摘要與候選頁面文字；請先核對候選測試頁與 SKU 的關聯。',key='audit_consent')
     st.caption('每個帳號每日最多進行 10 次 AI 呼叫。')
     if st.button('開始 AI 案件稽核',type='primary',
                  disabled=not (api_key and consent),width='stretch'):
@@ -123,7 +123,7 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
                     st.caption(f"{ref}｜{source['file']}｜第 {source['page']} 頁")
                     st.code(source['quote'],language='text',wrap_lines=True)
                 if not item['evidence_ids']:
-                    st.caption('本項為待補證，不代表已經違反法規。')
+                    st.caption('狀態：待補佐證；請確認原始文件與適用條件。')
                 st.write('**下一步：** '+item['next_step'])
     else:
         st.info('目前顯示的是規則型初步檢查；選擇 AI 供應商並設定 API 金鑰後可產生進一步建議。')

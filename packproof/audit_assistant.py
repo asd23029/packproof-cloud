@@ -138,7 +138,7 @@ def build_audit_prompt(case: dict, question: str='') -> str:
         '缺漏資料用 type=missing，evidence_ids 為空；其他問題必須附有效 E 編號。'
         '法規規則為初步核對清單，並非法律全文；需要覆核的規定請以官方原文再確認。'
         'workbook_context 僅是使用者登錄的 BOM、測試文件名稱及工作項目；'
-        '沒有逐字原文的測試報告不能當作已通過試驗，也不能捏造其測試結果。'
+        '沒有逐字原文的測試報告請標記為待驗證，試驗結論僅能引用實際報告數據。'
         'test_report_candidates 僅是文字關鍵字找到的候選頁面，未見相同SKU不得推斷文件適用，'
         '不得宣稱測試通過、合法或檢驗結果；可以提出確認報告編號、版本、批次及測試方法的問題。'
         '以台灣繁體中文只回傳單一 JSON：'
@@ -255,8 +255,8 @@ def audit_memo_docx(case: dict, result: dict, request_letter: str='') -> bytes:
     doc.add_heading('來源文件與使用限制',1)
     for d in case['documents']:
         doc.add_paragraph(d['file']+'｜SHA-256：'+d['sha256'])
-    p=doc.add_paragraph('本文件僅為 AI 輔助的初步覆核建議，尚未經人工核實。'
-        '引句存在不代表確實屬於該 SKU 或版本；不能作為正式法規符合性聲明。')
+    p=doc.add_paragraph('文件類型：AI 稽核覆核紀錄；目前狀態：待人工核實。'
+        '請確認引用資料與本 SKU、產品版本及正式文件的對應關係。')
     for run in p.runs:run.font.color.rgb=RGBColor(180,40,40)
     f=BytesIO();doc.save(f)
     return f.getvalue()

@@ -31,7 +31,7 @@ def classification_gaps(ctx) -> list[dict]:
     if ctx.is_packaging != "yes":
         return [{"code":"CLASS-SCOPE","subject":"是否屬 PPWR 包裝",
                  "status":"待人工認定",
-                 "action":"檢查 Article 3、Annex I、產品功能及預定用途；空容器亦不可直接排除。",
+                 "action":"檢查 Article 3、Annex I、產品功能與預定用途；空容器依市場供應方式逐項分類。",
                  "evidence":ctx.market_supply_mode or "尚未提供交易方式"}]
     result=[]
     if ctx.packaging_level not in LEVELS or ctx.packaging_level == "unknown":
@@ -52,7 +52,7 @@ def classification_gaps(ctx) -> list[dict]:
     if not ctx.classification_reason.strip():
         result.append({"code":"CLASS-REASON","subject":"分類理由與 Annex I 引用",
                        "status":"待人工紀錄",
-                       "action":"記錄 Article 3 分析與 Annex I 的參考項目；Annex I 並非排除或納入的充分證明。",
+                       "action":"記錄 Article 3 分析與 Annex I 參考項目，並說明實際功能及供應情境。",
                        "evidence":ctx.annex_i_reference or "尚未提供"})
     if ctx.empty_packaging == "yes":
         result.append({"code":"CLASS-EMPTY","subject":"空包裝的預定用途",
@@ -95,7 +95,7 @@ def staged_requirements(ctx) -> list[dict]:
     append("PPWR-PFAS","食品接觸包裝 PFAS 限制",APP_START,"Article 5(5)",
            "確認是否屬食品接觸包裝、適用限值、採樣方法及實際檢驗證據。",food_only=True)
     append("PPWR-RECYCLE-BASE","可回收性基本原則",APP_START,"Article 6(1)",
-           "檢查目前適用之回收性規範及設計證據；不得將未發布的評分細則當作已生效。")
+           "檢查目前適用的回收性規範及設計證據，依已公布的評分細則與時程查核。")
     append("PPWR-RECYCLE-GRADES","可回收性分級 A–C",TARGET_2030,"Article 6(2)(a), 6(4)",
            "核對 2030-01-01 與相關授權法規生效後 24 個月孰晚、豁免及實際分級方法。",
            conditional=True)

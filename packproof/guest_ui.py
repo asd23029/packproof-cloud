@@ -65,4 +65,4 @@ def render_guest():
         findings=evaluate_market(product,market,{"market":market})
     st.dataframe([f.asdict() for f in findings],hide_index=True,width="stretch")
     st.download_button("下載法規預審 JSON",json.dumps([f.asdict() for f in findings],ensure_ascii=False,indent=2).encode("utf-8"),file_name="packproof_guest_review.json",mime="application/json")
-    st.caption("預審結果供初步覆核；未確認欄位不可視為已合規。正式案件保存及完整文件工作台請登入。")
+    st.caption("預審資料與待確認欄位已列入本次工作階段；需要長期保存時，可使用正式帳號。")

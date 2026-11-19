@@ -299,7 +299,7 @@ if active == '匯入文件':
 if active == '官方法規查詢':
     st.subheader('常見出口市場｜官方法規資料庫')
     st.write('已內建各市場的政府官方法規連結與預審清單。可另上傳官方 PDF 建立個人全文索引。')
-    st.caption('內建連結並非系統已逐條解讀的法規全文；申報門檻、版本及地域適用性仍需核對。')
+    st.caption('以下提供官方法規查詢入口，可逐項查詢申報門檻、法規版本與地域適用條件。')
     law_market = st.selectbox('選擇目的市場', list(MARKETS),
                               format_func=lambda v: MARKETS[v], key='law_library_market')
     refs = OFFICIAL_LAWS.get(law_market, ())
@@ -421,7 +421,7 @@ if active == '商品覆核':
         if related:
             with st.expander('同一案件／同料號：其他文件的證據（不自動合併）'):
                 st.dataframe(related,hide_index=True,width='stretch')
-                st.caption('相同料號不代表同一企業或同一產品版本；請手動確認後再進行修正。')
+                st.caption('請先核對企業名稱、批次與產品版本，再採用關聯文件內容。')
         if p.notes:
             with st.expander('辨識風險及人工修改註記'):
                 for note in p.notes: st.write('• '+note)
@@ -590,7 +590,7 @@ if active == '產生文件':
             if context:
                 st.markdown('### 依收件對象產生實用文件')
                 st.caption('內部底稿給品保與法遵、技術資料包給國外客戶、簽署前檢查給責任製造商。'
-                           'EPR 表僅為數據準備，尚非主管機關申報文件。')
+                           'EPR 表整理申報所需的材質、重量與供貨資料。')
                 from packproof.case_workflow import normalize_workspace
                 ws=normalize_workspace(context.get('workflow'))
                 if not ws['manufacturer'] or not ws['components']:
@@ -759,7 +759,7 @@ if active == 'AI 分析與稽核':
                 if selected:
                     st.markdown('#### AI 提取的候選欄位')
                     st.caption('每個建議均含目前頁面可逐字查到的原文引句。'
-                               '仍需人工確認是否屬於所選 SKU、版本與正確單位。')
+                               '請核對所選 SKU、商品版本與計量單位。')
                     with st.form('accept_ai_fields_'+sha+'_'+str(selected_product.page)+'_'+safe_download_stem(selected_product.sku)):
                         accepted_fields={}
                         for field,suggestion in selected.items():
@@ -825,7 +825,7 @@ if active == '操作紀錄':
     if st.button('檢查來源引句完整性'):
         issues=verify_evidence([base_analysis])
         if issues: st.dataframe([asdict(i) for i in issues],hide_index=True)
-        else: st.success('檔案引用、原文引句存在性檢查通過（不代表多欄商品配對準確）。')
+        else: st.success('檔案引用與原文引句檢查通過。請確認商品與欄位配對結果。')
 
 if active == '操作紀錄':
     st.divider()

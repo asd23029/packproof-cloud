@@ -99,7 +99,7 @@ def enrich_one_page(model, analysis: Analysis, page: int) -> tuple[int, str]:
                 continue
             setattr(p, key, item["value"])
             p.fields[key] = Evidence(p.source, page, item["quote"])
-            p.notes.append(f"{key} 由本機模型提出並通過原文引文比對；仍需人工審核")
+            p.notes.append(f"{key} 由本機模型提出並通過原文引文比對；請確認所屬商品與內容")
             changed += 1
     return changed, "僅套用有逐字來源的建議；已擷取欄位不被模型強制覆蓋。"
 

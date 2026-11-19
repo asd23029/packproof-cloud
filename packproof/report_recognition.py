@@ -35,7 +35,7 @@ def scan_candidate_reports(analyses:list,sku:str,max_documents:int=4,max_pages:i
                           "sha256":doc.sha256,"page":int(page),
                           "kind":"、".join(categories[:3]),"excerpt":excerpt,
                           "sku_in_page":bool(sku and sku.lower() in content.lower()),
-                          "relation":"含有相同 SKU 字串；仍需核對產品版本"
+                          "relation":"找到相同 SKU 字串；產品版本待確認"
                                      if sku and sku.lower() in content.lower()
                                      else "未找到相同 SKU；不能認定此報告適用該產品"})
             if len(found)>=max_results:return found

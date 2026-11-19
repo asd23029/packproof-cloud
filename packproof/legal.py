@@ -84,7 +84,7 @@ def evaluate(product: Product, ctx: CaseContext) -> list[Finding]:
         if value:
             source = f'{proof.document} p.{proof.page}：「{proof.quote[:110]}」' if proof else '人工覆核值（無原文直接引句）'
             add('DATA-'+key.upper(), '資料已取得' if proof else '人工修正待佐證',label,source,
-                f'記載值：{value}。此狀態僅表示文件記載，不代表符合法規。',
+                f'記載值：{value}。目前已記錄文件內容；對應法規項目待查核。',
                 '核對與供貨實物／最新規格是否一致。', 'PPWR-DOCUMENTS')
     if ctx.target == 'no':
         add('SCOPE', '不在本次歐盟預審範圍','銷售市場',ctx.eu_state or '非歐盟目的地',
@@ -116,7 +116,7 @@ def evaluate(product: Product, ctx: CaseContext) -> list[Finding]:
             '取得供貨合約、製造商名稱與進口商／上市角色。','PPWR-ROLES')
     else:
         add('ROLE','已取得情境待法律核對','供應鏈法定身分',ctx.actor,
-            '已記錄企業申報角色；仍需核對 PPWR 定義及責任分工。',
+            '已記錄企業申報角色；下一步核對 PPWR 定義與責任分工。',
             '覆核合約及角色適用條文。','PPWR-ROLES')
     add('DOCS','待查核證據','技術文件與符合性評估',f'來源：{product.source} p.{product.page}',
         '目前上傳文件可作為技術文件的部分材料；尚未審查是否已有完整的 Annex VII 相關證據。',
@@ -124,7 +124,7 @@ def evaluate(product: Product, ctx: CaseContext) -> list[Finding]:
     for stage in staged_requirements(ctx):
         checks.append(Finding(stage['code'],stage['status'],stage['subject'],
                               stage['evidence'],stage['clause']+'：依上市日期進行適用性預審；'
-                              '不可據此認定已符合或違反法規。',
+                              '適用性預審結果已記錄，正式查核狀態依證據與日期更新。',
                               stage['action'],
                               'Regulation (EU) 2025/40 — '+stage['clause'],
                               stage['url']))

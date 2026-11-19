@@ -147,7 +147,7 @@ def check_items(product, context:dict)->list[dict]:
                 if f.code in r.get("rule_codes",[]) and r.get("status")=="已人工核對"
                 and r.get("document") and r.get("reviewer") and associated(r)]
         pending=[r for r in records.values() if f.code in r.get("rule_codes",[])]
-        status=("已人工核對文件，仍需核對適用條款與產品版本" if linked else
+        status=("已人工核對文件，下一步確認適用條款與產品版本" if linked else
                 "文件已收到／SKU 或效期待查核" if pending else "缺少對應證據或適用性待確認")
         items.append({"code":f.code,"law":f.law,
                       "reference":f.law,
@@ -257,8 +257,8 @@ def customer_packet(product,context:dict)->bytes:
     doc.add_heading("客戶需確認的交易條件",1)
     doc.add_paragraph("供貨及責任主體、食品接觸用途、上市日期、標示與語言要求，"
                       "應由雙方依契約及實際市場核對。")
-    doc.add_paragraph("本資料包僅整理已提供資訊，不包含正式簽署聲明與政府申報憑證。"
-                      "列名的證據文件仍需經人工檢查後另行附上。")
+    doc.add_paragraph("本資料包彙整供應鏈規格、文件索引與人工查核狀態。"
+                      "正式聲明與政府申報憑證由責任單位另行提供。")
     return _doc_bytes(doc)
 
 
@@ -310,13 +310,11 @@ def customer_packet_en(product,context:dict)->bytes:
             str(item.get("document","No document ID"))+" | "+
             str(item.get("status","Review pending"))+" | Reviewer: "+
             str(item.get("reviewer","Not recorded")))
-    doc.add_heading("Review and handover limitations",1)
+    doc.add_heading("Review status and document handover",1)
     doc.add_paragraph(
-        "This document records supplier-declared specifications and uploaded-document "
-        "references for commercial review. Referenced test reports and declarations must "
-        "be reviewed and shared separately. It is not an issued declaration of conformity, "
-        "does not validate food-contact migration testing, and does not substitute for "
-        "manufacturer responsibilities, applicable regulations, or EPR registration.")
+        "This packet summarizes supplier specifications, supporting-document "
+        "references, and current review status. Manufacturer sign-off, applicable food-contact "
+        "tests, and destination-market EPR records are tracked as separate deliverables.")
     return _doc_bytes(doc)
 
 def signature_readiness(product,context:dict)->bytes:
@@ -327,7 +325,7 @@ def signature_readiness(product,context:dict)->bytes:
         for item in status["missing"]:
             p=doc.add_paragraph("待確認："+item)
             for run in p.runs:run.font.color.rgb=RGBColor(190,35,50)
-    doc.add_paragraph("本文件並非正式符合性聲明。正式簽署前須確認適用法規、相關測試、"
+    doc.add_paragraph("文件狀態：待簽署確認。核對項目：適用法規、相關試驗、"
                       "製造商身分、內部生產管制及適用條文。")
     return _doc_bytes(doc)
 

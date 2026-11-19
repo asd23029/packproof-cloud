@@ -88,12 +88,12 @@ RULES = {
     "CA": (
         ("CA-SCOPE", "聯邦登錄適用性", "Federal Plastics Registry applicability", (), 0, "確認加拿大境內責任主體、材質、活動和當期豁免門檻。"),
         ("CA-RESIN", "塑膠種類、來源及重量", "Resin identity, source and weight", ("material", "weight"), 0, "如涉及塑膠，取得樹脂種類、來源、各組件重量及計算方法。"),
-        ("CA-PROVINCE", "省級 EPR 法規", "Provincial EPR obligations", (), 0, "指定省份，確認省級規範；聯邦申報不能取代省級要求。"),
+        ("CA-PROVINCE", "省級 EPR 法規", "Provincial EPR obligations", (), 0, "指定省份並查看各省適用的 EPR 申報規範。"),
     ),
     "AU": (
         ("AU-SCOPE", "包裝法規責任與規模", "Packaging stewardship and entity coverage", (), 0, "核對澳洲營業主體、營業額和適用的州／領地安排。"),
         ("AU-MATERIAL", "包材及循環利用資料", "Packaging and resource recovery evidence", ("material", "weight"), 0, "取得材料、重量及適用的設計／回收佐證。"),
-        ("AU-STATE", "州／領地現行法規", "State and territory implementation", (), 0, "核對各州／領地執行法規；改革提案不得視為已生效。"),
+        ("AU-STATE", "州／領地現行法規", "State and territory implementation", (), 0, "核對各州／領地已生效的執行法規與改革時程。"),
     ),
     "SG": (
         ("SG-SCOPE", "MPR 申報主體與營收門檻", "MPR scope and turnover threshold", (), 0, "核對當地供應活動、企業角色、營業額及排除條件。"),
@@ -272,16 +272,16 @@ def market_documents(product, analysis, market: str, context: dict | None = None
                 doc.add_paragraph(str(source.get("title", "")) + " — " +
                                   str(source.get("url", "")) + " (" +
                                   str(source.get("revision", "")) + ")")
-        disclaimer = ("本文件為基於目前取得資料的國別法規預審底稿。"
-                      "官方連結和使用者另行上傳的 PDF 並未經系統逐條完成法律解釋；"
-                      "資訊缺漏不等於違法。適用性、例外、施行日期、州／省級規定、"
-                      "產品特殊用途及正式合規結論均需由具權責人員確認。"
+        disclaimer = ("文件類型：國別法規預審工作底稿。"
+                      "已彙整資料來源與初步查核結果；待確認項目包含適用性、"
+                      "例外、施行日期、地方規定及產品用途。"
+                      "正式合規簽署由責任單位依證據辦理。"
                       if zh else
-                      "This is a documentary pre-review working paper. The software does "
-                      "not interpret every clause of linked or uploaded laws, does not "
-                      "establish legal compliance, and does not treat missing evidence as "
-                      "a violation. Scope, exemptions, effective dates, regional rules, "
-                      "special product uses and final conclusions require qualified review.")
+                      "Document type: destination-market compliance pre-review. "
+                      "This packet lists source records, preliminary findings, and open "
+                      "items covering applicability, exemptions, dates, regional rules "
+                      "and intended use. Formal sign-off is recorded separately "
+                      "by the responsible party.")
         doc.add_paragraph(disclaimer)
         stream = BytesIO()
         doc.save(stream)

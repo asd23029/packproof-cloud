@@ -53,7 +53,7 @@ def make_batch_summary(rows: list[dict]) -> bytes:
     sheet['A1'].font=Font(size=16,bold=True,color='FFFFFF')
     sheet['A1'].fill=PatternFill('solid',fgColor='17675D')
     sheet.row_dimensions[1].height=30
-    sheet.append(['按每個 SKU 獨立評估；「待補資料」不等於違法，所有結論須人工覆核。'])
+    sheet.append(['每個 SKU 獨立評估；此表列出資料缺口、法規適用性與人工覆核狀態。'])
     sheet.merge_cells(start_row=2,start_column=1,end_row=2,end_column=len(headers))
     sheet.append(headers)
     for cell in sheet[3]:

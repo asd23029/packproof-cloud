@@ -117,7 +117,7 @@ def render_workspace(store,sha,product,context):
     with tab3:
         st.markdown('#### 證據文件登錄')
         st.caption('記錄材料、試驗報告與聲明的 SKU、批次、報告編號、效期及核對狀態。'
-                   '可填入已匯入文件的 SHA-256 建立來源關聯；建立關聯不代表試驗已通過。'
+                   '可填入已匯入文件的 SHA-256 建立來源關聯；試驗結果依正式報告登錄。'
                    '法規代碼可由下方逐項查核清單複製，多個以逗號分隔。')
         sources=store.list_sources()
         if sources:

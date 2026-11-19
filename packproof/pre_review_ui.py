@@ -65,8 +65,8 @@ def render_pre_review(store, sha: str, product) -> bool:
     prefix = f"pre_review_{sha[:14]}_{safe_download_stem(product.sku)}_{product.page}"
     st.subheader("3 步完成包裝法規初步檢查")
     st.caption(f"目前商品：{product.sku}｜{product.name}。不確定的問題可以直接選「不確定」，稍後再補。")
-    st.info("這份結果會告訴你要補哪些資料、哪些條款需要進一步確認；"
-            "不能取代正式的法律審查或製造商合規聲明。")
+    st.info("這裡會整理資料完整度、適用法規與優先補件事項，"
+            "並顯示各項查核的處理狀態。")
 
     st.markdown("#### ① 這個商品準備賣到哪裡？")
     markets = list(MARKETS)
@@ -78,7 +78,7 @@ def render_pre_review(store, sha: str, product) -> bool:
     if market == "EU":
         target = _pick("會將商品提供到歐盟市場嗎？", BOOL_OPTIONS,
                        existing.get("target", "unknown"), prefix+"_target",
-                       SCOPE_NAMES, help_text="選「不會」只表示這次案件不評估歐盟市場，不代表產品免除其他法規。")
+                       SCOPE_NAMES, help_text="選「不會」時，本次以目前選定的市場作為查核範圍。")
     else:
         target = "no"
 
@@ -209,7 +209,7 @@ def render_pre_review(store, sha: str, product) -> bool:
     a.metric("待確認事項", len(digest["pending"]))
     b.metric("尚未到主要適用時點", len(digest["later"]))
     c.metric("已記錄商品欄位", len(digest["facts"]))
-    st.caption("上面是待確認項目的數量，並非合規率、通過率或違規件數。")
+    st.caption("數字呈現資料蒐集與查核進度。")
 
     if digest["top"]:
         st.markdown("#### 建議先做的事")
@@ -218,7 +218,7 @@ def render_pre_review(store, sha: str, product) -> bool:
         if len(digest["pending"]) > len(digest["top"]):
             st.caption("其餘待查項目可在下方「完整查核紀錄」查看。")
     elif market != "EU" or target == "yes":
-        st.info("尚未列出其他待確認事項；仍需核對完整條款與正式證據。")
+        st.info("目前沒有新增待辦，完整條款與證據明細可由下方展開查看。")
     if digest["later"]:
         st.info(f"另有 {len(digest['later'])} 項涉及未來分階段適用的要求；"
                 "請在法規適用日期及相關細則確認後再評估。")
