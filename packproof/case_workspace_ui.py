@@ -14,8 +14,10 @@ from .case_workflow import (blank_workspace, normalize_workspace, readiness, epr
 from .cloud_backend import CloudError
 from .file_safety import safe_download_stem
 
-COMP_COLS=['name','material','weight_g','supplier','recycled_pct','document']
-EVID_COLS=['type','document','version','issuer','status','reviewer','rule_codes','note']
+COMP_COLS=['name','material','packaging_level','weight_g','supplier','batch',
+           'recycled_pct','recycled_evidence','design_assessment','document']
+EVID_COLS=['type','document','version','issuer','sku','batch','report_id',
+           'valid_until','source_sha','status','reviewer','rule_codes','note']
 TASK_COLS=['title','owner','due_date','status','note']
 
 
@@ -84,8 +86,10 @@ def render_workspace(store,sha,product,context):
                    '請記錄每個組件的材質及單件重量；資料可供 EPR 重量彙整。')
         with st.form('bom_'+key):
             edited=_edit_rows(workspace['components'],COMP_COLS,{
-                'name':'組件','material':'材質／樹脂','weight_g':'重量 g／件',
-                'supplier':'供應商','recycled_pct':'回收料占比％','document':'佐證文件編號'
+                'name':'組件','material':'材質／樹脂','packaging_level':'包裝層級（sales／grouped／transport／service）',
+                'weight_g':'重量 g／件','supplier':'供應商','batch':'批次／製程版本',
+                'recycled_pct':'回收料占比％（尚待驗證）','recycled_evidence':'回收料來源／檢測證據編號',
+                'design_assessment':'可回收性／減量設計證據編號','document':'材質佐證文件編號'
             },'bom_table_'+key,MAX_COMPONENTS)
             reviewer=st.text_input('BOM 覆核人員',key='bom_reviewer_'+key)
             submitted=st.form_submit_button('儲存 BOM',type='primary')
@@ -102,6 +106,9 @@ def render_workspace(store,sha,product,context):
                     ratio=item.get('recycled_pct','')
                     if ratio and (_number(ratio) is None or _number(ratio)>100):
                         raise ValueError('回收料比例請填 0 至 100。')
+                    level=item.get('packaging_level','')
+                    if level and level not in ('sales','grouped','transport','service','unknown'):
+                        raise ValueError('包裝層級請使用 sales／grouped／transport／service／unknown。')
                 values=dict(workspace,components=edited)
                 _save(store,sha,product,context,values,'bom')
                 st.success('BOM 已儲存，可用於 EPR 重量試算。')
@@ -109,22 +116,41 @@ def render_workspace(store,sha,product,context):
             except (CloudError,ValueError) as exc:st.error(str(exc))
     with tab3:
         st.markdown('#### 證據文件登錄')
-        st.caption('記錄材料、測試與聲明文件的版本和覆核結果。'
-                   '此清單只記錄文件資訊，沒有自動驗證或附上文件原檔。'
+        st.caption('記錄材料、試驗報告與聲明的 SKU、批次、報告編號、效期及核對狀態。'
+                   '可填入已匯入文件的 SHA-256 建立來源關聯；建立關聯不代表試驗已通過。'
                    '法規代碼可由下方逐項查核清單複製，多個以逗號分隔。')
+        sources=store.list_sources()
+        if sources:
+            with st.expander('已匯入文件的 SHA-256（可複製到證據登錄）'):
+                st.dataframe([{'文件名稱':x['name'],'SHA-256':x['sha']}
+                              for x in sources],hide_index=True,width='stretch')
         with st.form('evidence_'+key):
             evidence=_edit_rows(workspace['evidence'],EVID_COLS,{
                 'type':'證據類別','document':'檔案名稱／文件編號','version':'版本／日期',
-                'issuer':'簽發單位','status':'狀態','reviewer':'核對人',
+                'issuer':'簽發單位','sku':'適用 SKU','batch':'適用批次',
+                'report_id':'報告編號','valid_until':'有效至 YYYY-MM-DD',
+                'source_sha':'已上傳原檔 SHA-256','status':'狀態','reviewer':'核對人',
                 'rule_codes':'對應規則代碼（逗號分隔）','note':'備註'
             },'evidence_table_'+key,MAX_EVIDENCE)
             submitted=st.form_submit_button('儲存證據登錄')
         if submitted:
             try:
+                source_map={x['sha']:x['name'] for x in sources}
+                name_map={}
+                for src in sources:
+                    name_map.setdefault(src['name'], []).append(src['sha'])
                 for index,item in enumerate(evidence):
                     item['id']=str(index+1)
                     item['rule_codes']=[x.strip()[:50] for x in
                         item.get('rule_codes','').split(',') if x.strip()][:15]
+                    if item.get('valid_until'):
+                        date.fromisoformat(item['valid_until'])
+                    if not item.get('source_sha') and len(name_map.get(item.get('document',''),[]))==1:
+                        item['source_sha']=name_map[item['document']][0]
+                    if item.get('source_sha') and item['source_sha'] not in source_map:
+                        raise ValueError('來源 SHA-256 不在本帳號已匯入文件內，請先上傳並核對。')
+                    if item.get('sku') and item['sku'].strip().upper()!=str(product.sku).strip().upper():
+                        raise ValueError('證據登錄的 SKU 必須與目前案件一致；其他商品請切換案件。')
                     if item.get('status')=='已人工核對' and (
                         not item.get('reviewer') or not item.get('document')):
                         raise ValueError('證據要標記為已人工核對，需填文件名稱及核對人。')

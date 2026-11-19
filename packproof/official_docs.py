@@ -422,6 +422,36 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
         desc+=('; [USER-DECLARED — LEGAL IDENTITY TO BE VERIFIED]' if lang=='en'
                else '；[使用者提供，法定身分待確認]')
         s['eight_fields'][1]=(s['eight_fields'][1][0],desc)
+    # The technical annex may incorporate manually entered BOM and evidence
+    # references; no record is interpreted as proof of a passed laboratory test.
+    components=workspace.get('components',[]) if isinstance(workspace.get('components'),list) else []
+    if components:
+        details=[]
+        for component in components[:30]:
+            if not isinstance(component,dict):
+                continue
+            details.append('; '.join(
+                str(component.get(k,'') or '').strip()
+                for k in ('name','material','packaging_level','weight_g','supplier','batch','recycled_pct',
+                          'recycled_evidence','design_assessment') ))
+        prefix=('User-entered BOM (component, material, packaging level, weight g, supplier, batch, '
+                'recycled-content claim, claim evidence, design-evidence reference): '
+                if lang=='en' else
+                '使用者登錄 BOM（組件、材質、包裝層級、重量 g、供應商、批次、回收料比例宣稱、'
+                '回收料證據編號、設計證據編號）：')
+        s['b_body'] += '\n'+prefix+'\n'+'\n'.join(details)
+    evidence_items=workspace.get('evidence',[]) if isinstance(workspace.get('evidence'),list) else []
+    if evidence_items:
+        refs=[]
+        for record in evidence_items[:50]:
+            if not isinstance(record,dict):
+                continue
+            refs.append(' | '.join(str(record.get(k,'') or '').strip()
+                                 for k in ('document','sku','batch','report_id',
+                                           'version','valid_until','source_sha','status')))
+        prefix=('User-registered evidence references (not independently verified): '
+                if lang=='en' else '使用者登錄的證據索引（未由系統驗證試驗結果）：')
+        s['f_body'] += '\n'+prefix+'\n'+'\n'.join(refs)
     return s
 
 

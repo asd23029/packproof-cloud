@@ -79,17 +79,24 @@ def prepare_case(product, analyses, market: str, context=None, market_rules=None
             'action':str(getattr(f,'action',''))[:220],
             'official_url':str(getattr(f,'legal_url',''))[:240]} for f in (market_rules or [])[:12]]
     safe_context={k:str(context.get(k,'') or '')[:150] for k in
-                  ('market','subregion','actor','market_date','is_packaging','food_contact','intended_use')}
+                  ('market','subregion','actor','market_date','is_packaging','food_contact','intended_use',
+                   'packaging_level','integral_part','empty_packaging','classification_reason')}
     from .case_workflow import normalize_workspace
     workflow=normalize_workspace(context.get('workflow'))
     # Structured metadata is supporting *context*, not independent proof of
     # material claims or verified test results.
     case_metadata={
         'manufacturer_recorded':bool(workflow['manufacturer']),
-        'bom':[{k:str(c.get(k,'') or '')[:110] for k in ('name','material','weight_g','supplier')}
+        'bom':[{k:str(c.get(k,'') or '')[:110] for k in
+                ('name','material','weight_g','supplier','packaging_level','batch','recycled_pct','recycled_evidence')}
                for c in workflow['components'][:15]],
         'evidence_register':[{'type':str(e.get('type',''))[:55],
             'document':str(e.get('document',''))[:150],
+            'sku':str(e.get('sku',''))[:50],
+            'batch':str(e.get('batch',''))[:55],
+            'report_id':str(e.get('report_id',''))[:55],
+            'source_sha':str(e.get('source_sha',''))[:64],
+            'valid_until':str(e.get('valid_until',''))[:18],
             'review_status':str(e.get('status',''))[:45]}
             for e in workflow['evidence'][:20]],
         'open_tasks':[str(t.get('title',''))[:160] for t in workflow['tasks']

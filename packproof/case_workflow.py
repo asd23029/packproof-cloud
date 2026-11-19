@@ -33,7 +33,9 @@ TASK_STATES=("待處理","等待供應商","覆核中","已完成")
 EVIDENCE_TYPES=("材料規格","組成／BOM","食品接觸 DoC","遷移測試","物質／PFAS","回收性資料",
                 "設計／減量","製程／追溯","供應商聲明","其他")
 EVIDENCE_STATES=("待取得","已收到待確認","已人工核對")
-MARKET_FIELDS=("market","subregion","eu_state","market_date","actor","is_packaging","food_contact","intended_use")
+MARKET_FIELDS=("market","subregion","eu_state","market_date","actor","is_packaging","food_contact","intended_use",
+               "packaging_level","integral_part","empty_packaging","annex_i_reference",
+               "market_supply_mode","classification_reason")
 
 
 def blank_workspace()->dict:
@@ -86,10 +88,17 @@ def epr_rows(product, context:dict)->list[dict]:
     for i,c in enumerate(w["components"],1):
         weight=_number(c.get("weight_g"))
         quantity_g=weight * qty if weight is not None and qty>0 else None
+        ratio=_number(c.get("recycled_pct"))
         out.append({"sku":str(product.sku),"market":context.get("market",""),
             "region":context.get("eu_state","") or context.get("subregion",""),
             "period":w["report_period"],"component":str(c.get("name",""))[:120],
             "material":str(c.get("material",""))[:80],
+            "packaging_level":str(c.get("packaging_level") or context.get("packaging_level") or "unknown"),
+            "supplier":str(c.get("supplier",""))[:120],
+            "batch":str(c.get("batch",""))[:120],
+            "recycled_pct_claim":float(ratio) if ratio is not None and ratio<=100 else None,
+            "recycled_evidence_ref":str(c.get("recycled_evidence",""))[:120],
+            "design_assessment_ref":str(c.get("design_assessment",""))[:120],
             "unit_weight_g":float(weight) if weight is not None else None,
             "units_supplied":qty,
             "total_weight_kg":float(quantity_g/Decimal(1000)) if quantity_g is not None else None,
@@ -122,12 +131,24 @@ def check_items(product, context:dict)->list[dict]:
         findings=evaluate_market(product,market,context)
     for f in findings:
         if f.code.startswith("DATA-"):continue
+        def associated(row):
+            sku=str(row.get("sku","")).strip().upper()
+            if sku and sku!=str(product.sku).strip().upper():
+                return False
+            due=str(row.get("valid_until","")).strip()
+            if due:
+                try:
+                    if date.fromisoformat(due)<date.today():
+                        return False
+                except ValueError:
+                    return False
+            return True
         linked=[r for r in records.values()
                 if f.code in r.get("rule_codes",[]) and r.get("status")=="已人工核對"
-                and r.get("document") and r.get("reviewer")]
+                and r.get("document") and r.get("reviewer") and associated(r)]
         pending=[r for r in records.values() if f.code in r.get("rule_codes",[])]
-        status=("有已核對的文件，法律適用性仍待覆核" if linked else
-                "文件已收到待查核" if pending else "缺少對應證據或適用性待確認")
+        status=("已人工核對文件，仍需核對適用條款與產品版本" if linked else
+                "文件已收到／SKU 或效期待查核" if pending else "缺少對應證據或適用性待確認")
         items.append({"code":f.code,"law":f.law,
                       "reference":f.law,
                       "subject":f.subject,"status":status,
@@ -329,17 +350,20 @@ def epr_workbook(product,context:dict)->bytes:
     wb=Workbook()
     sh=wb.active
     sh.title="EPR資料準備"
-    sh.append(["目的市場","地區","期間","SKU","組件","材質","重量g/件",
-               "供貨件數","估算總重量kg","申報責任主體","狀態"])
+    sh.append(["目的市場","地區","期間","SKU","組件","材質","包裝層級","供應商",
+               "批次","回收料％（供應商聲明）","回收料佐證編號","減量／回收性證據",
+               "重量g/件","供貨件數","估算總重量kg","申報責任主體","狀態"])
     for row in epr_rows(product,context):
         sh.append([row["market"],row["region"],row["period"],row["sku"],
-                   row["component"],row["material"],row["unit_weight_g"],
+                   row["component"],row["material"],row["packaging_level"],row["supplier"],
+                   row["batch"],row["recycled_pct_claim"],row["recycled_evidence_ref"],
+                   row["design_assessment_ref"],row["unit_weight_g"],
                    row["units_supplied"],row["total_weight_kg"],row["operator_role"],row["status"]])
     for cell in sh[1]:
         cell.fill=PatternFill("solid",fgColor="1A665A")
         cell.font=Font(color="FFFFFF",bold=True)
     sh.freeze_panes="D2"
-    sh.auto_filter.ref=f"A1:K{max(2,sh.max_row)}"
+    sh.auto_filter.ref=f"A1:Q{max(2,sh.max_row)}"
     sh.column_dimensions["E"].width=25
     sh.column_dimensions["F"].width=20
     sh.column_dimensions["K"].width=25
