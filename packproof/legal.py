@@ -10,6 +10,7 @@ import re
 import sqlite3
 import pymupdf
 from .offline_engine import Product
+from .ppwr_review import classification_gaps, staged_requirements
 
 PPWR_URL = 'https://eur-lex.europa.eu/eli/reg/2025/40/oj/eng'
 FCM_URL = 'https://eur-lex.europa.eu/eli/reg/2004/1935/oj/eng'
@@ -39,6 +40,12 @@ class CaseContext:
     market: str = 'EU'
     subregion: str = ''
     custom_market: str = ''
+    packaging_level: str = 'unknown'
+    integral_part: str = 'unknown'
+    empty_packaging: str = 'unknown'
+    annex_i_reference: str = ''
+    market_supply_mode: str = ''
+    classification_reason: str = ''
 
 
 @dataclass(frozen=True)
@@ -88,6 +95,10 @@ def evaluate(product: Product, ctx: CaseContext) -> list[Finding]:
             '僅憑供應商規格書無法認定產品是否進入歐盟市場。',
             '確認是否投放／提供至歐盟、會員國及日期。','PPWR-DEFINITION')
         return checks
+    for gap in classification_gaps(ctx):
+        add(gap['code'],gap['status'],gap['subject'],gap['evidence'],
+            '包裝法律分類仍須依商品功能、用途及交易情境人工確認。',
+            gap['action'],'PPWR-DEFINITION')
     if ctx.is_packaging == 'no':
         add('CLASSIFY','人工分類結論待覆核','包裝定義',ctx.intended_use,
             '使用者標記非包裝；仍應留存基於設計、用途、銷售方式的分類理由。',
@@ -110,9 +121,13 @@ def evaluate(product: Product, ctx: CaseContext) -> list[Finding]:
     add('DOCS','待查核證據','技術文件與符合性評估',f'來源：{product.source} p.{product.page}',
         '目前上傳文件可作為技術文件的部分材料；尚未審查是否已有完整的 Annex VII 相關證據。',
         '依確認適用的 Articles 5–12 要求建立證據索引與風險評估，再由責任製造商核准。','PPWR-DOCUMENTS')
-    add('STAGES','適用日期待核對','回收性／減量／再使用',ctx.market_date or '市場日期未提供',
-        '條文具有分階段適用時點及條件，缺少評估報告不等於現行違規。',
-        '依目標商品／日期逐條核對 Articles 6、10、11 的要求與例外。','PPWR-PHASED')
+    for stage in staged_requirements(ctx):
+        checks.append(Finding(stage['code'],stage['status'],stage['subject'],
+                              stage['evidence'],stage['clause']+'：依上市日期進行適用性預審；'
+                              '不可據此認定已符合或違反法規。',
+                              stage['action'],
+                              'Regulation (EU) 2025/40 — '+stage['clause'],
+                              stage['url']))
     # Food contact is conditional; the product name can suggest but not decide.
     if ctx.food_contact == 'unknown':
         add('FOOD','待確認適用性','食品接觸材料',product.name,

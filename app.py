@@ -552,11 +552,36 @@ if active == '法規預審':
                 value=existing.get('actor',''),placeholder='例如：台灣供應商、目的國進口商')
             intended = st.text_area('商品實際用途與包裝供應方式',
                 value=existing.get('intended_use',''))
+            if market == 'EU':
+                st.markdown('#### PPWR Article 3／Annex I 包裝分類依據')
+                st.caption('必須保留空包裝、不可分割性與首次提供市場的情境；Annex I 僅為指示性清單。')
+                from packproof.ppwr_review import LEVELS
+                level_opts=list(LEVELS)
+                old_level=existing.get('packaging_level','unknown')
+                packaging_level=st.selectbox('包裝層級',
+                    level_opts,index=level_opts.index(old_level) if old_level in level_opts else 0,
+                    format_func=lambda x:LEVELS[x])
+                integral=choice('integral_part','是否為商品不可分割部分',['unknown','yes','no'])
+                empty=choice('empty_packaging','是否以空容器／空包裝方式供應',['unknown','yes','no'])
+                annex_ref=st.text_input('Annex I 參考項目（非充分分類依據）',
+                    value=existing.get('annex_i_reference',''))
+                supply_mode=st.text_area('首次供應市場方式／用途／供應主體',
+                    value=existing.get('market_supply_mode',''))
+                class_reason=st.text_area('包裝／非包裝分類理由及待確認事項',
+                    value=existing.get('classification_reason',''))
+            else:
+                packaging_level='unknown'
+                integral='unknown'
+                empty='unknown'
+                annex_ref=supply_mode=class_reason=''
             saved = st.form_submit_button('儲存情境並重新評估',type='primary')
         ctx = CaseContext(target=target, is_packaging=packaging,
                           food_contact=food_contact,eu_state=eu_state,
                           market_date=mdate,actor=actor,intended_use=intended,
-                          market=market,subregion=subregion,custom_market=custom_market)
+                          market=market,subregion=subregion,custom_market=custom_market,
+                          packaging_level=packaging_level,integral_part=integral,
+                          empty_packaging=empty,annex_i_reference=annex_ref,
+                          market_supply_mode=supply_mode,classification_reason=class_reason)
         if saved:
             try:
                 s.save_context(sha,p,{**existing,**asdict(ctx)})
