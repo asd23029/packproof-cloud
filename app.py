@@ -140,7 +140,7 @@ if st.session_state.get('_account_scope_user') != user_id:
     for state_key in tuple(st.session_state.keys()):
         if state_key in {'ai_proposals','ai_proposal_sha','ai_proposal_page',
                          'ai_proposal_provider','ai_proposal_model',
-                         'user_openai_api_key', 'page','目前文件','關聯文件','商品／料號'} or state_key.startswith(('ctx_', 'audit_', 'extract_', 'user_')):
+                         'user_openai_api_key', 'page','目前文件','關聯文件','商品／料號'} or state_key.startswith(('ctx_', 'audit_', 'extract_', 'user_', 'pre_review_')):
             st.session_state.pop(state_key,None)
     st.session_state['_account_scope_user'] = user_id
 if guest_mode:
@@ -505,123 +505,14 @@ if active == '商品覆核':
               on_click=navigate,args=('法規預審',))
 
 if active == '法規預審':
-    st.subheader('目的市場與法規適用性評估')
-    context_saved = False
-    if not selected_product:
-        st.warning('目前無可選商品。')
-    else:
-        p = selected_product
-        existing = s.get_context(sha, p)
-        available = list(MARKETS)
-        initial_market = existing.get('market', 'EU')
-        market = st.selectbox('出口目的市場', available,
-            index=available.index(initial_market) if initial_market in available else 0,
-            format_func=lambda value: MARKETS[value],
-            key=f'ctx_{sha}_{p.sku}_{p.page}_market')
-        st.caption('目前選擇：'+MARKETS[market])
-        def choice(field_key, label, options):
-            names = {'unknown':'尚未確認','yes':'是','no':'否'}
-            current = existing.get(field_key,'unknown')
-            return st.selectbox(label, options,
-                index=options.index(current) if current in options else 0,
-                format_func=lambda value: names[value],
-                key=f'ctx_{sha}_{p.sku}_{p.page}_{field_key}')
-        with st.form('market_form'):
-            c1,c2,c3 = st.columns(3)
-            with c1:
-                if market == 'EU':
-                    target = choice('target', '是否將商品提供至歐盟', ['unknown','yes','no'])
-                else:
-                    target = 'no'
-                    st.caption('依目的市場進行查核')
-            with c2:
-                packaging = choice('is_packaging','是否屬於包裝材料／容器',
-                                   ['unknown','yes','no'])
-            with c3:
-                food_contact = choice('food_contact','是否接觸食品',
-                                      ['unknown','yes','no'])
-            eu_state = st.text_input('歐盟目的會員國',value=existing.get('eu_state','')) if market == 'EU' else ''
-            subregion = st.text_input('州／省／領地（如有適用）',
-                value=existing.get('subregion',''),
-                placeholder='例如 California、Ontario、Victoria') if market in ('US','CA','AU') else ''
-            custom_market = st.text_input('其他國家／地區名稱',
-                value=existing.get('custom_market','')) if market == 'OTHER' else ''
-            mdate = st.text_input('預計上市／供應日期',
-                value=existing.get('market_date',''),placeholder='YYYY-MM-DD')
-            actor = st.text_input('供應鏈角色／當地責任主體',
-                value=existing.get('actor',''),placeholder='例如：台灣供應商、目的國進口商')
-            intended = st.text_area('商品實際用途與包裝供應方式',
-                value=existing.get('intended_use',''))
-            if market == 'EU':
-                st.markdown('#### PPWR Article 3／Annex I 包裝分類依據')
-                st.caption('必須保留空包裝、不可分割性與首次提供市場的情境；Annex I 僅為指示性清單。')
-                from packproof.ppwr_review import LEVELS
-                level_opts=list(LEVELS)
-                old_level=existing.get('packaging_level','unknown')
-                packaging_level=st.selectbox('包裝層級',
-                    level_opts,index=level_opts.index(old_level) if old_level in level_opts else 0,
-                    format_func=lambda x:LEVELS[x])
-                integral=choice('integral_part','是否為商品不可分割部分',['unknown','yes','no'])
-                empty=choice('empty_packaging','是否以空容器／空包裝方式供應',['unknown','yes','no'])
-                annex_ref=st.text_input('Annex I 參考項目（非充分分類依據）',
-                    value=existing.get('annex_i_reference',''))
-                supply_mode=st.text_area('首次供應市場方式／用途／供應主體',
-                    value=existing.get('market_supply_mode',''))
-                class_reason=st.text_area('包裝／非包裝分類理由及待確認事項',
-                    value=existing.get('classification_reason',''))
-            else:
-                packaging_level='unknown'
-                integral='unknown'
-                empty='unknown'
-                annex_ref=supply_mode=class_reason=''
-            saved = st.form_submit_button('儲存情境並重新評估',type='primary')
-        ctx = CaseContext(target=target, is_packaging=packaging,
-                          food_contact=food_contact,eu_state=eu_state,
-                          market_date=mdate,actor=actor,intended_use=intended,
-                          market=market,subregion=subregion,custom_market=custom_market,
-                          packaging_level=packaging_level,integral_part=integral,
-                          empty_packaging=empty,annex_i_reference=annex_ref,
-                          market_supply_mode=supply_mode,classification_reason=class_reason)
-        if saved:
-            try:
-                s.save_context(sha,p,{**existing,**asdict(ctx)})
-                existing = {**existing,**asdict(ctx)}
-                st.success('已儲存目的市場與查核情境。')
-            except (ValueError, CloudError) as exc:
-                st.error(str(exc))
-        context_saved = all(existing.get(key)==value for key,value in asdict(ctx).items())
-        if not context_saved:
-            st.warning('目的市場或查核條件有尚未儲存的修改，請先儲存後再繼續。')
-        findings = evaluate(p,ctx) if market == 'EU' else evaluate_market(p,market,asdict(ctx))
-        st.write(f'目前市場：{MARKETS[market]}；查核項目：{len(findings)}。')
-        st.download_button('下載 JSON 查核紀錄',
-            json.dumps([f.asdict() for f in findings],ensure_ascii=False,indent=2).encode('utf-8'),
-            file_name=f'{safe_download_stem(p.sku)}_{market}_legal_review.json',mime='application/json')
-        for f in findings:
-            with st.expander(f'{f.code}｜{f.subject}｜{f.status}',expanded=f.code in ['SCOPE','CLASSIFY']):
-                st.write(f'**資料證據：** {f.evidence or "尚無"}')
-                st.write(f'**預審結果：** {f.conclusion}')
-                st.write(f'**下一步：** {f.action}')
-                st.caption(f.law + '｜' + getattr(f,'law_version','版本與時點待核對'))
-                if f.legal_url:
-                    st.link_button('查看官方法規', f.legal_url)
-        st.markdown('#### 對應市場官方法規')
-        for title,official_url,note in OFFICIAL_LAWS.get(market,()):
-            st.write('**' + title + '**')
-            st.caption(note)
-            st.link_button('前往官方來源',official_url)
-        st.caption('官方全文查詢可在「官方法規查詢」使用；已上傳原文供參考，系統尚未逐條自動完成法律解釋。')
-        st.markdown('### 出口案件工作台｜組件、證據、補件及 EPR')
-        if context_saved:
-            render_workspace(s,sha,p,existing)
-        else:
-            st.info('先儲存上方出口市場與交易情境，即可管理這筆商品的 BOM、證據與補件。')
-        st.button('前往 AI 法遵稽核', on_click=navigate_ai_audit,
-                  width='stretch', key='audit_from_compliance')
+    from packproof.pre_review_ui import render_pre_review
+    context_saved = render_pre_review(s, sha, selected_product)
     st.divider()
-    st.button('下一步：產生文件',type='primary',width='stretch',
+    st.button('前往 AI 法遵稽核', on_click=navigate_ai_audit,
+              width='stretch', key='audit_from_compliance')
+    st.button('下一步：產生文件', type='primary', width='stretch',
               disabled=not context_saved,
-              on_click=navigate,args=('產生文件',))
+              on_click=navigate, args=('產生文件',))
 
 if active == '產生文件':
     st.subheader('產生目的國中英文預審底稿')
