@@ -72,7 +72,7 @@ def test_customer_document_indicates_recipient_and_missing_evidence_attachment()
     english=read_text(customer_packet_en(p,context))
     assert "Importer / Customer Quality Assurance" in english
     assert "Test Buyer GmbH" in english
-    assert "not an issued declaration" in english
+    assert "Document status: pre-signature review; unsigned." in english
     assert "測試" in text or "材料規格" in text
     assert "不包含" in text
 
