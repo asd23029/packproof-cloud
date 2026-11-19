@@ -21,7 +21,7 @@ from .engineering_quality import export_blockers
 from .file_safety import safe_download_stem
 from .legal import evaluate, CaseContext
 from .markets import MARKETS, evaluate_market, market_documents
-from .official_docs import two_language_documents
+from .official_docs import split_annex_documents
 from .case_workflow import internal_review, customer_packet, customer_packet_en, signature_readiness, supplier_request, epr_workbook
 
 MAX_BATCH_PRODUCTS = 50
@@ -143,7 +143,8 @@ def batch_documents(items, analyses: list, contexts: dict,
                     allowed=set(CaseContext.__dataclass_fields__)
                     ctx=CaseContext(**{k:v for k,v in context.items() if k in allowed})
                     findings=evaluate(product,ctx)
-                    zh,en=two_language_documents(report_product,analysis,context=context)
+                    annexes=split_annex_documents(report_product,analysis,context=context)
+                    zh,en=annexes["unsigned_doc_zh"],annexes["unsigned_doc_en"]
                 else:
                     findings=evaluate_market(product,market,context)
                     zh,en=market_documents(report_product,analysis,market,context,laws.get(market,[]))
@@ -154,6 +155,11 @@ def batch_documents(items, analyses: list, contexts: dict,
                 unique=f'{stem}_{names[stem]:03d}_{analysis.sha256[:8]}_p{product.page}'
                 archive.writestr(f'{unique}/{unique}_zh-TW.docx',zh)
                 archive.writestr(f'{unique}/{unique}_EN.docx',en)
+                if market=='EU':
+                    archive.writestr(f'{unique}/{unique}_AnnexVII_Technical_zh.docx',
+                                     annexes["annex_vii_zh"])
+                    archive.writestr(f'{unique}/{unique}_AnnexVII_Technical_en.docx',
+                                     annexes["annex_vii_en"])
                 if include_delivery:
                     archive.writestr(f'{unique}/{unique}_internal_review.docx',
                                      internal_review(report_product,context))

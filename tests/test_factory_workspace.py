@@ -92,7 +92,7 @@ def test_full_zip_contains_recipient_epr_and_eu_drafts_with_context():
     data=deliverables(p,analysis,ctx)
     with ZipFile(BytesIO(data)) as archive:
         names=archive.namelist()
-        assert len(names)==8
+        assert len(names)==10
         assert any("customer_technical_packet.docx" in name for name in names)
         assert any("_EPR_data_prep.xlsx" in name for name in names)
         draft=read_text(archive.read(next(n for n in names if n.endswith("_EU_PPWR_unsigned_en.docx"))))

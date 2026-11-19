@@ -652,20 +652,48 @@ if active == '產生文件':
                         setattr(report_product,fld,f'[人工修正待佐證] {value}' if value else '[待確認]')
                 try:
                     if market=='EU':
-                        zh,en=two_language_documents(report_product,analysis,context=context)
+                        from packproof.official_docs import split_annex_documents
+                        parts=split_annex_documents(report_product,analysis,context=context)
+                        st.markdown('#### Annex VII｜技術文件（獨立輸出）')
+                        st.caption('包含設計、BOM、適用要求、檢測及證據缺口；此為製造商覆核用技術文件。')
+                        st.download_button('下載 Annex VII 中文技術文件',parts['annex_vii_zh'],
+                            file_name=f'{safe_download_stem(p.sku)}_AnnexVII_zh.docx',
+                            mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+                        st.download_button('Download Annex VII Technical Documentation',parts['annex_vii_en'],
+                            file_name=f'{safe_download_stem(p.sku)}_AnnexVII_en.docx',
+                            mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+                        st.markdown('#### Annex VIII｜EU DoC 未簽署草稿')
+                        st.warning('EU DoC 必須由責任製造商於符合性評估完成後簽署。此處僅為未簽署草稿。')
+                        st.download_button('下載 Annex VIII 中文未簽署聲明草稿',parts['unsigned_doc_zh'],
+                            file_name=f'{safe_download_stem(p.sku)}_EU_DoC_UNSIGNED_zh.docx',
+                            mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+                        st.download_button('Download Annex VIII UNSIGNED EU DoC',parts['unsigned_doc_en'],
+                            file_name=f'{safe_download_stem(p.sku)}_EU_DoC_UNSIGNED_en.docx',
+                            mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+                        from io import BytesIO as _BytesIO
+                        from zipfile import ZipFile as _ZipFile, ZIP_DEFLATED as _ZIP_DEFLATED
+                        package=_BytesIO()
+                        with _ZipFile(package,'w',_ZIP_DEFLATED) as z:
+                            for filename,key in [('AnnexVII_zh','annex_vii_zh'),
+                                                 ('AnnexVII_en','annex_vii_en'),
+                                                 ('AnnexVIII_UNSIGNED_zh','unsigned_doc_zh'),
+                                                 ('AnnexVIII_UNSIGNED_en','unsigned_doc_en')]:
+                                z.writestr(f'{safe_download_stem(p.sku)}_{filename}.docx',parts[key])
+                        st.download_button('下載 Annex VII／VIII 中英文件 ZIP',package.getvalue(),
+                            file_name=f'{safe_download_stem(p.sku)}_PPWR_documents.zip',mime='application/zip')
                     else:
                         imported=[row for row in idx.sources() if row['market']==market]
                         zh,en=market_documents(report_product,analysis,market,context,imported)
-                    tag='PPWR' if market=='EU' else market+'_pre_review'
-                    st.download_button('下載繁體中文 Word',zh,
-                        file_name=f'{safe_download_stem(p.sku)}_{tag}_zh-TW.docx',
-                        mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-                    st.download_button('Download English Word',en,
-                        file_name=f'{safe_download_stem(p.sku)}_{tag}_EN.docx',
-                        mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-                    st.download_button('下載中英雙語 ZIP',
-                        download_zip(zh,en,p.sku,market),
-                        file_name=f'{safe_download_stem(p.sku)}_{tag}_documents.zip',mime='application/zip')
+                        tag=market+'_pre_review'
+                        st.download_button('下載繁體中文 Word',zh,
+                            file_name=f'{safe_download_stem(p.sku)}_{tag}_zh-TW.docx',
+                            mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+                        st.download_button('Download English Word',en,
+                            file_name=f'{safe_download_stem(p.sku)}_{tag}_EN.docx',
+                            mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+                        st.download_button('下載中英雙語 ZIP',
+                            download_zip(zh,en,p.sku,market),
+                            file_name=f'{safe_download_stem(p.sku)}_{tag}_documents.zip',mime='application/zip')
                 except (ValueError,RuntimeError,CloudError,OSError) as exc:
                     st.error(f'無法產生文件：{exc}')
             if context:

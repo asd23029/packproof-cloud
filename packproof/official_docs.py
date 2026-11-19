@@ -425,10 +425,13 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
     return s
 
 
-def create_document(language: str, product=None, analysis=None, context=None) -> bytes:
-    """Create the official-Annex structure as an UNSIGNED/UNISSUED draft."""
+def create_document(language: str, product=None, analysis=None, context=None,
+                    part: str = 'both') -> bytes:
+    """Create separate technical file (VII) or unsigned declaration (VIII)."""
     if language not in ('zh', 'en'):
         raise ValueError('language must be zh or en')
+    if part not in ('both', 'vii', 'viii'):
+        raise ValueError('part must be both, vii or viii')
     if product is None:
         raise ValueError('必須提供實際分析產品，禁止沿用示範料號或產品資料。')
     s = _strings_for_product(language, product, analysis, context=context)
@@ -462,32 +465,35 @@ def create_document(language: str, product=None, analysis=None, context=None) ->
         run.font.size = Pt(8)
     doc.core_properties.author = 'PackProof'
     sku = product.sku
-    doc.core_properties.title = f'PPWR Annex VII/VIII — {sku} — UNISSUED'
+    doc.core_properties.title = f'PPWR {part.upper()} — {sku} — UNSIGNED'
 
-    add_heading(doc, s['ann7'], language, level=1)
-    add_text(doc, s['subtitle7'], language)
-    for h, b in [('one','one_content'), ('two','two_content'),
-                 ('a','a_body'), ('b','b_body'), ('c','c_body')]:
-        add_heading(doc, s[h], language)
-        add_text(doc, s[b], language)
-    add_heading(doc, s['d'], language)
-    for item in s['d_items']:
-        add_text(doc, item, language)
-    for h, b in [('e','e_body'), ('f','f_body'),
-                 ('three','three_body'), ('four','four_body'), ('five','five_body')]:
-        add_heading(doc, s[h], language)
-        add_text(doc, s[b], language)
-    doc.add_page_break()
-    add_heading(doc, s['ann8'], language, level=1)
-    add_heading(doc, s['subtitle8'], language)
-    for heading, value in s['eight_fields']:
-        add_heading(doc, heading, language)
-        if value:
-            add_text(doc, value, language)
-    for key in ('signed', 'place', 'sig', 'footnote'):
-        add_text(doc, s[key], language)
-    # Annex VIII ends after the official declaration fields and signature line.
-    # Source metadata is already placed in the preparation-status section.
+    if part in ('both', 'vii'):
+        add_heading(doc, s['ann7'], language, level=1)
+        add_text(doc, s['subtitle7'], language)
+        for h, b in [('one','one_content'), ('two','two_content'),
+                     ('a','a_body'), ('b','b_body'), ('c','c_body')]:
+            add_heading(doc, s[h], language)
+            add_text(doc, s[b], language)
+        add_heading(doc, s['d'], language)
+        for item in s['d_items']:
+            add_text(doc, item, language)
+        for h, b in [('e','e_body'), ('f','f_body'),
+                     ('three','three_body'), ('four','four_body'), ('five','five_body')]:
+            add_heading(doc, s[h], language)
+            add_text(doc, s[b], language)
+    if part == 'both':
+        doc.add_page_break()
+    if part in ('both', 'viii'):
+        add_heading(doc, s['ann8'], language, level=1)
+        add_heading(doc, s['subtitle8'], language)
+        for heading, value in s['eight_fields']:
+            add_heading(doc, heading, language)
+            if value:
+                add_text(doc, value, language)
+        for key in ('signed', 'place', 'sig', 'footnote'):
+            add_text(doc, s[key], language)
+        # Annex VIII ends after the official declaration fields and signature line.
+        # Source metadata is already placed in the preparation-status section.
     output = BytesIO()
     doc.save(output)
     return output.getvalue()
@@ -497,3 +503,13 @@ def two_language_documents(product=None, analysis=None, context=None) -> tuple[b
     """Return independently editable Traditional Chinese and English DOCX bytes."""
     return (create_document('zh', product, analysis, context=context),
             create_document('en', product, analysis, context=context))
+
+
+def split_annex_documents(product=None, analysis=None, context=None) -> dict[str, bytes]:
+    """Return distinct Annex VII technical files and unsigned Annex VIII DoC drafts."""
+    return {
+        "annex_vii_zh": create_document('zh',product,analysis,context=context,part='vii'),
+        "annex_vii_en": create_document('en',product,analysis,context=context,part='vii'),
+        "unsigned_doc_zh": create_document('zh',product,analysis,context=context,part='viii'),
+        "unsigned_doc_en": create_document('en',product,analysis,context=context,part='viii'),
+    }

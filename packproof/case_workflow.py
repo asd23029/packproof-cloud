@@ -23,7 +23,7 @@ from openpyxl.styles import PatternFill, Font
 
 from .legal import CaseContext, evaluate
 from .markets import MARKETS, evaluate_market, OFFICIAL_LAWS
-from .official_docs import two_language_documents
+from .official_docs import split_annex_documents
 from .file_safety import safe_download_stem
 
 MAX_COMPONENTS=30
@@ -364,9 +364,11 @@ def deliverables(product,analysis,context:dict,include_eu_draft:bool=True)->byte
         stem+"_EPR_data_prep.xlsx":epr_workbook(product,context),
     }
     if include_eu_draft and context.get("market")=="EU":
-        draft_zh,draft_en=two_language_documents(product,analysis,context=context)
-        docs[stem+"_EU_PPWR_unsigned_zh.docx"]=draft_zh
-        docs[stem+"_EU_PPWR_unsigned_en.docx"]=draft_en
+        parts=split_annex_documents(product,analysis,context=context)
+        docs[stem+"_PPWR_AnnexVII_Technical_zh.docx"]=parts["annex_vii_zh"]
+        docs[stem+"_PPWR_AnnexVII_Technical_en.docx"]=parts["annex_vii_en"]
+        docs[stem+"_EU_PPWR_unsigned_zh.docx"]=parts["unsigned_doc_zh"]
+        docs[stem+"_EU_PPWR_unsigned_en.docx"]=parts["unsigned_doc_en"]
     result=BytesIO()
     with ZipFile(result,"w",ZIP_DEFLATED) as archive:
         for name,data in docs.items():archive.writestr(name,data)
