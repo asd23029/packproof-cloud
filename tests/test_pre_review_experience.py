@@ -31,7 +31,8 @@ def test_pre_review_is_short_on_first_visit_and_extra_workbench_hidden():
     assert any(x.label=="開始預審並儲存" for x in at.button)
     assert any("3 步完成" in x.value for x in at.subheader)
     assert not [x for x in at.tabs if "包裝 BOM" in str(x.label)]
-    assert any("開啟進階工作台" in x.label for x in at.checkbox) is False
+    advanced=[x for x in at.checkbox if "開啟進階工作台" in x.label]
+    assert len(advanced)==1 and not advanced[0].value
 
 
 def test_pre_review_does_not_assume_unknown_is_yes():

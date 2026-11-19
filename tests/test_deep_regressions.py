@@ -112,7 +112,7 @@ def test_country_next_button_stays_disabled_until_context_saved():
         assert not at.exception
         nxt=[b for b in at.button if b.label=="下一步：產生文件"]
         assert len(nxt)==1 and not nxt[0].disabled
-        selectors=[x for x in at.selectbox if x.label=="出口目的市場"]
+        selectors=[x for x in at.selectbox if x.label=="銷售／出口目的地"]
         assert len(selectors)==1
         selectors[0].select("US").run()
         assert not at.exception

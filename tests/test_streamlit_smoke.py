@@ -104,4 +104,4 @@ def test_ai_audit_page_renders_for_signed_in_user():
 def test_previous_provider_keys_cleared_on_account_switch():
     from pathlib import Path
     source=(ROOT/"app.py").read_text(encoding="utf-8")
-    assert "('ctx_', 'audit_', 'extract_', 'user_')" in source
+    assert "('ctx_', 'audit_', 'extract_', 'user_', 'pre_review_')" in source
