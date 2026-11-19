@@ -22,12 +22,14 @@ def test_separate_legal_annexes_do_not_embed_the_other_annex():
     assert set(x)=={"annex_vii_zh","annex_vii_en","unsigned_doc_zh","unsigned_doc_en"}
     for k,v in x.items():
         raw=body(v)
+        headings=[p.text for p in Document(BytesIO(v)).paragraphs
+                  if p.style.name.startswith("Heading")]
         if k.startswith("annex_vii"):
-            assert "ANNEX VII" in raw or "附件 VII" in raw
-            assert "ANNEX VIII" not in raw and "附件 VIII" not in raw
+            assert "ANNEX VII" in headings or "附件 VII" in headings
+            assert "ANNEX VIII" not in headings and "附件 VIII" not in headings
         else:
-            assert "ANNEX VIII" in raw or "附件 VIII" in raw
-            assert "ANNEX VII" not in raw and "附件 VII" not in raw
+            assert "ANNEX VIII" in headings or "附件 VIII" in headings
+            assert "ANNEX VII" not in headings and "附件 VII" not in headings
             assert "Signed for and on behalf of" in raw or "簽署" in raw
             assert "NOT SIGNED" in raw or "未簽署" in raw
 
