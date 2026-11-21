@@ -464,6 +464,11 @@ def create_document(language: str, product=None, analysis=None, context=None,
         raise ValueError('part must be both, vii or viii')
     if product is None:
         raise ValueError('必須提供實際分析產品，禁止沿用示範料號或產品資料。')
+    if part == 'viii':
+        # All Annex VIII routes use the same checked, official-model generator.
+        # Import here to avoid a cycle with the case-workflow module.
+        from .declaration_studio import create_annex_viii_document
+        return create_annex_viii_document(language, product, analysis, context=context)
     s = _strings_for_product(language, product, analysis, context=context)
     doc = Document()
     section = doc.sections[0]
