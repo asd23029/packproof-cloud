@@ -55,7 +55,7 @@ def test_all_four_languages_share_exact_same_source_fingerprint():
             assert manifest["case_fingerprint_sha256"] in t
             assert "LAB-12" in t
             assert "wrong.pdf" not in t
-            assert "NON SIGNÉ" in t or "nicht unterzeichnet" in t or "未簽署" in t or "unsigned" in t
+            assert any(mark in t.lower() for mark in ("non signée", "nicht unterzeichnet", "未簽署", "unsigned"))
         assert json.loads(z.read("PackProof_case_manifest.json"))["snapshot"]["approved_signature"] is False
 
 
