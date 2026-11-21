@@ -53,6 +53,10 @@ def test_full_guest_pages_render(page):
     at.secrets["SUPABASE_URL"]="https://test.invalid.supabase.co"
     at.secrets["SUPABASE_ANON_KEY"]="test-key"
     at.session_state["guest_mode"]=True
+    guest_id="a0a0a0a0-1111-4111-8111-111111111111"
+    at.session_state["_guest_user_id"]=guest_id
+    at.session_state["_account_scope_user"]=guest_id
+    at.session_state["interface_mode"]="完整工作台"
     at.session_state["page"]=page
     at.run()
     assert not at.exception, (page, [str(x.message) for x in at.exception])
