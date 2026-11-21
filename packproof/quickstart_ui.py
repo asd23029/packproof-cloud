@@ -63,15 +63,21 @@ def _back_navigation(stage: str) -> None:
     if stage not in targets:
         return
     options = dict(targets[stage])
+    widget_key = "simple_back_" + stage
+
+    def change_stage():
+        selected = st.session_state.get(widget_key, "目前頁面")
+        destination = options.get(selected, stage)
+        if destination != stage:
+            _set_stage(destination)
+        # Clear the last choice so returning to this step remains possible.
+        st.session_state[widget_key] = "目前頁面"
+
     with st.sidebar:
-        picked = st.selectbox(
-            "返回修改", list(options), key="simple_back_" + stage,
-            help="要修改前一步資料，可由此選擇；目前頁面只保留一個主要按鈕。"
+        st.selectbox(
+            "返回修改", list(options), key=widget_key, on_change=change_stage,
+            help="要修改先前資料，從這裡返回；目前頁面只有一個主要操作。"
         )
-    destination = options[picked]
-    if destination != stage:
-        _set_stage(destination)
-        st.rerun()
 
 
 def _load_product(store):
@@ -148,7 +154,7 @@ def render_quickstart(store, analyze_upload, validate_upload, ocr_ready) -> None
                 st.session_state["simple_sha"] = digest
                 _set_stage("product")
                 st.rerun()
-            except (ValueError, OSError, RuntimeError, Exception) as exc:
+            except Exception as exc:
                 # The UI never reports a completed import after an error.
                 st.error("文件分析失敗：" + str(exc))
         return
