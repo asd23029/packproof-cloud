@@ -71,6 +71,7 @@ def test_guest_main_ai_workspace_renders_without_login():
     # The first guest render creates a new isolated identity and resets
     # previous page selections. Navigate only after that initialization.
     at.session_state["page"]="AI 分析與稽核"
+    at.session_state["interface_mode"]="完整工作台"
     at.run()
     assert not at.exception
     assert at.session_state["page"] == "AI 分析與稽核"

@@ -43,12 +43,18 @@ FIELDS = {
 st.set_page_config(page_title='PackProof｜文件與法規預審', page_icon='📑',
                    layout='wide', initial_sidebar_state='expanded')
 st.markdown("""<style>
-.block-container {max-width:1200px;padding-top:1.6rem;padding-bottom:4rem}
-[data-testid="stSidebar"] {background:#f6f8fa;border-right:1px solid #e5eaf0}
-[data-testid="stMetric"] {border:1px solid #e4e9ed;border-radius:12px;padding:12px;background:white}
-[data-testid="stButton"] button[kind="primary"], [data-testid="stFormSubmitButton"] button[kind="primary"] {background:#17675d;border-color:#17675d}
-[data-testid="stDataFrame"] {border-radius:10px;overflow:hidden}
-h1 {font-size:2rem!important}
+html,body,[data-testid="stAppViewContainer"]{font-family:-apple-system,BlinkMacSystemFont,"Noto Sans CJK TC","Microsoft JhengHei",sans-serif;background:#fff;color:#1d1d1f}
+.block-container{max-width:1140px;padding-top:2.5rem;padding-bottom:4rem}
+[data-testid="stSidebar"]{background:#f5f5f7;border-right:1px solid #e8e8ed}
+[data-testid="stMetric"]{border:1px solid #eeeeef;border-radius:16px;padding:14px;background:#fafafa}
+[data-testid="stDataFrame"]{border:1px solid #e8e8ed;border-radius:12px;overflow:hidden}
+[data-testid="stVerticalBlockBorderWrapper"]{border-radius:16px!important}
+[data-testid="stButton"] button[kind="primary"],[data-testid="stFormSubmitButton"] button[kind="primary"],[data-testid="stDownloadButton"] button[kind="primary"]{background:#0071e3!important;border:1px solid #0071e3!important;color:white!important;font-weight:600!important;min-height:46px;border-radius:12px!important}
+[data-testid="stButton"] button[kind="primary"]:hover,[data-testid="stFormSubmitButton"] button[kind="primary"]:hover,[data-testid="stDownloadButton"] button[kind="primary"]:hover{background:#0066cc!important}
+[data-testid="stButton"] button:focus-visible,[data-testid="stFormSubmitButton"] button:focus-visible,[data-testid="stDownloadButton"] button:focus-visible{outline:3px solid #a3cfff!important;outline-offset:2px}
+div[data-baseweb="input"]>div,div[data-baseweb="select"]>div{border-radius:11px!important}
+h1{font-size:clamp(2rem,3.6vw,2.7rem)!important;font-weight:720!important;letter-spacing:-.035em}
+h2,h3{letter-spacing:-.02em}
 </style>""",unsafe_allow_html=True)
 
 
@@ -64,40 +70,45 @@ def setting(name: str) -> str:
 
 
 def auth_screen(url: str, key: str) -> None:
-    st.title('歡迎使用 PackProof')
-    st.write('三步驟建立多語言 EU DoC：確認產品資料、核對來源證據、選擇語言產出。')
-    tab1,tab2=st.tabs(['登入','建立帳號'])
-    with tab1:
-        with st.form('login_form'):
-            email=st.text_input('電子郵件',placeholder='name@example.com')
-            password=st.text_input('密碼',type='password')
-            submitted=st.form_submit_button('登入',type='primary',width='stretch')
+    st.caption("PACKPROOF")
+    st.title("包裝法遵，從這裡開始。")
+    st.write("三個步驟完成商品整理、證據核對與多語言聲明。")
+    mode=st.radio("使用方式", ["立即體驗", "登入帳號", "建立帳號"],
+                  horizontal=True, key="auth_path")
+    if mode == "立即體驗":
+        st.caption("無須註冊，資料暫存於目前工作階段。")
+        if st.button("開始使用", type="primary", width="stretch"):
+            st.session_state["guest_mode"]=True
+            st.rerun()
+    elif mode == "登入帳號":
+        with st.form("login_form"):
+            email=st.text_input("電子郵件", placeholder="name@example.com")
+            password=st.text_input("密碼", type="password")
+            submitted=st.form_submit_button("登入並繼續", type="primary",
+                                            width="stretch")
         if submitted:
             try:
                 user=sign_in(url,key,email.strip(),password)
-                st.session_state['cloud_login']=user
-                st.session_state['cloud_exp']=time.time()+int(user.get('expires_in',3600))
+                st.session_state["cloud_login"]=user
+                st.session_state["cloud_exp"]=time.time()+int(user.get("expires_in",3600))
                 st.rerun()
-            except CloudError as exc: st.error(str(exc))
-    with tab2:
-        with st.form('signup_form'):
-            email=st.text_input('電子郵件',key='register_email')
-            password=st.text_input('設定密碼（至少 8 碼）',type='password',key='register_pass')
-            submitted=st.form_submit_button('建立帳號',width='stretch')
+            except CloudError as exc:
+                st.error(str(exc))
+    else:
+        with st.form("signup_form"):
+            email=st.text_input("電子郵件",key="register_email")
+            password=st.text_input("設定密碼（至少 8 碼）",
+                                   type="password",key="register_pass")
+            submitted=st.form_submit_button("建立帳號", type="primary",width="stretch")
         if submitted:
-            if len(password)<8: st.warning('密碼至少需要 8 碼。')
+            if len(password)<8:
+                st.warning("密碼至少需要 8 碼。")
             else:
                 try:
                     sign_up(url,key,email.strip(),password)
-                    st.success('已送出註冊資料。請依照信箱中的驗證信完成啟用，再回來登入。')
-                except CloudError as exc: st.error(str(exc))
-    st.divider()
-    st.markdown('### 先體驗 PackProof')
-    st.caption('訪客可直接辨識文件並試用法規預審；不需註冊，也不會儲存至正式帳號資料庫。')
-    if st.button('以訪客身分體驗',type='primary',width='stretch'):
-        st.session_state['guest_mode']=True
-        st.rerun()
-    st.caption('正式帳號的私人文件會儲存在受控的雲端空間。')
+                    st.success("註冊資料已送出，請至信箱完成驗證。")
+                except CloudError as exc:
+                    st.error(str(exc))
 
 
 def get_login(url: str, key: str) -> dict | None:
@@ -140,7 +151,7 @@ if st.session_state.get('_account_scope_user') != user_id:
     for state_key in tuple(st.session_state.keys()):
         if state_key in {'ai_proposals','ai_proposal_sha','ai_proposal_page',
                          'ai_proposal_provider','ai_proposal_model',
-                         'user_openai_api_key', 'page','目前文件','關聯文件','商品／料號'} or state_key.startswith(('ctx_', 'audit_', 'extract_', 'user_', 'pre_review_')):
+                         'user_openai_api_key', 'page','目前文件','關聯文件','商品／料號','interface_mode'} or state_key.startswith(('ctx_', 'audit_', 'extract_', 'user_', 'pre_review_')) or state_key.startswith('simple_'):
             st.session_state.pop(state_key,None)
     st.session_state['_account_scope_user'] = user_id
 if guest_mode:
@@ -195,9 +206,32 @@ def navigate_ai_audit() -> None:
     st.session_state['ai_workspace_mode'] = '法遵稽核'
 
 
+if 'interface_mode' not in st.session_state:
+    # Opening an old workbench link keeps existing deep-link and test paths usable.
+    st.session_state['interface_mode'] = (
+        '完整工作台' if 'page' in st.session_state else '簡易模式'
+    )
 with st.sidebar:
-    st.markdown('## 📦 PackProof')
-    st.caption('文件合規管理')
+    st.caption('PACKPROOF')
+    st.radio('操作模式', ['簡易模式', '完整工作台'],
+             key='interface_mode', horizontal=False)
+if st.session_state['interface_mode'] == '簡易模式':
+    from packproof.quickstart_ui import render_quickstart
+    with st.sidebar:
+        st.caption('一個畫面，一項主要操作。')
+        account_action = st.selectbox(
+            '帳號', ['目前工作階段', '結束訪客模式' if guest_mode else '登出'],
+            key='simple_account_action'
+        )
+        if account_action != '目前工作階段':
+            st.session_state.clear()
+            st.rerun()
+    render_quickstart(s, analyze_upload, validate_upload, ocr_ready)
+    st.stop()
+
+with st.sidebar:
+    st.markdown('## PackProof')
+    st.caption('完整工作台')
     st.caption(session.get('user',{}).get('email','已登入'))
     if st.button('結束訪客模式' if guest_mode else '登出',width='stretch'):
         st.session_state.clear()
