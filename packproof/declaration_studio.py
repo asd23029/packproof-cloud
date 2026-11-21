@@ -181,6 +181,7 @@ def inspect_case(product, analysis, context: dict | None, known_shas: set[str] |
     workspace = normalize_workspace(ctx.get("workflow"))
     requirements = [
         ("SKU 與商品名稱", bool(_value(getattr(product, "sku", "")) and _value(getattr(product, "name", "")))),
+        ("製造商管控的包裝唯一識別碼", bool(_value(ctx.get("packaging_identifier")))),
         ("原始文件與 SHA-256", bool(
             _FILE_SHA.fullmatch(str(getattr(analysis, "sha256", "")).lower()) and
             _value(getattr(analysis, "filename", ""))
@@ -227,6 +228,7 @@ def _snapshot(product, analysis, context: dict, review: dict) -> dict:
     return {
         "sku": _value(getattr(product, "sku", "")),
         "declaration_reference": _value(context.get("declaration_reference")),
+        "packaging_identifier": _value(context.get("packaging_identifier")),
         "name": _value(getattr(product, "name", "")),
         "material": _value(getattr(product, "material", "")),
         "weight": _value(getattr(product, "weight", "")),
@@ -319,7 +321,7 @@ def _write_declaration(snapshot: dict, locale: str, fingerprint: str) -> bytes:
         words["law"] + ": " + OFFICIAL_PPWR,
     ])
     values = [
-        snapshot["sku"] or pending,
+        snapshot["packaging_identifier"] or pending,
         maker + "\n" + address,
         words["responsibility"],
         product_detail,

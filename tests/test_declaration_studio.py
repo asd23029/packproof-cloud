@@ -18,6 +18,7 @@ def sample():
            "packaging_level": "sales", "eu_state": "Germany",
            "market_date": "2026-12-01", "actor": "manufacturer",
            "declaration_reference": "DRAFT-2026-12",
+           "packaging_identifier": "PACK-12-V2",
            "food_contact": "yes",
            "intended_use": "food container",
            "workflow": {
@@ -57,6 +58,7 @@ def test_all_four_languages_share_exact_same_source_fingerprint():
             assert manifest["case_fingerprint_sha256"] in t
             assert "LAB-12" in t
             assert "DRAFT-2026-12" in t
+            assert "PACK-12-V2" in t
             assert "wrong.pdf" not in t
             assert any(mark in t.lower() for mark in ("non signée", "nicht unterzeichnet", "未簽署", "unsigned"))
         assert json.loads(z.read("PackProof_case_manifest.json"))["snapshot"]["approved_signature"] is False
@@ -108,3 +110,16 @@ def test_declaration_number_is_a_required_traceable_field():
     with ZipFile(BytesIO(data)) as z:
         t = body(z.read(next(n for n in z.namelist() if n.endswith(".docx"))))
         assert "DoC No.: [PRÜFUNG AUSSTEHEND]" in t
+
+
+def test_manufacturer_packaging_identifier_is_distinct_from_supplier_sku():
+    p,a,c = sample()
+    c.pop("packaging_identifier")
+    review = inspect_case(p,a,c,{"a"*64,"b"*64})
+    assert "製造商管控的包裝唯一識別碼" in review["pending"]
+    data,_ = multilingual_package(p,a,c,["en"],{"a"*64,"b"*64})
+    with ZipFile(BytesIO(data)) as z:
+        t = body(z.read(next(n for n in z.namelist() if n.endswith(".docx"))))
+        assert "TW-PP-12" in t
+        assert "1. No. (unique identification of the packaging)" in t
+        assert "[PENDING REVIEW]" in t

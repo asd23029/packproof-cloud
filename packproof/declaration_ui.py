@@ -37,6 +37,10 @@ def render_declaration_studio(store, sha: str, product, analysis) -> None:
         with st.form(prefix + "_maker_form"):
             doc_ref = st.text_input("EU DoC 聲明編號", value=str(ctx.get("declaration_reference") or ""),
                                     help="保留與企業文件版本一致的識別編號；空白時標記待編配。")
+            package_ref = st.text_input(
+                "包裝唯一識別碼／版本", value=str(ctx.get("packaging_identifier") or ""),
+                help="填寫製造商用以追溯包裝類型的正式識別碼；可與供應商 SKU 不同。"
+            )
             maker = st.text_input("法定製造商名稱", value=workspace["manufacturer"])
             address = st.text_area("製造商完整地址（含國家）",
                                    value=workspace["manufacturer_address"], height=85)
@@ -60,6 +64,7 @@ def render_declaration_studio(store, sha: str, product, analysis) -> None:
                 ctx["market_date"] = market_date.strip()[:10]
                 ctx["actor"] = actor.strip()[:250]
                 ctx["declaration_reference"] = doc_ref.strip()[:120]
+                ctx["packaging_identifier"] = package_ref.strip()[:120]
                 ctx["market"] = "EU"
                 store.save_context(sha, product, ctx)
                 st.session_state[step_key] = STEPS[1]
