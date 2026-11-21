@@ -56,12 +56,17 @@ def test_all_four_languages_share_exact_same_source_fingerprint():
         for t in texts:
             assert "TW-PP-12" in t and "Maker Ltd" in t
             assert manifest["case_fingerprint_sha256"] in t
-            assert "LAB-12" in t
+            assert "PackProof_case_manifest.json" in t
             assert "DRAFT-2026-12" in t
             assert "PACK-12-V2" in t
             assert "wrong.pdf" not in t
             assert any(mark in t.lower() for mark in ("non signée", "nicht unterzeichnet", "未簽署", "unsigned"))
-        assert json.loads(z.read("PackProof_case_manifest.json"))["snapshot"]["approved_signature"] is False
+        saved=json.loads(z.read("PackProof_case_manifest.json"))
+        assert saved["snapshot"]["approved_signature"] is False
+        assert saved["verified_source_references"][0]["report_id"]=="LAB-12"
+        assert saved["conformity_asserted"] is False
+        assert {row["article"] for row in saved["article_5_to_12_crosswalk"]} == {
+            f"Article {x}" for x in range(5,13)}
 
 
 def test_wrong_sku_expired_unlinked_evidence_not_promoted_to_verified():
@@ -109,7 +114,7 @@ def test_declaration_number_is_a_required_traceable_field():
     data,_ = multilingual_package(p,a,c,["de"],{"a"*64,"b"*64})
     with ZipFile(BytesIO(data)) as z:
         t = body(z.read(next(n for n in z.namelist() if n.endswith(".docx"))))
-        assert "DoC No.: [PRÜFUNG AUSSTEHEND]" in t
+        assert "EU-Konformitätserklärung Nr. (*) [PRÜFUNG AUSSTEHEND]" in t
 
 
 def test_manufacturer_packaging_identifier_is_distinct_from_supplier_sku():
@@ -121,7 +126,7 @@ def test_manufacturer_packaging_identifier_is_distinct_from_supplier_sku():
     with ZipFile(BytesIO(data)) as z:
         t = body(z.read(next(n for n in z.namelist() if n.endswith(".docx"))))
         assert "TW-PP-12" in t
-        assert "1. No. (unique identification of the packaging)" in t
+        assert "1. No … (unique identification of the packaging)" in t
         assert "[PENDING REVIEW]" in t
 
 
@@ -132,3 +137,95 @@ def test_invalid_date_and_manual_corrections_are_flagged():
     review = inspect_case(p,a,c,{"a"*64,"b"*64})
     assert "供應市場日期、目的國與交易角色" in review["pending"]
     assert "人工修改欄位與來源核對" in review["pending"]
+
+
+
+def test_official_annex_viii_fixed_wording_in_each_language():
+    from packproof.ppwr_official_models import ANNEX_VIII
+    p,a,c=sample()
+    data,_=multilingual_package(p,a,c,["en","fr","de","zh"],{"a"*64,"b"*64})
+    with ZipFile(BytesIO(data)) as archive:
+        for lang, model in ANNEX_VIII.items():
+            raw=archive.read(next(n for n in archive.namelist()
+                                  if n.endswith(f"_UNSIGNED_{lang}.docx")))
+            doc=Document(BytesIO(raw))
+            text="\n".join(p.text for p in doc.paragraphs)
+            assert model["annex"] in text
+            assert model["footnote"] in text
+            assert model["unsigned"] in text
+            for idx,label in enumerate(model["fields"],1):
+                assert f"{idx}. {label}" in text
+            for marker in model["signature"]:
+                assert marker in text
+            # The legal responsibility appears only as the official third label.
+            assert text.count(model["fields"][2]) == 1
+
+
+def test_article_crosswalk_evidence_links_only_to_correct_article_and_sku():
+    p,a,c=sample()
+    c["workflow"]["evidence"][0]["rule_codes"]=["PPWR-PFAS"]
+    data,manifest=multilingual_package(p,a,c,["en"],{"a"*64,"b"*64})
+    matrix=manifest["article_5_to_12_crosswalk"]
+    art5=next(x for x in matrix if x["article"]=="Article 5")
+    art10=next(x for x in matrix if x["article"]=="Article 10")
+    assert art5["evidence"][0]["report_id"]=="LAB-12"
+    assert not art10["evidence"]
+    assert all(x["conformity_asserted"] is False for x in matrix)
+    c["workflow"]["evidence"][0]["sku"]="other-SKU"
+    assert not inspect_case(p,a,c,{"a"*64,"b"*64})["article_matrix"][0]["evidence"]
+
+
+def test_standards_and_other_union_acts_need_documented_review_and_sha():
+    p,a,c=sample()
+    c["applied_standards"]=[
+        {"reference":"EN 9999:2026", "reviewer":"QA",
+         "status":"已人工核對","evidence_sha":"b"*64},
+        {"reference":"FAKE-UNLINKED", "reviewer":"QA",
+         "status":"已人工核對","evidence_sha":"c"*64},
+    ]
+    c["other_union_acts"]=[
+        {"reference":"Regulation (EC) No 1935/2004","reviewer":"QA",
+         "status":"已人工核對","evidence_sha":"b"*64},
+    ]
+    output,manifest=multilingual_package(p,a,c,["en"],{"a"*64,"b"*64})
+    with ZipFile(BytesIO(output)) as archive:
+        text=body(archive.read(next(n for n in archive.namelist() if n.endswith(".docx"))))
+        assert "EN 9999:2026" in text
+        assert "FAKE-UNLINKED" not in text
+        assert "Regulation (EC) No 1935/2004" in text
+    assert len(manifest["snapshot"]["applied_standards"])==1
+    assert len(manifest["snapshot"]["other_union_acts"])==1
+
+
+def test_unverified_notified_body_is_not_placed_in_field_seven():
+    p,a,c=sample()
+    c["notified_body"]={"decision":"certificate","name":"Invented Lab",
+                        "certificate":"FAKE-123"}
+    blob,manifest=multilingual_package(p,a,c,["en"],{"a"*64,"b"*64})
+    assert manifest["snapshot"]["notified_body"]["decision"]=="pending"
+    with ZipFile(BytesIO(blob)) as archive:
+        text=body(archive.read(next(n for n in archive.namelist() if n.endswith(".docx"))))
+        assert "Invented Lab" not in text
+
+
+def test_member_state_language_is_explicitly_checked_in_zip_manifest():
+    p,a,c=sample()
+    blob,manifest=multilingual_package(p,a,c,["en"],{"a"*64,"b"*64})
+    assert manifest["language_review"]["suggested_locale"]=="de"
+    assert manifest["language_review"]["included"] is False
+    assert "德文" in manifest["language_review"]["state"]
+    _,manifest2=multilingual_package(p,a,c,["en","de"],{"a"*64,"b"*64})
+    assert manifest2["language_review"]["included"] is True
+
+
+def test_unconfirmed_fields_red_and_annex_viii_output_is_shared_across_routes():
+    p,a,c=sample()
+    c["packaging_identifier"]=""
+    from packproof.official_docs import create_document
+    official=create_document("en",p,a,c,part="viii")
+    doc=Document(BytesIO(official))
+    assert any(run.font.color and run.font.color.rgb == 0xB31A21
+               for p in doc.paragraphs for run in p.runs if "[PENDING REVIEW]" in run.text)
+    assert "1. No … (unique identification of the packaging)" in body(official)
+    assert "ANNEX VIII" in body(official)
+    assert "ANNEX VII" not in body(official)

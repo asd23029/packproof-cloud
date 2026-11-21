@@ -31,7 +31,7 @@ def test_separate_legal_annexes_do_not_embed_the_other_annex():
             assert "ANNEX VIII" in headings or "附件 VIII" in headings
             assert "ANNEX VII" not in headings and "附件 VII" not in headings
             assert "Signed for and on behalf of" in raw or "簽署" in raw
-            assert "NOT SIGNED" in raw or "未簽署" in raw
+            assert "unsigned" in raw or "未簽署" in raw
 
 
 def test_legacy_combined_document_api_kept_for_existing_integrations():
