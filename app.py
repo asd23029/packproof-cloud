@@ -65,7 +65,7 @@ def setting(name: str) -> str:
 
 def auth_screen(url: str, key: str) -> None:
     st.title('歡迎使用 PackProof')
-    st.write('登入後即可管理文件、辨識商品資訊及產生法規預審報告。')
+    st.write('三步驟建立多語言 EU DoC：確認產品資料、核對來源證據、選擇語言產出。')
     tab1,tab2=st.tabs(['登入','建立帳號'])
     with tab1:
         with st.form('login_form'):
@@ -210,7 +210,7 @@ with st.sidebar:
     st.divider()
     st.caption('訪客資料僅存於目前工作階段，離開後可能遺失。' if guest_mode else '文件存放於私人雲端空間')
 st.title(active)
-st.caption('供應鏈包裝文件辨識與多國法規預審')
+st.caption('供應鏈文件辨識、法規預審與可追溯的多語言聲明')
 try:
     existing_sources = s.list_sources()
 except CloudError as exc:
@@ -221,8 +221,12 @@ if active == '總覽':
     a.metric('文件',len(existing_sources))
     b.metric('商品',sum(v['products'] for v in existing_sources))
     c.metric('儲存位置','訪客暫存' if guest_mode else '私人雲端')
-    st.markdown('### 工作流程')
-    st.caption('每一步操作完成後，點選頁面下方「下一步」即可直接切換。')
+    st.markdown('### 三步驟・多語言歐盟聲明')
+    st.caption('① 確認產品與製造商 → ② 核對證據及缺口 → ③ 選擇語言並產出。')
+    st.button('開始產生多語言 EU DoC',type='primary',width='stretch',
+              disabled=not existing_sources,on_click=navigate,args=('產生文件',))
+    st.markdown('### 完整工作流程')
+    st.caption('初次使用可依序匯入文件、覆核商品及儲存法規情境。')
     c1,c2=st.columns(2)
     with c1:
         st.markdown('**1. 匯入文件**')
@@ -242,7 +246,7 @@ if active == '總覽':
                   on_click=navigate,args=('法規預審',))
     with c4:
         st.markdown('**4. 產生文件**')
-        st.caption('取得目的國中英文預審報告。')
+        st.caption('多語言 EU DoC、技術文件與各國預審資料。')
         st.button('前往產生文件',disabled=not existing_sources,width='stretch',
                   on_click=navigate,args=('產生文件',))
     st.button('開啟 AI 法遵稽核', disabled=not existing_sources,
@@ -531,7 +535,7 @@ if active == '產生文件':
             if market not in MARKETS:
                 market='OTHER'
             st.write(f'目前目的市場：**{MARKETS[market]}**')
-            st.caption('待確認資料以紅字標記；輸出為預審工作底稿，不等同主管機關核准或正式法規符合性聲明。')
+            st.caption('待確認資料以紅字標記，請依案件狀態選取需要的文件。')
             st.caption('更改市場請先到「法規預審」選擇目的國並儲存。')
             blockers=export_blockers(case_analyses,base_analysis.products[chosen_idx])
             if blockers:
@@ -557,7 +561,7 @@ if active == '產生文件':
                             file_name=f'{safe_download_stem(p.sku)}_AnnexVII_en.docx',
                             mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
                         st.markdown('#### Annex VIII｜EU DoC 未簽署草稿')
-                        st.warning('EU DoC 必須由責任製造商於符合性評估完成後簽署。此處僅為未簽署草稿。')
+                        st.caption('文件狀態：未簽署。可於完成符合性評估與資料核對後由責任製造商簽署。')
                         st.download_button('下載 Annex VIII 中文未簽署聲明草稿',parts['unsigned_doc_zh'],
                             file_name=f'{safe_download_stem(p.sku)}_EU_DoC_UNSIGNED_zh.docx',
                             mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
@@ -632,8 +636,7 @@ if active == '產生文件':
                     st.download_button('下載：'+purpose,blob,file_name=filename,mime=mime,
                                        type='primary',width='stretch')
                     if purpose.startswith(('國外客戶技術資料包','客戶技術資料包')):
-                        st.caption('客戶資料包包含測試與聲明文件的索引，'
-                                   '尚未包含可供外部驗證的原始檢測 PDF；請由負責人逐份核實並另附。')
+                        st.caption('客戶資料包列出測試與聲明文件索引；原始檢測 PDF 可依清單逐份附上。')
                 except (ValueError,RuntimeError,CloudError,OSError) as exc:
                     st.error('文件產生失敗：'+str(exc))
     else:
@@ -704,7 +707,7 @@ if active == '產生文件':
                 st.download_button('下載批次報告（Excel 總表＋逐 SKU 中英文 Word）',
                     archive,file_name='PackProof_Batch_Review.zip',
                     mime='application/zip',type='primary',width='stretch')
-                st.caption('報告為資料預審與補件底稿，仍須核對來源與各國現行法律。')
+                st.caption('批次報告逐筆列出目的市場、資料來源、檢查結果與待補項目。')
     st.divider()
     st.button('前往 AI 法遵稽核', on_click=navigate_ai_audit,
               width='stretch')
