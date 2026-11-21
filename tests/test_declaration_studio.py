@@ -229,7 +229,7 @@ def test_unconfirmed_fields_red_and_annex_viii_output_is_shared_across_routes():
                for p in doc.paragraphs for run in p.runs if "[PENDING REVIEW]" in run.text)
     assert "1. No … (unique identification of the packaging)" in body(official)
     assert "ANNEX VIII" in body(official)
-    assert "ANNEX VII" not in body(official)
+    assert not any(p.text.strip() == "ANNEX VII" for p in doc.paragraphs)
 
 
 
