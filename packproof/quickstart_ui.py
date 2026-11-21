@@ -10,6 +10,7 @@ import re
 import streamlit as st
 
 from .declaration_studio import LANGUAGES, inspect_case, multilingual_package
+from .ppwr_official_models import language_check
 from .file_safety import safe_download_stem
 
 
@@ -301,6 +302,10 @@ def render_quickstart(store, analyze_upload, validate_upload, ocr_ready) -> None
         st.success("已整理所有基本資料欄位。")
     with st.expander("查看來源證據與待確認項目"):
         st.dataframe(review["checks"], hide_index=True, width="stretch")
+        st.write("**法規條款證據對照**")
+        st.dataframe([{"法規": row["article"], "主題": row["topic"],
+                       "狀態": row["evidence_status"]} for row in review["article_matrix"]],
+                     hide_index=True, width="stretch")
         if review["linked_evidence"]:
             st.caption(f"已核對證據來源：{len(review['linked_evidence'])} 筆")
     selected_languages = st.multiselect(
@@ -309,6 +314,8 @@ def render_quickstart(store, analyze_upload, validate_upload, ocr_ready) -> None
         format_func=lambda value: LANGUAGES[value],
         key="simple_langs",
     )
+    if selected_languages:
+        st.caption(language_check(ctx.get("eu_state", ""), selected_languages)["state"])
     st.caption("產出 PPWR Annex VIII 未簽署聲明（Word）及案件證據紀錄（JSON），"
                "共用同一份產品資料。")
     if selected_languages:

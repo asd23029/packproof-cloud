@@ -6,6 +6,7 @@ import json
 import streamlit as st
 
 from .declaration_studio import LANGUAGES, OFFICIAL_PPWR, inspect_case, multilingual_package
+from .ppwr_official_models import language_check
 from .case_workflow import normalize_workspace
 from .file_safety import safe_download_stem
 
@@ -30,6 +31,16 @@ def render_declaration_studio(store, sha: str, product, analysis) -> None:
     step_key = prefix + "_step"
     step = st.radio("文件建立進度", STEPS, horizontal=True, key=step_key)
     workspace = normalize_workspace(ctx.get("workflow"))
+    source_shas = {row["sha"] for row in store.list_sources()}
+    recorded_evidence = inspect_case(product, analysis, ctx, source_shas)["linked_evidence"]
+    evidence_options = {"": "先選擇已核對的來源文件"}
+    for record in recorded_evidence:
+        evidence_options.setdefault(
+            record["source_sha"], record["document"] + "｜" + record["source_sha"][:12]
+        )
+    def _existing_reference(key):
+        rows = ctx.get(key) or []
+        return rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
 
     if step == STEPS[0]:
         st.write("**選定商品**：" + str(product.sku) + "｜" + str(product.name))
@@ -49,6 +60,72 @@ def render_declaration_studio(store, sha: str, product, analysis) -> None:
             market_date = st.text_input("預定供應歐盟市場日期 YYYY-MM-DD",
                                         value=str(ctx.get("market_date") or ""))
             actor = st.text_input("供應鏈角色", value=str(ctx.get("actor") or ""))
+            with st.expander("進階：法規、標準與責任主體資料"):
+                st.caption("先在證據工作台登錄來源、適用 SKU、核對人及 SHA-256，再選擇其對應的法規與標準。")
+                rep = ctx.get("authorised_representative") or {}
+                rep = rep if isinstance(rep, dict) else {}
+                representative_name = st.text_input("授權代表名稱（如適用）",
+                                                     value=str(rep.get("name") or ""))
+                representative_address = st.text_input("授權代表地址（如適用）",
+                                                        value=str(rep.get("address") or ""))
+                current_standard = _existing_reference("applied_standards")
+                std_ref = st.text_input("實際採用的標準／技術規格",
+                                        value=str(current_standard.get("reference") or ""))
+                std_sha = st.selectbox(
+                    "標準佐證文件", list(evidence_options),
+                    index=list(evidence_options).index(current_standard.get("evidence_sha"))
+                    if current_standard.get("evidence_sha") in evidence_options else 0,
+                    format_func=lambda value: evidence_options[value])
+                std_reviewer = st.text_input(
+                    "標準核對人", value=str(current_standard.get("reviewer") or ""))
+                current_act = _existing_reference("other_union_acts")
+                act_ref = st.text_input("其他適用歐盟法規（選填）",
+                                        value=str(current_act.get("reference") or ""))
+                act_pub = st.text_input("法規官方公報引用／發布資訊",
+                                        value=str(current_act.get("publication_reference") or ""))
+                act_sha = st.selectbox(
+                    "其他法規佐證文件", list(evidence_options),
+                    index=list(evidence_options).index(current_act.get("evidence_sha"))
+                    if current_act.get("evidence_sha") in evidence_options else 0,
+                    format_func=lambda value: evidence_options[value])
+                act_reviewer = st.text_input("其他法規核對人",
+                                             value=str(current_act.get("reviewer") or ""))
+                body_data = ctx.get("notified_body") or {}
+                body_data = body_data if isinstance(body_data, dict) else {}
+                notified_choices = ["尚未核對", "經覆核不適用", "已取得公告機構證書"]
+                notified_codes = {"尚未核對": "pending", "經覆核不適用": "not_applicable",
+                                  "已取得公告機構證書": "certificate"}
+                selected_notified = st.selectbox(
+                    "公告機構／證書",
+                    notified_choices,
+                    index=next((i for i, label in enumerate(notified_choices)
+                                if notified_codes[label] == body_data.get("decision")), 0))
+                if selected_notified == "經覆核不適用":
+                    notified_reason = st.text_input("不適用的依據",
+                        value=str(body_data.get("reason") or ""))
+                    notified_reviewer = st.text_input("公告機構適用性核對人",
+                        value=str(body_data.get("reviewer") or ""))
+                elif selected_notified == "已取得公告機構證書":
+                    st.caption("公告機構與證書資料請在證據工作台登錄；以下資料僅於證據完整時帶入。")
+                    notified_name = st.text_input("公告機構名稱",
+                        value=str(body_data.get("name") or ""))
+                    notified_address = st.text_input("公告機構地址",
+                        value=str(body_data.get("address") or ""))
+                    notified_number = st.text_input("公告機構編號",
+                        value=str(body_data.get("number") or ""))
+                    notified_intervention = st.text_input("執行工作",
+                        value=str(body_data.get("intervention") or ""))
+                    notified_certificate = st.text_input("證書編號",
+                        value=str(body_data.get("certificate") or ""))
+                    notified_cert_date = st.text_input("證書簽發日期 YYYY-MM-DD",
+                        value=str(body_data.get("certificate_date") or ""))
+                    notified_cert_sha = st.selectbox(
+                        "公告機構證書來源文件", list(evidence_options),
+                        index=list(evidence_options).index(body_data.get("evidence_sha"))
+                        if body_data.get("evidence_sha") in evidence_options else 0,
+                        format_func=lambda value: evidence_options[value])
+                    notified_reviewer = st.text_input("公告機構資料核對人",
+                        value=str(body_data.get("reviewer") or ""))
             submitted = st.form_submit_button("儲存並檢查證據", type="primary")
         if submitted:
             from datetime import date
@@ -66,6 +143,38 @@ def render_declaration_studio(store, sha: str, product, analysis) -> None:
                 ctx["declaration_reference"] = doc_ref.strip()[:120]
                 ctx["packaging_identifier"] = package_ref.strip()[:120]
                 ctx["market"] = "EU"
+                ctx["authorised_representative"] = {
+                    "name": representative_name.strip()[:250],
+                    "address": representative_address.strip()[:250]
+                }
+                ctx["applied_standards"] = [{
+                    "reference": std_ref.strip()[:250], "evidence_sha": std_sha,
+                    "reviewer": std_reviewer.strip()[:120], "status": "已人工核對"
+                }] if std_ref.strip() else []
+                ctx["other_union_acts"] = [{
+                    "reference": act_ref.strip()[:250],
+                    "publication_reference": act_pub.strip()[:250],
+                    "evidence_sha": act_sha, "reviewer": act_reviewer.strip()[:120],
+                    "status": "已人工核對"
+                }] if act_ref.strip() else []
+                if selected_notified == "經覆核不適用":
+                    ctx["notified_body"] = {
+                        "decision": "not_applicable", "reviewer": notified_reviewer.strip()[:120],
+                        "reason": notified_reason.strip()[:250]
+                    }
+                elif selected_notified == "已取得公告機構證書":
+                    ctx["notified_body"] = {
+                        "decision": "certificate", "name": notified_name.strip()[:250],
+                        "address": notified_address.strip()[:250],
+                        "number": notified_number.strip()[:120],
+                        "intervention": notified_intervention.strip()[:250],
+                        "certificate": notified_certificate.strip()[:250],
+                        "certificate_date": notified_cert_date.strip()[:20],
+                        "evidence_sha": notified_cert_sha,
+                        "reviewer": notified_reviewer.strip()[:120]
+                    }
+                else:
+                    ctx["notified_body"] = {"decision": "pending"}
                 store.save_context(sha, product, ctx)
                 st.session_state[step_key] = STEPS[1]
                 st.rerun()
@@ -78,6 +187,12 @@ def render_declaration_studio(store, sha: str, product, analysis) -> None:
     if step == STEPS[1]:
         st.write("**本次資料核對**｜SKU：" + str(product.sku))
         st.dataframe(review["checks"], hide_index=True, width="stretch")
+        with st.expander("Articles 5–12｜逐條證據對照"):
+            st.dataframe([{"法規": x["article"], "項目": x["topic"],
+                           "適用時程": x["applicability"],
+                           "證據狀態": x["evidence_status"]}
+                          for x in review["article_matrix"]], hide_index=True,
+                         width="stretch")
         if review["pending"]:
             st.write("**優先補齊**：" + "、".join(review["pending"][:6]))
             st.caption("上表呈現資料整理進度。缺漏欄位將在文件中標記待確認。")
@@ -110,6 +225,8 @@ def render_declaration_studio(store, sha: str, product, analysis) -> None:
     st.write("**文件追溯**：每份文件保留案件指紋，ZIP 附上來源證據與資料狀態 JSON。")
     if review["pending"]:
         st.caption("尚有 " + str(len(review["pending"])) + " 項待補／待覆核，於各語言文件保留相同的案件狀態。")
+    if languages:
+        st.caption(language_check(ctx.get("eu_state", ""), languages)["state"])
     selection = sha256(
         json.dumps([sha, str(product.sku), ctx, languages], ensure_ascii=False,
                    sort_keys=True, default=str).encode("utf-8")

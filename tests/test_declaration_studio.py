@@ -184,8 +184,9 @@ def test_standards_and_other_union_acts_need_documented_review_and_sha():
          "status":"已人工核對","evidence_sha":"c"*64},
     ]
     c["other_union_acts"]=[
-        {"reference":"Regulation (EC) No 1935/2004","reviewer":"QA",
-         "status":"已人工核對","evidence_sha":"b"*64},
+        {"reference":"Regulation (EC) No 1935/2004",
+         "publication_reference":"OJ L 338, 13.11.2004",
+         "reviewer":"QA", "status":"已人工核對","evidence_sha":"b"*64},
     ]
     output,manifest=multilingual_package(p,a,c,["en"],{"a"*64,"b"*64})
     with ZipFile(BytesIO(output)) as archive:
@@ -229,3 +230,27 @@ def test_unconfirmed_fields_red_and_annex_viii_output_is_shared_across_routes():
     assert "1. No … (unique identification of the packaging)" in body(official)
     assert "ANNEX VIII" in body(official)
     assert "ANNEX VII" not in body(official)
+
+
+
+def test_unpublished_union_act_is_not_inserted_into_point_five():
+    p,a,c=sample()
+    c["other_union_acts"]=[{
+        "reference":"Regulation (EU) Fake/0", "status":"已人工核對",
+        "reviewer":"QA", "evidence_sha":"b"*64
+    }]
+    data,manifest=multilingual_package(p,a,c,["fr"],{"a"*64,"b"*64})
+    assert manifest["snapshot"]["other_union_acts"]==[]
+    with ZipFile(BytesIO(data)) as archive:
+        t=body(archive.read(next(n for n in archive.namelist() if n.endswith(".docx"))))
+        assert "Fake/0" not in t
+
+
+def test_document_technical_labels_are_localized_in_german_and_french():
+    p,a,c=sample()
+    blob,_=multilingual_package(p,a,c,["de","fr"],{"a"*64,"b"*64})
+    with ZipFile(BytesIO(blob)) as archive:
+        de=body(archive.read(next(n for n in archive.namelist() if n.endswith("_de.docx"))))
+        fr=body(archive.read(next(n for n in archive.namelist() if n.endswith("_fr.docx"))))
+        assert "Stückgewicht" in de and "Verwendungszweck" in de
+        assert "Poids unitaire" in fr and "Utilisation prévue" in fr

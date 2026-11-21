@@ -106,7 +106,7 @@ ANNEX_VIII = {
         "footnote": "(*) 符合性聲明的識別編號。",
         "review": "【待核對】",
         "unused": "【經確認不適用】",
-        "unsigned": "文件狀態：待核對／未簽署",
+        "unsigned": "文件狀態：中文參考譯本；待核對／未簽署",
         "place": "地點與日期", "reviewer": "覆核者",
         "scope": "第 5 至 12 條證據尚待逐項覆核",
         "standards": "尚無與此 SKU 對應的已核對技術規格",
@@ -156,4 +156,49 @@ ARTICLE_RULES = {
     "Article 10": ("包裝減量", ("PPWR-MIN", "PPWR-ART10")),
     "Article 11": ("可重複使用", ("PPWR-REUSE", "PPWR-ART11")),
     "Article 12": ("包裝標示", ("PPWR-ART12",)),
+}
+
+
+
+VALUE_LABELS = {
+    "zh": {
+        "name":"產品名稱", "sku":"供應商料號", "material":"材質",
+        "dimensions":"尺寸", "weight":"單件重量", "intended":"預定用途",
+        "packaging":"包裝層級", "components":"包裝 BOM",
+        "representative":"製造商授權代表", "destination":"歐盟目的國",
+        "operator":"供應鏈角色", "spec_name":"名稱", "address":"地址",
+        "number":"編號", "intervention":"執行內容",
+        "certificate":"證書", "certificate_date":"證書日期",
+        "evidence_sha":"證據 SHA-256", "reviewer":"核對人",
+    },
+    "en": {
+        "name":"Product", "sku":"Supplier SKU", "material":"Material",
+        "dimensions":"Dimensions", "weight":"Unit weight", "intended":"Intended use",
+        "packaging":"Packaging level", "components":"Component BOM",
+        "representative":"Authorised representative", "destination":"EU destination",
+        "operator":"Economic operator role", "spec_name":"Name", "address":"Address",
+        "number":"Number", "intervention":"Intervention",
+        "certificate":"Certificate", "certificate_date":"Certificate date",
+        "evidence_sha":"Evidence SHA-256", "reviewer":"Reviewer",
+    },
+    "de": {
+        "name":"Produkt", "sku":"Lieferantenartikelnummer", "material":"Material",
+        "dimensions":"Abmessungen", "weight":"Stückgewicht", "intended":"Verwendungszweck",
+        "packaging":"Verpackungsebene", "components":"Komponentenliste",
+        "representative":"Bevollmächtigter des Erzeugers", "destination":"EU-Zielland",
+        "operator":"Rolle des Wirtschaftsakteurs", "spec_name":"Name",
+        "address":"Anschrift", "number":"Kennnummer", "intervention":"Maßnahme",
+        "certificate":"Bescheinigung", "certificate_date":"Ausstellungsdatum",
+        "evidence_sha":"Nachweis SHA-256", "reviewer":"Prüfer",
+    },
+    "fr": {
+        "name":"Produit", "sku":"Référence fournisseur", "material":"Matériau",
+        "dimensions":"Dimensions", "weight":"Poids unitaire", "intended":"Utilisation prévue",
+        "packaging":"Niveau d’emballage", "components":"Composition de l’emballage",
+        "representative":"Mandataire du fabricant", "destination":"État membre de destination",
+        "operator":"Rôle de l’opérateur économique", "spec_name":"Nom",
+        "address":"Adresse", "number":"Numéro", "intervention":"Intervention",
+        "certificate":"Certificat", "certificate_date":"Date du certificat",
+        "evidence_sha":"Preuve SHA-256", "reviewer":"Vérificateur",
+    },
 }

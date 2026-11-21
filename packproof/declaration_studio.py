@@ -18,7 +18,7 @@ from docx.shared import Cm, Pt, RGBColor
 from docx.oxml.ns import qn
 
 from .case_workflow import normalize_workspace, component_status
-from .ppwr_official_models import ANNEX_VIII, ARTICLE_RULES, OFFICIAL_LANG_URL, language_check
+from .ppwr_official_models import ANNEX_VIII, ARTICLE_RULES, OFFICIAL_LANG_URL, VALUE_LABELS, language_check
 from .file_safety import safe_download_stem
 
 OFFICIAL_PPWR = "https://eur-lex.europa.eu/eli/reg/2025/40/oj/eng"
@@ -98,7 +98,8 @@ def _reviewed_reference(raw: object, linked: list[dict]) -> dict | None:
             "report_id": evidence["report_id"]}
 
 
-def _reviewed_references(records: object, linked: list[dict]) -> list[dict]:
+def _reviewed_references(records: object, linked: list[dict],
+                         require_publication: bool = False) -> list[dict]:
     if isinstance(records, dict):
         records = [records]
     if not isinstance(records, list):
@@ -107,6 +108,11 @@ def _reviewed_references(records: object, linked: list[dict]) -> list[dict]:
     seen = set()
     for raw in records[:30]:
         found = _reviewed_reference(raw, linked)
+        if found and require_publication:
+            publication = _value(raw.get("publication_reference"))
+            if not publication:
+                continue
+            found["publication_reference"] = publication
         if found:
             marker = (found["reference"], found["evidence_sha"])
             if marker not in seen:
@@ -219,7 +225,8 @@ def inspect_case(product, analysis, context: dict | None,
                 for item in linked)
         ))
     standards = _reviewed_references(ctx.get("applied_standards"), linked)
-    acts = _reviewed_references(ctx.get("other_union_acts"), linked)
+    acts = _reviewed_references(ctx.get("other_union_acts"), linked,
+                                require_publication=True)
     notified = _notified_body_record(ctx.get("notified_body"), linked)
     articles = _article_matrix(linked, ctx)
     requirements.append(("標準與技術規格對照",
@@ -323,20 +330,22 @@ def _signature_draft(document: Document, model: dict, snapshot: dict) -> None:
     document.add_paragraph(model["footnote"])
 
 
-def _notified_value(snapshot: dict, model: dict) -> str:
+def _notified_value(snapshot: dict, model: dict, labels: dict) -> str:
     record = snapshot["notified_body"]
     if record["decision"] == "not_applicable":
         return model["unused"] + " | " + record["reason"] + " | " + model["reviewer"] + ": " + record["reviewer"]
     if record["decision"] == "certificate":
-        return "; ".join(f"{key}: {record[key]}" for key in
+        return "; ".join(f"{labels[key]}: {record[key]}" for key in
                          ("name", "address", "number", "intervention", "certificate",
-                          "certificate_date", "evidence_sha", "reviewer"))
+                          "certificate_date", "evidence_sha", "reviewer")
+                         if key in labels)
     return model["review"] + " " + model["notified"]
 
 
 def _write_declaration(snapshot: dict, locale: str, fingerprint: str) -> bytes:
     """Render the eight official Annex VIII headings, signoff and footnote only."""
     model = ANNEX_VIII[locale]
+    labels = VALUE_LABELS[locale]
     pending = model["review"]
     doc = Document()
     section = doc.sections[0]
@@ -361,7 +370,7 @@ def _write_declaration(snapshot: dict, locale: str, fingerprint: str) -> bytes:
     rep = snapshot["authorised_representative"]
     maker = (snapshot["manufacturer"] or pending) + "\n" + (snapshot["manufacturer_address"] or pending)
     if rep["name"] or rep["address"]:
-        maker += "\n" + (rep["name"] or pending) + " — " + (rep["address"] or pending)
+        maker += "\n" + labels["representative"] + ": " + (rep["name"] or pending) + " — " + (rep["address"] or pending)
 
     component_summary = "; ".join(
         "/".join(filter(None, (row["name"], row["material"],
@@ -370,14 +379,14 @@ def _write_declaration(snapshot: dict, locale: str, fingerprint: str) -> bytes:
         for row in snapshot["components"][:30]
     ) or pending
     material_desc = "; ".join((
-        snapshot["name"] or pending,
-        "SKU: " + (snapshot["sku"] or pending),
-        "Material: " + (snapshot["material"] or pending),
-        "Dimensions: " + (snapshot["dimensions"] or pending),
-        "Unit weight: " + (snapshot["weight"] or pending),
-        "Intended use: " + (snapshot["intended_use"] or pending),
-        "Packaging level: " + (snapshot["packaging_level"] or pending),
-        "Component BOM: " + component_summary,
+        labels["name"] + ": " + (snapshot["name"] or pending),
+        labels["sku"] + ": " + (snapshot["sku"] or pending),
+        labels["material"] + ": " + (snapshot["material"] or pending),
+        labels["dimensions"] + ": " + (snapshot["dimensions"] or pending),
+        labels["weight"] + ": " + (snapshot["weight"] or pending),
+        labels["intended"] + ": " + (snapshot["intended_use"] or pending),
+        labels["packaging"] + ": " + (snapshot["packaging_level"] or pending),
+        labels["components"] + ": " + component_summary,
     ))
     legislation = (
         "Regulation (EU) 2025/40 (OJ L, 2025/40, 22.1.2025); "
@@ -385,8 +394,8 @@ def _write_declaration(snapshot: dict, locale: str, fingerprint: str) -> bytes:
     )
     if snapshot["other_union_acts"]:
         legislation += "\n" + "\n".join(
-            item["reference"] + " | " + item["evidence_document"] +
-            " | SHA-256: " + item["evidence_sha"]
+            item["reference"] + " (" + item["publication_reference"] + ") | " +
+            item["evidence_document"] + " | SHA-256: " + item["evidence_sha"]
             for item in snapshot["other_union_acts"]
         )
 
@@ -396,9 +405,9 @@ def _write_declaration(snapshot: dict, locale: str, fingerprint: str) -> bytes:
         for item in snapshot["applied_standards"]
     ) if snapshot["applied_standards"] else pending + " " + model["standards"]
     body8 = "\n".join([
-        "SKU: " + (snapshot["sku"] or pending),
-        "Destination: " + (snapshot["destination_member_state"] or pending),
-        "Supply role: " + (snapshot["actor"] or pending),
+        labels["sku"] + ": " + (snapshot["sku"] or pending),
+        labels["destination"] + ": " + (snapshot["destination_member_state"] or pending),
+        labels["operator"] + ": " + (snapshot["actor"] or pending),
         model["date"] + ": " + (snapshot["market_date"] or pending),
         model["source"] + ": " + (snapshot["source_document"] or pending) +
         ", p. " + str(snapshot["source_page"]),
@@ -412,7 +421,7 @@ def _write_declaration(snapshot: dict, locale: str, fingerprint: str) -> bytes:
         material_desc,
         legislation,
         standards,
-        _notified_value(snapshot, model),
+        _notified_value(snapshot, model, labels),
         body8,
     ]
     for index, (label, value) in enumerate(zip(model["fields"], values), 1):
