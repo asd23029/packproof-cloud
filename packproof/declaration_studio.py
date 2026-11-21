@@ -323,9 +323,9 @@ def _write_declaration(snapshot: dict, locale: str, fingerprint: str) -> bytes:
         maker + "\n" + address,
         words["responsibility"],
         product_detail,
-        "Regulation (EU) 2025/40\n" + words["review"],
-        words["standards"],
-        words["notified"],
+        "Regulation (EU) 2025/40\n" + pending + " " + words["review"],
+        pending + " " + words["standards"],
+        pending + " " + words["notified"],
         other,
     ]
     for label, value in zip(words["fields"], values):
@@ -333,7 +333,15 @@ def _write_declaration(snapshot: dict, locale: str, fingerprint: str) -> bytes:
         heading.paragraph_format.space_before = Pt(9)
         run = heading.add_run(label)
         run.bold = True
-        doc.add_paragraph(value)
+        para = doc.add_paragraph()
+        sections = value.split(pending)
+        for index, section_text in enumerate(sections):
+            if index:
+                flag = para.add_run(pending)
+                flag.font.color.rgb = RGBColor(176, 26, 26)
+                flag.bold = True
+            if section_text:
+                para.add_run(section_text)
     _signature_draft(doc, words)
     doc.core_properties.title = words["title"] + " — UNSIGNED — " + snapshot["sku"]
     doc.core_properties.author = "PackProof"
