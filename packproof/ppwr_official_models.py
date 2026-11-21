@@ -90,7 +90,7 @@ ANNEX_VIII = {
         "fingerprint": "SHA-256 des Datenstands", "language": "Sprachprüfung",
     },
     "zh": {
-        "annex": "附件 VIII（中文參考譯本）",
+        "annex": "附件 VIII",
         "title": "歐盟符合性聲明編號 (*)",
         "fields": [
             "包裝唯一識別編號：",
