@@ -149,7 +149,7 @@ def _linked_evidence(context: dict, product, known_shas: set[str] | None = None)
         if row.get("status") != "已人工核對" or not row.get("reviewer"):
             continue
         item_sku = str(row.get("sku") or "").strip().upper()
-        if item_sku and item_sku != sku:
+        if item_sku != sku:
             continue
         due = str(row.get("valid_until") or "").strip()
         if due:
@@ -170,6 +170,7 @@ def _linked_evidence(context: dict, product, known_shas: set[str] | None = None)
             "sku": item_sku or sku,
             "source_sha": proof_sha,
             "reviewer": _value(row.get("reviewer")),
+            "type": _value(row.get("type")),
         })
     return good[:50]
 
@@ -202,11 +203,11 @@ def inspect_case(product, analysis, context: dict | None, known_shas: set[str] |
     ]
     linked = _linked_evidence(ctx, product, known_shas)
     requirements.append(("可追溯的人工核對證據", bool(linked)))
+    requirements.append(("符合性聲明編號", bool(_value(ctx.get("declaration_reference")))))
     if ctx.get("food_contact") == "yes":
         supporting = any(
-            x.get("type") in ("食品接觸 DoC", "遷移測試", "物質／PFAS") and
-            any(x.get("source_sha") == good["source_sha"] for good in linked)
-            for x in workspace["evidence"]
+            x["type"] in ("食品接觸 DoC", "遷移測試", "物質／PFAS")
+            for x in linked
         )
         requirements.append(("食品接觸材料支持文件", supporting))
     checks = [{"subject": label, "state": "資料已登錄" if ok else "待補／待覆核"}
@@ -225,6 +226,7 @@ def _snapshot(product, analysis, context: dict, review: dict) -> dict:
     workspace = normalize_workspace(context.get("workflow"))
     return {
         "sku": _value(getattr(product, "sku", "")),
+        "declaration_reference": _value(context.get("declaration_reference")),
         "name": _value(getattr(product, "name", "")),
         "material": _value(getattr(product, "material", "")),
         "weight": _value(getattr(product, "weight", "")),
@@ -280,8 +282,9 @@ def _write_declaration(snapshot: dict, locale: str, fingerprint: str) -> bytes:
     status = doc.add_paragraph(words["draft"])
     status.runs[0].bold = True
     status.runs[0].font.color.rgb = RGBColor(138, 37, 37)
-    doc.add_paragraph("Regulation (EU) 2025/40 | Annex VIII | " + words["sku"] + ": " +
-                      (snapshot["sku"] or pending))
+    doc.add_paragraph("Regulation (EU) 2025/40 | Annex VIII | DoC No.: " +
+                      (snapshot["declaration_reference"] or pending) + " | " +
+                      words["sku"] + ": " + (snapshot["sku"] or pending))
 
     maker = snapshot["manufacturer"] or pending
     address = snapshot["manufacturer_address"] or pending

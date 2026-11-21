@@ -17,6 +17,8 @@ def sample():
     ctx = {"market": "EU", "target": "yes", "is_packaging": "yes",
            "packaging_level": "sales", "eu_state": "Germany",
            "market_date": "2026-12-01", "actor": "manufacturer",
+           "declaration_reference": "DRAFT-2026-12",
+           "food_contact": "yes",
            "intended_use": "food container",
            "workflow": {
                "manufacturer": "Maker Ltd",
@@ -27,7 +29,7 @@ def sample():
                    {"document": "lab.pdf", "status": "已人工核對",
                     "reviewer": "QC", "sku": "TW-PP-12",
                     "source_sha": "b" * 64,
-                    "report_id": "LAB-12"},
+                    "report_id": "LAB-12", "type": "遷移測試"},
                    {"document": "wrong.pdf", "status": "已人工核對",
                     "reviewer": "QC", "sku": "OTHER",
                     "source_sha": "c" * 64},
@@ -54,6 +56,7 @@ def test_all_four_languages_share_exact_same_source_fingerprint():
             assert "TW-PP-12" in t and "Maker Ltd" in t
             assert manifest["case_fingerprint_sha256"] in t
             assert "LAB-12" in t
+            assert "DRAFT-2026-12" in t
             assert "wrong.pdf" not in t
             assert any(mark in t.lower() for mark in ("non signée", "nicht unterzeichnet", "未簽署", "unsigned"))
         assert json.loads(z.read("PackProof_case_manifest.json"))["snapshot"]["approved_signature"] is False
@@ -83,3 +86,25 @@ def test_non_eu_does_not_get_false_eu_document():
     c["market"] = "JP"
     with pytest.raises(ValueError):
         multilingual_package(p,a,c,["en"])
+
+
+def test_food_contact_support_requires_same_sku_and_actual_source_match():
+    p,a,c = sample()
+    no_match = inspect_case(p,a,c,{"a"*64})
+    assert "食品接觸材料支持文件" in no_match["pending"]
+    linked = inspect_case(p,a,c,{"a"*64,"b"*64})
+    assert "食品接觸材料支持文件" not in linked["pending"]
+    c["workflow"]["evidence"][0]["sku"] = "WRONG"
+    wrong_sku = inspect_case(p,a,c,{"a"*64,"b"*64})
+    assert "食品接觸材料支持文件" in wrong_sku["pending"]
+
+
+def test_declaration_number_is_a_required_traceable_field():
+    p,a,c = sample()
+    c.pop("declaration_reference")
+    review = inspect_case(p,a,c,{"a"*64,"b"*64})
+    assert "符合性聲明編號" in review["pending"]
+    data,_ = multilingual_package(p,a,c,["de"],{"a"*64,"b"*64})
+    with ZipFile(BytesIO(data)) as z:
+        t = body(z.read(next(n for n in z.namelist() if n.endswith(".docx"))))
+        assert "DoC No.: [PRÜFUNG AUSSTEHEND]" in t
