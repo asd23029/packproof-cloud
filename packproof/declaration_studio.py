@@ -398,6 +398,7 @@ def _write_declaration(snapshot: dict, locale: str, fingerprint: str) -> bytes:
     body8 = "\n".join([
         "SKU: " + (snapshot["sku"] or pending),
         "Destination: " + (snapshot["destination_member_state"] or pending),
+        "Supply role: " + (snapshot["actor"] or pending),
         model["date"] + ": " + (snapshot["market_date"] or pending),
         model["source"] + ": " + (snapshot["source_document"] or pending) +
         ", p. " + str(snapshot["source_page"]),
