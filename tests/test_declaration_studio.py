@@ -123,3 +123,12 @@ def test_manufacturer_packaging_identifier_is_distinct_from_supplier_sku():
         assert "TW-PP-12" in t
         assert "1. No. (unique identification of the packaging)" in t
         assert "[PENDING REVIEW]" in t
+
+
+def test_invalid_date_and_manual_corrections_are_flagged():
+    p,a,c = sample()
+    c["market_date"] = "2026-99-99"
+    p.notes = ["material：人工修正"]
+    review = inspect_case(p,a,c,{"a"*64,"b"*64})
+    assert "供應市場日期、目的國與交易角色" in review["pending"]
+    assert "人工修改欄位與來源核對" in review["pending"]

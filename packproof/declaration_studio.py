@@ -179,6 +179,14 @@ def inspect_case(product, analysis, context: dict | None, known_shas: set[str] |
     """Prepare reproducible completeness checks; never calculate a legal pass rate."""
     ctx = context if isinstance(context, dict) else {}
     workspace = normalize_workspace(ctx.get("workflow"))
+    try:
+        market_date_valid = bool(ctx.get("market_date")) and bool(date.fromisoformat(
+            str(ctx["market_date"]).strip()
+        ))
+    except (ValueError, TypeError):
+        market_date_valid = False
+    correction_notes = getattr(product, "notes", []) or []
+    corrections_checked = not any("人工修正" in str(item) for item in correction_notes)
     requirements = [
         ("SKU 與商品名稱", bool(_value(getattr(product, "sku", "")) and _value(getattr(product, "name", "")))),
         ("製造商管控的包裝唯一識別碼", bool(_value(ctx.get("packaging_identifier")))),
@@ -191,8 +199,9 @@ def inspect_case(product, analysis, context: dict | None, known_shas: set[str] |
             bool(_value(ctx.get("packaging_level")) or _value(ctx.get("classification_reason")))),
         ("法定製造商及完整地址", bool(workspace["manufacturer"] and workspace["manufacturer_address"])),
         ("供應市場日期、目的國與交易角色", bool(
-            _value(ctx.get("market_date")) and _value(ctx.get("eu_state")) and _value(ctx.get("actor"))
+            market_date_valid and _value(ctx.get("eu_state")) and _value(ctx.get("actor"))
         )),
+        ("人工修改欄位與來源核對", corrections_checked),
         ("商品材質與預定用途", bool(
             _value(getattr(product, "material", "")) and
             (_value(ctx.get("intended_use")) or _value(getattr(product, "intended_use", "")))
