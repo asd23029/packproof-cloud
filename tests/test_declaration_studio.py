@@ -225,7 +225,7 @@ def test_unconfirmed_fields_red_and_annex_viii_output_is_shared_across_routes():
     from packproof.official_docs import create_document
     official=create_document("en",p,a,c,part="viii")
     doc=Document(BytesIO(official))
-    assert any(run.font.color and run.font.color.rgb == 0xB31A21
+    assert any(run.font.color and str(run.font.color.rgb) == "B31A21"
                for p in doc.paragraphs for run in p.runs if "[PENDING REVIEW]" in run.text)
     assert "1. No … (unique identification of the packaging)" in body(official)
     assert "ANNEX VIII" in body(official)
