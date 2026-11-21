@@ -515,7 +515,10 @@ if active == '法規預審':
               on_click=navigate, args=('產生文件',))
 
 if active == '產生文件':
-    st.subheader('產生目的國中英文預審底稿')
+    from packproof.declaration_ui import render_declaration_studio
+    render_declaration_studio(s, sha, selected_product, analysis)
+    st.divider()
+    st.subheader('其他文件與批次匯出')
     export_mode=st.radio('報告產生方式',['單筆產品','批次產品'],
                          horizontal=True,key='export_mode')
     if export_mode == '單筆產品':
