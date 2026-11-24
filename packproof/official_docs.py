@@ -400,7 +400,7 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
     components = [c for c in workspace.get('components', []) if isinstance(c, dict)]
     evidence_items = [e for e in workspace.get('evidence', []) if isinstance(e, dict)]
     tests = [e for e in evidence_items if str(e.get('type', '')).strip() in (
-        '食品接觸 DoC', '遷移測試', '物質／PFAS', '回收性資料', '設計／減量', '其他')]
+        '食品接觸 DoC', '遷移測試', '物質／PFAS')]
     test_names = [
         str(e.get('report_id') or e.get('document') or '').strip()
         for e in tests if (e.get('report_id') or e.get('document'))
@@ -414,6 +414,12 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
     other_refs = [
         str(e.get('report_id') or e.get('document')).strip()
         for e in other_evidence
+    ]
+    component_refs = [
+        str(c.get('name') or '—') + ' / ' + str(c.get('material') or '—') +
+        ' / ' + str(c.get('supplier') or '—') +
+        ' / ' + str(c.get('design_assessment') or c.get('document') or '—')
+        for c in components
     ]
 
     recorded_standards = [
@@ -445,8 +451,9 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
                'No component BOM rows are registered in the case workspace. ')
             + 'Relevant supplier source references: ' +
               ('; '.join(other_refs[:8]) if other_refs else 'not yet recorded in the case')
-              + '.'
-
+              + '. '
+            + ('Registered component sources: ' + '; '.join(component_refs[:5]) + '.'
+               if component_refs else '')
         )
         s['c_body'] = (
             f'Supplier-declared use: {en_use}; declared properties: {en_claims}. '
@@ -467,7 +474,7 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
                 f'{len(tests)} test/declaration-related evidence entry/entries recorded: ' +
                 ('; '.join(test_names[:15]) or 'identifiers pending') + '. '
                 'Each entry has its recorded review status and product/batch link in section 2(f); '
-                'test conclusions are not independently verified by this summary.')
+                'recorded document review statuses are shown with each report.')
         else:
             s['f_body'] = (
                 'No test/declaration entries are registered under section 2(f). '
@@ -488,11 +495,13 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
             + (f'案件工作台已登錄 {len(components)} 筆包裝 BOM，組件材質、重量、供應商及批次見本節明細。'
                if components else '案件工作台尚未登錄包裝 BOM，可由供應商文件或人工覆核補入。')
             + '相關供應商來源文件：' +
-              ('、'.join(other_refs[:8]) if other_refs else '案件尚未登錄') + '。')
+              ('、'.join(other_refs[:8]) if other_refs else '案件尚未登錄') + '。'
+            + ('組件來源：' + '；'.join(component_refs[:5]) + '。'
+               if component_refs else ''))
         s['c_body'] = (
             f'供應商記載用途：{use}；特性／宣稱：{claims}。'
             + ('工作台登錄的實際供貨情境：' + usage + '。' if usage else '')
-            + '試驗方法及操作限制依附錄 B 的文件索引核對。')
+            + '試驗報告如有登錄，列於第 2(f) 點。')
         s['d_items'][0] = (
             '(i) 案件登錄的參考標準：' + '；'.join(recorded_standards[:15]) +
             '；適用性及標準性質待逐項覆核。' if recorded_standards
@@ -521,8 +530,8 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
         s['e_body'] = (
             'Articles 6, 10 and 11: ' +
             (str(len(design_records)) + ' recycling/design evidence record(s) have been '
-             'entered in the case register; refer to Appendix B for document IDs, review '
-             'status and SKU association.' if design_records else
+             'entered in the case register; see the supporting report IDs and review '
+             'status in the case evidence register.' if design_records else
              'No recycling/design assessment records are entered in this case register.')
             + ' Applicable requirements and implementation dates are reviewed per packaging type.'
         )
