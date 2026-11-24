@@ -393,6 +393,210 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
         s['refbody'] = (f'上傳原始檔案：{origin}；第 {page} 頁；'
                          f'SHA-256：{digest}。歐盟官方條文：{EU_URL}。'
                          '產品規格來源索引。')
+
+    # Populate the technical file from the case workspace. A missing register
+    # entry says nothing about whether a supplier's original document contains
+    # that fact; avoid fixed "not provided" statements when records exist.
+    components = [c for c in workspace.get('components', []) if isinstance(c, dict)]
+    evidence_items = [e for e in workspace.get('evidence', []) if isinstance(e, dict)]
+    tests = [e for e in evidence_items if str(e.get('type', '')).strip() in (
+        '食品接觸 DoC', '遷移測試', '物質／PFAS')]
+    test_names = [
+        str(e.get('report_id') or e.get('document') or '').strip()
+        for e in tests if (e.get('report_id') or e.get('document'))
+    ]
+    # A supporting document with an unclassified type is still a recorded
+    # source. Keep its identifier visible without calling it a passed test.
+    other_evidence = [
+        e for e in evidence_items
+        if e not in tests and (e.get('document') or e.get('report_id'))
+    ]
+    other_refs = [
+        (str(e.get('report_id') or '') + ' / ' + str(e.get('document') or '')).strip(' /')
+        for e in other_evidence
+    ]
+    component_refs = [
+        str(c.get('name') or '—') + ' / ' + str(c.get('material') or '—') +
+        ' / ' + str(c.get('supplier') or '—') +
+        ' / ' + str(c.get('design_assessment') or c.get('document') or '—')
+        for c in components
+    ]
+
+    recorded_standards = [
+        str(item.get('reference') if isinstance(item, dict) else item).strip()
+        for item in (context.get('applied_standards') or [])
+        if isinstance(item, (dict, str))
+    ]
+    recorded_standards = [item for item in recorded_standards if item and item != 'None']
+    known_classification = str(context.get('packaging_level') or '').strip()
+    known_actor = str(context.get('actor') or '').strip()
+    known_destination = str(context.get('eu_state') or '').strip()
+    known_date = str(context.get('market_date') or '').strip()
+    usage = str(workspace.get('packaging_use') or '').strip()
+    if lang == 'en':
+        s['one_content'] = (
+            'Module A internal production control; SKU ' + sku + '. '
+            'Recorded packaging level: ' + (known_classification or '[TO BE CONFIRMED]') +
+            '; supply role: ' + (known_actor or '[TO BE CONFIRMED]') + '.')
+        s['a_body'] = (desc + '\nEU destination: ' +
+                        (known_destination or '[TO BE CONFIRMED]') + '; market date: ' +
+                        (known_date or '[TO BE CONFIRMED]') + '; role: ' +
+                        (known_actor or '[TO BE CONFIRMED]') + '.')
+        s['b_body'] = (
+            f'Supplier specification records material {en_mat}, dimensions {en_dim}, '
+            f'and weight {en_weight}. '
+            + (f'{len(components)} component BOM row(s) are registered in the case workspace; '
+               'materials, weights, suppliers and batches are listed in section 2(b). '
+               if components else
+               'No component BOM rows are registered in the case workspace. ')
+            + 'Relevant supplier source references: ' +
+              ('; '.join(other_refs[:8]) if other_refs else 'not yet recorded in the case')
+              + '. '
+            + ('Registered component sources: ' + '; '.join(component_refs[:5]) + '.'
+               if component_refs else '')
+        )
+        s['c_body'] = (
+            f'Supplier-declared use: {en_use}; declared properties: {en_claims}. '
+            + ('Recorded packaging supply scenario: ' + usage + '. ' if usage else '')
+            + 'Test methods and operating limits: see recorded documents in section 2(f).'
+        )
+        s['d_items'][0] = (
+            '(i) Standards referenced by the case: ' + '; '.join(recorded_standards[:15])
+            + '. Applicability and harmonised status require review.'
+            if recorded_standards else
+            '(i) Standards register: no references entered for this case.')
+        s['d_items'][1] = '(ii) Common specifications: no references entered for this case.'
+        s['d_items'][2] = (
+            f'(iii) Product dimensions {en_dim}; unit weight {en_weight}; '
+            'measurement source: supplier document and case evidence register.')
+        if tests:
+            s['f_body'] = (
+                f'{len(tests)} test/declaration-related evidence entry/entries recorded: ' +
+                ('; '.join(test_names[:15]) or 'identifiers pending') + '. '
+                'Each entry has its recorded review status and product/batch link in section 2(f); '
+                'recorded document review statuses are shown with each report.')
+        else:
+            s['f_body'] = (
+                'No test/declaration entries are registered under section 2(f). '
+                + ('Other case references: ' + '; '.join(other_refs[:8]) + '; '
+                   if other_refs else '') +
+                'Verify whether any of the source documents constitute an applicable test report.')
+    else:
+        s['one_content'] = (
+            '依附件 VII 模組 A 整理內部生產管制資料。產品料號：' + sku +
+            '；包裝層級：' + (known_classification or '[待確認]') +
+            '；交易角色：' + (known_actor or '[待確認]') + '。')
+        s['a_body'] = (
+            desc + '\n歐盟目的國：' + (known_destination or '[待確認]') +
+            '；供貨／上市日期：' + (known_date or '[待確認]') +
+            '；交易角色：' + (known_actor or '[待確認]') + '。')
+        s['b_body'] = (
+            f'供應商文件記錄材質 {mat}、尺寸 {dim}、重量 {weight}。'
+            + (f'案件工作台已登錄 {len(components)} 筆包裝 BOM，組件材質、重量、供應商及批次見本節明細。'
+               if components else '案件工作台尚未登錄包裝 BOM，可由供應商文件或人工覆核補入。')
+            + '相關供應商來源文件：' +
+              ('、'.join(other_refs[:8]) if other_refs else '案件尚未登錄') + '。'
+            + ('組件來源：' + '；'.join(component_refs[:5]) + '。'
+               if component_refs else ''))
+        s['c_body'] = (
+            f'供應商記載用途：{use}；特性／宣稱：{claims}。'
+            + ('工作台登錄的實際供貨情境：' + usage + '。' if usage else '')
+            + '試驗報告如有登錄，列於第 2(f) 點。')
+        s['d_items'][0] = (
+            '(i) 案件登錄的參考標準：' + '；'.join(recorded_standards[:15]) +
+            '；適用性及標準性質待逐項覆核。' if recorded_standards
+            else '(i) 本案件尚未登錄參考標準。')
+        s['d_items'][1] = '(ii) 本案件尚未登錄共通規範編號。'
+        s['d_items'][2] = (
+            f'(iii) 產品尺寸 {dim}、單件重量 {weight}；來源以供應商文件及案件證據索引為準。')
+        if tests:
+            s['f_body'] = (
+                f'案件已登錄 {len(tests)} 筆與檢測／聲明有關的證據：' +
+                ('、'.join(test_names[:15]) or '報告編號待補') +
+                '。對應 SKU、批次、有效日期及覆核狀態見本節報告索引。')
+        else:
+            s['f_body'] = (
+                '本案件尚未登錄適用的檢測／聲明報告。' +
+                ('其他來源文件：' + '、'.join(other_refs[:8]) + '；' if other_refs else '') +
+                '依產品用途核對相關試驗及正式報告。')
+
+    # Keep the assessment and manufacturing sections consistent with the evidence
+    # register, rather than inheriting demo-specific missing-document statements.
+    design_records = [e for e in evidence_items if str(e.get('type', '')).strip() in
+                      ('回收性資料', '設計／減量')]
+    process_records = [e for e in evidence_items if str(e.get('type', '')).strip() ==
+                       '製程／追溯']
+    if lang == 'en':
+        s['e_body'] = (
+            'Articles 6, 10 and 11: ' +
+            (str(len(design_records)) + ' recycling/design evidence record(s) have been '
+             'entered in the case register; see the supporting report IDs and review '
+             'status in the case evidence register.' if design_records else
+             'No recycling/design assessment records are entered in this case register.')
+            + ' Applicable requirements and implementation dates are reviewed per packaging type.'
+        )
+        s['three_body'] = (
+            'Recorded manufacturer: ' + (str(workspace.get('manufacturer') or '').strip()
+            or '[TO BE CONFIRMED]') + '. ' +
+            (str(len(process_records)) +
+             ' manufacturing/traceability evidence record(s) are listed in section 2(f).'
+             if process_records else
+             'No manufacturing/traceability evidence is registered in this case.')
+        )
+        declared = str(context.get('declaration_reference') or '').strip()
+        s['four_body'] = 'Declaration reference: ' + (declared or '[NOT ASSIGNED]') + '.'
+    else:
+        s['e_body'] = (
+            '第 6、10、11 條評估資料：' +
+            (f'案件已登錄 {len(design_records)} 筆回收性／設計評估證據，'
+             '文件編號、覆核狀態及 SKU 關聯見本節報告索引。' if design_records else
+             '案件工作台尚未登錄回收性／設計評估資料。')
+            + '依產品包裝類型及適用時點進行條款對照。'
+        )
+        s['three_body'] = (
+            '案件登錄的製造商：' +
+            (str(workspace.get('manufacturer') or '').strip() or '[待確認]') + '。' +
+            (f'製程／追溯類證據已登錄 {len(process_records)} 筆，見本節報告索引。'
+             if process_records else '案件工作台尚未登錄製程／追溯類證據。')
+        )
+        declared = str(context.get('declaration_reference') or '').strip()
+        s['four_body'] = '符合性聲明編號：' + (declared or '[尚未編配]') + '。'
+
+    # Annex VII point 2 expressly requires a nonconformity risk assessment.
+    # Record the most material *evidence gaps* without expanding into a
+    # full internal checklist or implying that an unregistered document is absent.
+    risk_gaps = []
+    if not str(getattr(product, 'material', '') or '').strip():
+        risk_gaps.append('material identification')
+    if not components:
+        risk_gaps.append('component specification and weight evidence')
+    if not known_date:
+        risk_gaps.append('applicability date')
+    if not tests:
+        risk_gaps.append('applicable test-report evidence')
+    if lang == 'en':
+        s['two_content'] = (
+            'Applicable requirements and non-conformity risk review: '
+            + ('case evidence gaps include ' + ', '.join(risk_gaps[:3]) + '. '
+               if risk_gaps else 'key product identification and evidence fields are registered. ')
+            + 'Risk evaluation is based on the selected packaging type and relevant '
+              'requirements under Articles 5–12, with supporting documents in points (a)–(f).'
+        )
+    else:
+        risk_names = {
+            'material identification': '材料識別',
+            'component specification and weight evidence': '組件規格與重量證據',
+            'applicability date': '適用日期',
+            'applicable test-report evidence': '適用檢測報告證據',
+        }
+        s['two_content'] = (
+            '適用要求與不符合風險評估：'
+            + ('案件資料尚需核對' + '、'.join(risk_names[x] for x in risk_gaps[:3]) + '。'
+               if risk_gaps else '產品識別與主要證據欄位已登錄。')
+            + '依實際包裝類型與第 5 至 12 條適用要求進行風險判定，'
+              '相關設計、材料及測試證據分列於本節 (a) 至 (f)。'
+        )
+
     # Surface recorded deal context instead of leaving already-entered values
     # as entirely unknown. These are USER-DECLARED until corroborated.
     maker=str(workspace.get('manufacturer','') or '').strip()
@@ -426,106 +630,76 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
 
 
 
-def _append_annex_vii_evidence(doc, language, product, analysis, context):
-    """Add structured evidence annexes after the official Annex VII sections."""
-    from .case_workflow import normalize_workspace, check_items
-    w = normalize_workspace(context.get("workflow") if isinstance(context, dict) else {})
-    zh = language == "zh"
 
-    def heading(value):
-        add_heading(doc, value, language, level=2)
+def _annex_vii_materials(doc, language, context):
+    """Show recorded components under Annex VII point 2(b) only."""
+    ws = context.get('workflow', {}) if isinstance(context, dict) else {}
+    if not isinstance(ws, dict):
+        return
+    components = [c for c in ws.get('components', []) if isinstance(c, dict)]
+    if not components:
+        return
+    zh = language == 'zh'
+    doc.add_paragraph('組件材質明細' if zh else 'Packaging components', style='Heading 3')
+    rows = [
+        [str(c.get('name') or '—'), str(c.get('material') or '—'),
+         str(c.get('weight_g') or '—'), str(c.get('supplier') or '—'),
+         str(c.get('batch') or '—')]
+        for c in components
+    ]
+    _minimal_table(doc, language,
+                   ['組件', '材質', '重量 g', '供應商', '批次'] if zh
+                   else ['Component', 'Material', 'Weight g', 'Supplier', 'Batch'], rows)
 
-    def table(headers, records):
-        if not records:
-            return
-        t = doc.add_table(rows=1, cols=len(headers))
-        t.style = "Table Grid"
-        t.autofit = True
-        for cell, label in zip(t.rows[0].cells, headers):
-            cell.text = label
-        trpr = t.rows[0]._tr.get_or_add_trPr()
-        flag = OxmlElement("w:tblHeader")
-        flag.set(qn("w:val"), "true")
-        trpr.append(flag)
-        for values in records:
-            cells = t.add_row().cells
-            for cell, value in zip(cells, values):
-                cell.text = str(value or "—")[:650]
-        for rownum, row in enumerate(t.rows):
-            for cell in row.cells:
-                shade = OxmlElement("w:shd")
-                shade.set(qn("w:fill"), "EAEAEA" if rownum == 0
-                          else ("F7F7F7" if rownum % 2 == 0 else "FFFFFF"))
-                cell._tc.get_or_add_tcPr().append(shade)
-                for paragraph in cell.paragraphs:
-                    paragraph.paragraph_format.space_after = Pt(1)
-                    for run in paragraph.runs:
-                        set_font(run, language)
-                        run.font.size = Pt(8.6)
-                        run.bold = rownum == 0
-        doc.add_paragraph()
 
-    heading("附錄 A｜包裝組件及材料明細" if zh else "Appendix A | Component bill of materials")
-    components = w.get("components", [])
-    table(["組件", "材質／包裝層級", "重量 g", "供應商／批次", "證據編號"] if zh
-          else ["Component", "Material / level", "Weight g", "Supplier / batch", "Evidence ref"],
-          [[str(c.get("name") or "—"),
-            str(c.get("material") or "—") + " / " + str(c.get("packaging_level") or "—"),
-            str(c.get("weight_g") or "—"),
-            str(c.get("supplier") or "—") + " / " + str(c.get("batch") or "—"),
-            str(c.get("design_assessment") or c.get("recycled_evidence") or "—")]
-           for c in components] or [["待補" if zh else "Pending", "—", "—", "—", "—"]])
-    for c in components:
-        add_text(doc,
-                 ("組件來源索引：" if zh else "Component reference: ") +
-                 str(c.get("name") or "—") + " | " + str(c.get("supplier") or "—") +
-                 " | " + str(c.get("design_assessment") or "—") +
-                 " | " + str(c.get("recycled_evidence") or "—"), language)
+def _annex_vii_test_reports(doc, language, context):
+    """Present only registered tests under point 2(f)."""
+    ws = context.get('workflow', {}) if isinstance(context, dict) else {}
+    if not isinstance(ws, dict):
+        return
+    kinds = {'食品接觸 DoC', '遷移測試', '物質／PFAS', '回收性資料', '設計／減量'}
+    records = [e for e in ws.get('evidence', []) if isinstance(e, dict)
+               and e.get('type') in kinds]
+    if not records:
+        return
+    zh = language == 'zh'
+    doc.add_paragraph('檢測及評估報告索引' if zh else 'Test and assessment reports',
+                      style='Heading 3')
+    _minimal_table(doc, language,
+                   ['文件類別', '報告編號／檔案', '適用批次', '覆核狀態'] if zh
+                   else ['Type', 'Report / document', 'Batch', 'Review status'],
+                   [[str(e.get('type') or '—'),
+                     str(e.get('report_id') or '—') + ' / ' +
+                     str(e.get('document') or '—'),
+                     str(e.get('batch') or '—'), str(e.get('status') or '—')]
+                    for e in records])
 
-    heading("附錄 B｜供應商文件與檢測證據索引"
-            if zh else "Appendix B | Supplier and laboratory evidence register")
-    evidence = w.get("evidence", [])
-    table(["類別", "文件／報告編號", "適用 SKU／批次", "版本／效期", "覆核狀態"]
-          if zh else ["Type", "Document / report", "SKU / batch", "Version / valid until", "Review status"],
-          [[str(ev.get("type") or "—"),
-            str(ev.get("document") or "—") + " / " + str(ev.get("report_id") or "—"),
-            str(ev.get("sku") or "—") + " / " + str(ev.get("batch") or "—"),
-            str(ev.get("version") or "—") + " / " + str(ev.get("valid_until") or "—"),
-            str(ev.get("status") or "—") + " / " + str(ev.get("reviewer") or "—")]
-           for ev in evidence] or [["待補" if zh else "Pending", "—", "—", "—", "—"]])
-    for ev in evidence:
-        add_text(doc,
-                 ("證據來源索引：" if zh else "Evidence reference: ") +
-                 str(ev.get("document") or "—") + " | " +
-                 str(ev.get("report_id") or "—") + " | " +
-                 str(ev.get("sku") or "—") + " | " +
-                 str(ev.get("batch") or "—"), language)
-        digest = str(ev.get("source_sha") or "").strip()
-        if digest:
-            add_text(doc, ("證據來源 SHA-256：" if zh else "Evidence source SHA-256: ")
-                     + str(ev.get("document") or ev.get("report_id") or "—") + " | " + digest, language)
 
-    heading("附錄 C｜法規條款與查核證據對照"
-            if zh else "Appendix C | Requirements and evidence crosswalk")
-    try:
-        checks = check_items(product, context if isinstance(context, dict) else {})
-    except (TypeError, ValueError, KeyError, AttributeError):
-        checks = []
-    table(["查核項目／條款", "文件比對狀態", "已登錄證據", "後續處理"] if zh
-          else ["Requirement", "Document review", "Linked evidence", "Next action"],
-          [[str(entry.get("code") or "—") + " | " + str(entry.get("subject") or "—"),
-            str(entry.get("status") or "—"),
-            ", ".join(str(e) for e in entry.get("evidence", [])) or "—",
-            str(entry.get("action") or "—")]
-           for entry in checks] or [["待核對" if zh else "Review pending", "—", "—", "—"]])
+def _minimal_table(doc, lang, heads, rows):
+    """Simple monochrome table embedded in a mandatory Annex VII section."""
+    if not rows:
+        return
+    tab = doc.add_table(rows=1, cols=len(heads))
+    tab.style = 'Table Grid'
+    tab.autofit = True
+    for cell, head in zip(tab.rows[0].cells, heads):
+        cell.text = head
+    for row in rows:
+        for cell, value in zip(tab.add_row().cells, row):
+            cell.text = value[:140]
+    for idx, row in enumerate(tab.rows):
+        for cell in row.cells:
+            if idx == 0:
+                shd = OxmlElement('w:shd')
+                shd.set(qn('w:fill'), 'EAEAEA')
+                cell._tc.get_or_add_tcPr().append(shd)
+            for p in cell.paragraphs:
+                p.paragraph_format.space_after = Pt(1)
+                for run in p.runs:
+                    set_font(run, lang)
+                    run.font.size = Pt(8.8)
+                    run.bold = idx == 0
 
-    heading("附錄 D｜資料補正與責任追蹤" if zh else "Appendix D | Open actions")
-    tasks = w.get("tasks", [])
-    table(["待辦事項", "負責人", "期限", "狀態"] if zh
-          else ["Action", "Owner", "Due date", "Status"],
-          [[str(t.get("title") or "—"), str(t.get("owner") or "—"),
-            str(t.get("due_date") or "—"), str(t.get("status") or "—")]
-           for t in tasks] or [["—", "—", "—", "—"]])
 
 
 def create_document(language: str, product=None, analysis=None, context=None,
@@ -582,6 +756,8 @@ def create_document(language: str, product=None, analysis=None, context=None,
                      ('a','a_body'), ('b','b_body'), ('c','c_body')]:
             add_heading(doc, s[h], language)
             add_text(doc, s[b], language)
+            if h == 'b':
+                _annex_vii_materials(doc, language, context)
         add_heading(doc, s['d'], language)
         for item in s['d_items']:
             add_text(doc, item, language)
@@ -589,7 +765,8 @@ def create_document(language: str, product=None, analysis=None, context=None,
                      ('three','three_body'), ('four','four_body'), ('five','five_body')]:
             add_heading(doc, s[h], language)
             add_text(doc, s[b], language)
-        _append_annex_vii_evidence(doc, language, product, analysis, context)
+            if h == 'f':
+                _annex_vii_test_reports(doc, language, context)
     if part == 'both':
         doc.add_page_break()
     if part in ('both', 'viii'):

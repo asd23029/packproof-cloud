@@ -73,9 +73,12 @@ def test_annex_vii_has_evidence_appendices_and_annex_viii_stays_official():
     for name in ("annex_vii_zh", "annex_vii_en"):
         doc = Document(BytesIO(docs[name]))
         body = _text(doc)
-        assert len(doc.tables) >= 4
+        assert 1 <= len(doc.tables) <= 2
         assert "spec.pdf" in body
         assert "BATCH-9" in body
+        assert "Appendix A" not in body and "附錄 A" not in body
+        assert "Appendix B" not in body and "附錄 B" not in body
+        assert "2. Technical documentation" in body or "2. 技術文件" in body
     for name in ("unsigned_doc_zh", "unsigned_doc_en"):
         doc = Document(BytesIO(docs[name]))
         body = _text(doc)
