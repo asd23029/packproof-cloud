@@ -457,7 +457,7 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
                 'test conclusions are not independently verified by this summary.')
         else:
             s['f_body'] = (
-                'No test/declaration-related entries are currently registered in this case. '
+                'No test/declaration reports were provided in the current case evidence register. '
                 'Review the source documents and add the relevant reports to the evidence register.')
     else:
         s['one_content'] = (
