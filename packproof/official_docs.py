@@ -569,106 +569,75 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
 
 
 
-def _append_annex_vii_evidence(doc, language, product, analysis, context):
-    """Add structured evidence annexes after the official Annex VII sections."""
-    from .case_workflow import normalize_workspace, check_items
-    w = normalize_workspace(context.get("workflow") if isinstance(context, dict) else {})
-    zh = language == "zh"
 
-    def heading(value):
-        add_heading(doc, value, language, level=2)
+def _annex_vii_materials(doc, language, context):
+    """Show recorded components under Annex VII point 2(b) only."""
+    ws = context.get('workflow', {}) if isinstance(context, dict) else {}
+    if not isinstance(ws, dict):
+        return
+    components = [c for c in ws.get('components', []) if isinstance(c, dict)]
+    if not components:
+        return
+    zh = language == 'zh'
+    doc.add_paragraph('組件材質明細' if zh else 'Packaging components', style='Heading 3')
+    rows = [
+        [str(c.get('name') or '—'), str(c.get('material') or '—'),
+         str(c.get('weight_g') or '—'), str(c.get('supplier') or '—'),
+         str(c.get('batch') or '—')]
+        for c in components
+    ]
+    _minimal_table(doc, language,
+                   ['組件', '材質', '重量 g', '供應商', '批次'] if zh
+                   else ['Component', 'Material', 'Weight g', 'Supplier', 'Batch'], rows)
 
-    def table(headers, records):
-        if not records:
-            return
-        t = doc.add_table(rows=1, cols=len(headers))
-        t.style = "Table Grid"
-        t.autofit = True
-        for cell, label in zip(t.rows[0].cells, headers):
-            cell.text = label
-        trpr = t.rows[0]._tr.get_or_add_trPr()
-        flag = OxmlElement("w:tblHeader")
-        flag.set(qn("w:val"), "true")
-        trpr.append(flag)
-        for values in records:
-            cells = t.add_row().cells
-            for cell, value in zip(cells, values):
-                cell.text = str(value or "—")[:650]
-        for rownum, row in enumerate(t.rows):
-            for cell in row.cells:
-                shade = OxmlElement("w:shd")
-                shade.set(qn("w:fill"), "EAEAEA" if rownum == 0
-                          else ("F7F7F7" if rownum % 2 == 0 else "FFFFFF"))
-                cell._tc.get_or_add_tcPr().append(shade)
-                for paragraph in cell.paragraphs:
-                    paragraph.paragraph_format.space_after = Pt(1)
-                    for run in paragraph.runs:
-                        set_font(run, language)
-                        run.font.size = Pt(8.6)
-                        run.bold = rownum == 0
-        doc.add_paragraph()
 
-    heading("附錄 A｜包裝組件及材料明細" if zh else "Appendix A | Component bill of materials")
-    components = w.get("components", [])
-    table(["組件", "材質／包裝層級", "重量 g", "供應商／批次", "證據編號"] if zh
-          else ["Component", "Material / level", "Weight g", "Supplier / batch", "Evidence ref"],
-          [[str(c.get("name") or "—"),
-            str(c.get("material") or "—") + " / " + str(c.get("packaging_level") or "—"),
-            str(c.get("weight_g") or "—"),
-            str(c.get("supplier") or "—") + " / " + str(c.get("batch") or "—"),
-            str(c.get("design_assessment") or c.get("recycled_evidence") or "—")]
-           for c in components] or [["待補" if zh else "Pending", "—", "—", "—", "—"]])
-    for c in components:
-        add_text(doc,
-                 ("組件來源索引：" if zh else "Component reference: ") +
-                 str(c.get("name") or "—") + " | " + str(c.get("supplier") or "—") +
-                 " | " + str(c.get("design_assessment") or "—") +
-                 " | " + str(c.get("recycled_evidence") or "—"), language)
+def _annex_vii_test_reports(doc, language, context):
+    """Present only registered tests under point 2(f)."""
+    ws = context.get('workflow', {}) if isinstance(context, dict) else {}
+    if not isinstance(ws, dict):
+        return
+    kinds = {'食品接觸 DoC', '遷移測試', '物質／PFAS', '回收性資料', '設計／減量'}
+    records = [e for e in ws.get('evidence', []) if isinstance(e, dict)
+               and e.get('type') in kinds]
+    if not records:
+        return
+    zh = language == 'zh'
+    doc.add_paragraph('檢測及評估報告索引' if zh else 'Test and assessment reports',
+                      style='Heading 3')
+    _minimal_table(doc, language,
+                   ['文件類別', '報告編號／檔案', '適用批次', '覆核狀態'] if zh
+                   else ['Type', 'Report / document', 'Batch', 'Review status'],
+                   [[str(e.get('type') or '—'),
+                     str(e.get('report_id') or e.get('document') or '—'),
+                     str(e.get('batch') or '—'), str(e.get('status') or '—')]
+                    for e in records])
 
-    heading("附錄 B｜供應商文件與檢測證據索引"
-            if zh else "Appendix B | Supplier and laboratory evidence register")
-    evidence = w.get("evidence", [])
-    table(["類別", "文件／報告編號", "適用 SKU／批次", "版本／效期", "覆核狀態"]
-          if zh else ["Type", "Document / report", "SKU / batch", "Version / valid until", "Review status"],
-          [[str(ev.get("type") or "—"),
-            str(ev.get("document") or "—") + " / " + str(ev.get("report_id") or "—"),
-            str(ev.get("sku") or "—") + " / " + str(ev.get("batch") or "—"),
-            str(ev.get("version") or "—") + " / " + str(ev.get("valid_until") or "—"),
-            str(ev.get("status") or "—") + " / " + str(ev.get("reviewer") or "—")]
-           for ev in evidence] or [["待補" if zh else "Pending", "—", "—", "—", "—"]])
-    for ev in evidence:
-        add_text(doc,
-                 ("證據來源索引：" if zh else "Evidence reference: ") +
-                 str(ev.get("document") or "—") + " | " +
-                 str(ev.get("report_id") or "—") + " | " +
-                 str(ev.get("sku") or "—") + " | " +
-                 str(ev.get("batch") or "—"), language)
-        digest = str(ev.get("source_sha") or "").strip()
-        if digest:
-            add_text(doc, ("證據來源 SHA-256：" if zh else "Evidence source SHA-256: ")
-                     + str(ev.get("document") or ev.get("report_id") or "—") + " | " + digest, language)
 
-    heading("附錄 C｜法規條款與查核證據對照"
-            if zh else "Appendix C | Requirements and evidence crosswalk")
-    try:
-        checks = check_items(product, context if isinstance(context, dict) else {})
-    except (TypeError, ValueError, KeyError, AttributeError):
-        checks = []
-    table(["查核項目／條款", "文件比對狀態", "已登錄證據", "後續處理"] if zh
-          else ["Requirement", "Document review", "Linked evidence", "Next action"],
-          [[str(entry.get("code") or "—") + " | " + str(entry.get("subject") or "—"),
-            str(entry.get("status") or "—"),
-            ", ".join(str(e) for e in entry.get("evidence", [])) or "—",
-            str(entry.get("action") or "—")]
-           for entry in checks] or [["待核對" if zh else "Review pending", "—", "—", "—"]])
+def _minimal_table(doc, lang, heads, rows):
+    """Simple monochrome table embedded in a mandatory Annex VII section."""
+    if not rows:
+        return
+    tab = doc.add_table(rows=1, cols=len(heads))
+    tab.style = 'Table Grid'
+    tab.autofit = True
+    for cell, head in zip(tab.rows[0].cells, heads):
+        cell.text = head
+    for row in rows:
+        for cell, value in zip(tab.add_row().cells, row):
+            cell.text = value[:140]
+    for idx, row in enumerate(tab.rows):
+        for cell in row.cells:
+            if idx == 0:
+                shd = OxmlElement('w:shd')
+                shd.set(qn('w:fill'), 'EAEAEA')
+                cell._tc.get_or_add_tcPr().append(shd)
+            for p in cell.paragraphs:
+                p.paragraph_format.space_after = Pt(1)
+                for run in p.runs:
+                    set_font(run, lang)
+                    run.font.size = Pt(8.8)
+                    run.bold = idx == 0
 
-    heading("附錄 D｜資料補正與責任追蹤" if zh else "Appendix D | Open actions")
-    tasks = w.get("tasks", [])
-    table(["待辦事項", "負責人", "期限", "狀態"] if zh
-          else ["Action", "Owner", "Due date", "Status"],
-          [[str(t.get("title") or "—"), str(t.get("owner") or "—"),
-            str(t.get("due_date") or "—"), str(t.get("status") or "—")]
-           for t in tasks] or [["—", "—", "—", "—"]])
 
 
 def create_document(language: str, product=None, analysis=None, context=None,
@@ -725,6 +694,8 @@ def create_document(language: str, product=None, analysis=None, context=None,
                      ('a','a_body'), ('b','b_body'), ('c','c_body')]:
             add_heading(doc, s[h], language)
             add_text(doc, s[b], language)
+            if h == 'b':
+                _annex_vii_materials(doc, language, context)
         add_heading(doc, s['d'], language)
         for item in s['d_items']:
             add_text(doc, item, language)
@@ -732,7 +703,8 @@ def create_document(language: str, product=None, analysis=None, context=None,
                      ('three','three_body'), ('four','four_body'), ('five','five_body')]:
             add_heading(doc, s[h], language)
             add_text(doc, s[b], language)
-        _append_annex_vii_evidence(doc, language, product, analysis, context)
+            if h == 'f':
+                _annex_vii_test_reports(doc, language, context)
     if part == 'both':
         doc.add_page_break()
     if part in ('both', 'viii'):
