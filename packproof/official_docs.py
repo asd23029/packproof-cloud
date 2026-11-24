@@ -634,7 +634,8 @@ def _annex_vii_test_reports(doc, language, context):
                    ['文件類別', '報告編號／檔案', '適用批次', '覆核狀態'] if zh
                    else ['Type', 'Report / document', 'Batch', 'Review status'],
                    [[str(e.get('type') or '—'),
-                     str(e.get('report_id') or e.get('document') or '—'),
+                     str(e.get('report_id') or '—') + ' / ' +
+                     str(e.get('document') or '—'),
                      str(e.get('batch') or '—'), str(e.get('status') or '—')]
                     for e in records])
 
