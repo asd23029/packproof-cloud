@@ -364,6 +364,10 @@ def customer_packet(product,context:dict)->bytes:
     _product_specs(doc, product)
     _append_bom(doc, context)
     _evidence_register(doc, context)
+    w = normalize_workspace(context.get("workflow"))
+    categories = "、".join(str(item.get("type") or "其他") for item in w["evidence"])
+    doc.add_paragraph("證據類型：" + (categories or "待補") +
+                      "；本資料包不包含檢測報告原始附件，請依文件索引調閱。")
     _task_register(doc, context)
     return _doc_bytes(doc)
 
@@ -374,6 +378,9 @@ def customer_packet_en(product,context:dict)->bytes:
     doc = Document()
     _format_report(doc)
     doc.add_heading("PackProof | Packaging Technical Information Packet", 0)
+    doc.add_paragraph("Recipient: Importer / Customer Quality Assurance")
+    doc.add_paragraph("Document status: pre-signature review; unsigned.")
+    doc.add_paragraph("Customer: " + (w["customer"] or "—"))
     _report_table(doc, ["Field", "Recorded case value"], [
         ["Prepared", date.today().isoformat()],
         ["Product / SKU", str(product.name) + " / " + str(product.sku)],
