@@ -69,4 +69,5 @@ def test_technical_annex_includes_entered_bom_as_unverified_record():
     doc=Document(BytesIO(create_document("en",p,analysis,context=ctx,part="vii")))
     body="\n".join(x.text for x in doc.paragraphs)
     assert "Vendor A" in body and "DES-01" in body and "LAB-12" in body
-    assert "not independently verified" in body.lower() or "not provided" in body.lower()
+    assert "No test/declaration entries" in body
+    assert "Appendix A" not in body and "Appendix B" not in body
