@@ -184,6 +184,18 @@ def _field_fragments(text: str) -> list[tuple[str, str]]:
         if k == "耐熱" and v == "":
             continue
         matches.append((k, v))
+    # Suppliers sometimes write "材質 PP" or "重量 3 g" without a colon.
+    # Recognise only explicit label/value lines; ordinary prose stays unassigned.
+    if not matches:
+        standalone = re.match(
+            r"^\s*(材質|尺寸|重量|容量|包裝|規格|用途|功能|特性|耐熱)"
+            r"[ \t　]+(.{1,100}?)\s*$", text
+        )
+        if standalone:
+            label, value = standalone.group(1), standalone.group(2).strip()
+            if not (label in ("重量", "容量") and not re.search(r"\d", value)):
+                if value and not re.search(r"^(?:未|無|待|N/?A)", value, re.I):
+                    matches.append((label, value))
     # 「耐熱120℃」雖無冒號，仍可留作功能描述。
     if not matches and re.search(r"耐熱\s*\d{2,3}\s*℃", text):
         matches.append(("耐熱", text))
@@ -359,6 +371,14 @@ def _from_rows(rows: list[dict[str, Any]], filename: str, hash_: str) -> Analysi
                       capacity=find("容量", "capacity"),
                       intended_use=find("用途", "intendeduse"), confidence="表格直接讀取")
         obj.fields["sku"] = Evidence(filename, n, str(row))
+        for key, col_name in (
+            ("name", "品名"), ("material", "材質"), ("dimensions", "尺寸"),
+            ("weight", "重量"), ("packing", "包裝"), ("capacity", "容量"),
+            ("intended_use", "用途"),
+        ):
+            val = str(getattr(obj, key, "") or "").strip()
+            if val and val != "未能可靠辨識品名":
+                obj.fields[key] = Evidence(filename, n, f"{col_name}：{val}")
         items.append(obj)
     return Analysis(filename, hash_, 1, items, ["表格內容僅按原欄名對應，不推定尚未提供的檢測證據"], {})
 
