@@ -56,7 +56,7 @@ def test_empty_register_does_not_claim_original_document_lacks_data():
     context["workflow"]["evidence"] = []
     zh = all_document_text(create_document("zh", product, context=context, part="vii"))
     assert "案件工作台尚未登錄包裝 BOM" in zh
-    assert "目前案件工作台尚未登錄檢測／聲明類證據" in zh
+    assert "本案件尚未登錄適用的檢測／聲明報告" in zh
     assert "本次上傳文件未提供" not in zh
 
 
