@@ -393,6 +393,107 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
         s['refbody'] = (f'上傳原始檔案：{origin}；第 {page} 頁；'
                          f'SHA-256：{digest}。歐盟官方條文：{EU_URL}。'
                          '產品規格來源索引。')
+
+    # Populate the technical file from the case workspace. A missing register
+    # entry says nothing about whether a supplier's original document contains
+    # that fact; avoid fixed "not provided" statements when records exist.
+    components = [c for c in workspace.get('components', []) if isinstance(c, dict)]
+    evidence_items = [e for e in workspace.get('evidence', []) if isinstance(e, dict)]
+    tests = [e for e in evidence_items if str(e.get('type', '')).strip() in (
+        '食品接觸 DoC', '遷移測試', '物質／PFAS', '回收性資料', '設計／減量', '其他')]
+    test_names = [
+        str(e.get('report_id') or e.get('document') or '').strip()
+        for e in tests if (e.get('report_id') or e.get('document'))
+    ]
+    recorded_standards = [
+        str(item.get('reference') if isinstance(item, dict) else item).strip()
+        for item in (context.get('applied_standards') or [])
+        if isinstance(item, (dict, str))
+    ]
+    recorded_standards = [item for item in recorded_standards if item and item != 'None']
+    known_classification = str(context.get('packaging_level') or '').strip()
+    known_actor = str(context.get('actor') or '').strip()
+    known_destination = str(context.get('eu_state') or '').strip()
+    known_date = str(context.get('market_date') or '').strip()
+    usage = str(workspace.get('packaging_use') or '').strip()
+    if lang == 'en':
+        s['one_content'] = (
+            'Module A internal production control; SKU ' + sku + '. '
+            'Recorded packaging level: ' + (known_classification or '[TO BE CONFIRMED]') +
+            '; supply role: ' + (known_actor or '[TO BE CONFIRMED]') + '.')
+        s['a_body'] = (desc + '\\nEU destination: ' +
+                        (known_destination or '[TO BE CONFIRMED]') + '; market date: ' +
+                        (known_date or '[TO BE CONFIRMED]') + '; role: ' +
+                        (known_actor or '[TO BE CONFIRMED]') + '.')
+        s['b_body'] = (
+            f'Supplier specification records material {en_mat}, dimensions {en_dim}, '
+            f'and weight {en_weight}. '
+            + (f'{len(components)} component BOM row(s) are registered in the case workspace; '
+               'see Appendix A for materials, weights, suppliers and batches. '
+               if components else
+               'No component BOM rows are registered in the case workspace. ')
+            + 'Manufacturing drawings and detailed material specifications are '
+              'listed individually when registered as supporting evidence.'
+        )
+        s['c_body'] = (
+            f'Supplier-declared use: {en_use}; declared properties: {en_claims}. '
+            + ('Recorded packaging supply scenario: ' + usage + '. ' if usage else '')
+            + 'Test methods and operating limits: see recorded documents in Appendix B.'
+        )
+        s['d_items'][0] = (
+            '(i) Standards referenced by the case: ' + '; '.join(recorded_standards[:15])
+            + '. Applicability and harmonised status require review.'
+            if recorded_standards else
+            '(i) Standards register: no references entered for this case.')
+        s['d_items'][1] = '(ii) Common specifications: no references entered for this case.'
+        s['d_items'][2] = (
+            f'(iii) Product dimensions {en_dim}; unit weight {en_weight}; '
+            'measurement source: supplier document and case evidence register.')
+        if tests:
+            s['f_body'] = (
+                f'{len(tests)} test/declaration-related evidence entry/entries recorded: ' +
+                ('; '.join(test_names[:15]) or 'identifiers pending') + '. '
+                'Each entry has its recorded review status and product/batch link in Appendix B; '
+                'test conclusions are not independently verified by this summary.')
+        else:
+            s['f_body'] = (
+                'No test/declaration-related entries are currently registered in this case. '
+                'Review the source documents and add the relevant reports to the evidence register.')
+    else:
+        s['one_content'] = (
+            '依附件 VII 模組 A 整理內部生產管制資料。產品料號：' + sku +
+            '；包裝層級：' + (known_classification or '[待確認]') +
+            '；交易角色：' + (known_actor or '[待確認]') + '。')
+        s['a_body'] = (
+            desc + '\\n歐盟目的國：' + (known_destination or '[待確認]') +
+            '；供貨／上市日期：' + (known_date or '[待確認]') +
+            '；交易角色：' + (known_actor or '[待確認]') + '。')
+        s['b_body'] = (
+            f'供應商文件記錄材質 {mat}、尺寸 {dim}、重量 {weight}。'
+            + (f'案件工作台已登錄 {len(components)} 筆包裝 BOM，組件材質、重量、供應商及批次見附錄 A。'
+               if components else '案件工作台尚未登錄包裝 BOM，可由供應商文件或人工覆核補入。')
+            + '製造圖面及細部材料規格依已登錄的證據索引逐項呈現。')
+        s['c_body'] = (
+            f'供應商記載用途：{use}；特性／宣稱：{claims}。'
+            + ('工作台登錄的實際供貨情境：' + usage + '。' if usage else '')
+            + '試驗方法及操作限制依附錄 B 的文件索引核對。')
+        s['d_items'][0] = (
+            '(i) 案件登錄的參考標準：' + '；'.join(recorded_standards[:15]) +
+            '；適用性及標準性質待逐項覆核。' if recorded_standards
+            else '(i) 本案件尚未登錄參考標準。')
+        s['d_items'][1] = '(ii) 本案件尚未登錄共通規範編號。'
+        s['d_items'][2] = (
+            f'(iii) 產品尺寸 {dim}、單件重量 {weight}；來源以供應商文件及案件證據索引為準。')
+        if tests:
+            s['f_body'] = (
+                f'案件已登錄 {len(tests)} 筆與檢測／聲明有關的證據：' +
+                ('、'.join(test_names[:15]) or '報告編號待補') +
+                '。對應 SKU、批次、有效日期及覆核狀態見附錄 B。')
+        else:
+            s['f_body'] = (
+                '目前案件工作台尚未登錄檢測／聲明類證據，'
+                '請核對已上傳原件並將相關文件加入證據索引。')
+
     # Surface recorded deal context instead of leaving already-entered values
     # as entirely unknown. These are USER-DECLARED until corroborated.
     maker=str(workspace.get('manufacturer','') or '').strip()
