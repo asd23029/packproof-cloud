@@ -421,7 +421,7 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
             'Module A internal production control; SKU ' + sku + '. '
             'Recorded packaging level: ' + (known_classification or '[TO BE CONFIRMED]') +
             '; supply role: ' + (known_actor or '[TO BE CONFIRMED]') + '.')
-        s['a_body'] = (desc + '\\nEU destination: ' +
+        s['a_body'] = (desc + '\nEU destination: ' +
                         (known_destination or '[TO BE CONFIRMED]') + '; market date: ' +
                         (known_date or '[TO BE CONFIRMED]') + '; role: ' +
                         (known_actor or '[TO BE CONFIRMED]') + '.')
@@ -465,7 +465,7 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
             '；包裝層級：' + (known_classification or '[待確認]') +
             '；交易角色：' + (known_actor or '[待確認]') + '。')
         s['a_body'] = (
-            desc + '\\n歐盟目的國：' + (known_destination or '[待確認]') +
+            desc + '\n歐盟目的國：' + (known_destination or '[待確認]') +
             '；供貨／上市日期：' + (known_date or '[待確認]') +
             '；交易角色：' + (known_actor or '[待確認]') + '。')
         s['b_body'] = (
