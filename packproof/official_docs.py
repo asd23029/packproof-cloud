@@ -494,6 +494,48 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
                 '目前案件工作台尚未登錄檢測／聲明類證據，'
                 '請核對已上傳原件並將相關文件加入證據索引。')
 
+    # Keep the assessment and manufacturing sections consistent with the evidence
+    # register, rather than inheriting demo-specific missing-document statements.
+    design_records = [e for e in evidence_items if str(e.get('type', '')).strip() in
+                      ('回收性資料', '設計／減量')]
+    process_records = [e for e in evidence_items if str(e.get('type', '')).strip() ==
+                       '製程／追溯']
+    if lang == 'en':
+        s['e_body'] = (
+            'Articles 6, 10 and 11: ' +
+            (str(len(design_records)) + ' recycling/design evidence record(s) have been '
+             'entered in the case register; refer to Appendix B for document IDs, review '
+             'status and SKU association.' if design_records else
+             'No recycling/design assessment records are entered in this case register.')
+            + ' Applicable requirements and implementation dates are reviewed per packaging type.'
+        )
+        s['three_body'] = (
+            'Recorded manufacturer: ' + (str(workspace.get('manufacturer') or '').strip()
+            or '[TO BE CONFIRMED]') + '. ' +
+            (str(len(process_records)) +
+             ' manufacturing/traceability evidence record(s) are listed in Appendix B.'
+             if process_records else
+             'No manufacturing/traceability evidence is registered in this case.')
+        )
+        declared = str(context.get('declaration_reference') or '').strip()
+        s['four_body'] = 'Declaration reference: ' + (declared or '[NOT ASSIGNED]') + '.'
+    else:
+        s['e_body'] = (
+            '第 6、10、11 條評估資料：' +
+            (f'案件已登錄 {len(design_records)} 筆回收性／設計評估證據，'
+             '文件編號、覆核狀態及 SKU 關聯見附錄 B。' if design_records else
+             '案件工作台尚未登錄回收性／設計評估資料。')
+            + '依產品包裝類型及適用時點進行條款對照。'
+        )
+        s['three_body'] = (
+            '案件登錄的製造商：' +
+            (str(workspace.get('manufacturer') or '').strip() or '[待確認]') + '。' +
+            (f'製程／追溯類證據已登錄 {len(process_records)} 筆，見附錄 B。'
+             if process_records else '案件工作台尚未登錄製程／追溯類證據。')
+        )
+        declared = str(context.get('declaration_reference') or '').strip()
+        s['four_body'] = '符合性聲明編號：' + (declared or '[尚未編配]') + '。'
+
     # Surface recorded deal context instead of leaving already-entered values
     # as entirely unknown. These are USER-DECLARED until corroborated.
     maker=str(workspace.get('manufacturer','') or '').strip()
