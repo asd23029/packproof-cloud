@@ -412,7 +412,7 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
         if e not in tests and (e.get('document') or e.get('report_id'))
     ]
     other_refs = [
-        str(e.get('report_id') or e.get('document')).strip()
+        (str(e.get('report_id') or '') + ' / ' + str(e.get('document') or '')).strip(' /')
         for e in other_evidence
     ]
     component_refs = [
