@@ -17,7 +17,9 @@ from dataclasses import dataclass, asdict
 from decimal import Decimal, InvalidOperation
 
 from docx import Document
-from docx.shared import RGBColor
+from docx.shared import RGBColor, Cm, Pt
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from openpyxl import Workbook
 from openpyxl.styles import PatternFill, Font
 
@@ -170,9 +172,123 @@ def readiness(product, context:dict)->dict:
             "missing":missing,"open_tasks":len(unresolved),"items":checks}
 
 
+
+def _report_table(doc: Document, headers: list[str], rows: list[list[str]]) -> None:
+    """Compact, monochrome tables for traceable case evidence."""
+    if not rows:
+        return
+    table = doc.add_table(rows=1, cols=len(headers))
+    table.style = "Table Grid"
+    table.autofit = True
+    for j, title in enumerate(headers):
+        table.rows[0].cells[j].text = title
+    trpr = table.rows[0]._tr.get_or_add_trPr()
+    repeat = OxmlElement("w:tblHeader")
+    repeat.set(qn("w:val"), "true")
+    trpr.append(repeat)
+    for row in rows:
+        cells = table.add_row().cells
+        for cell, value in zip(cells, row):
+            cell.text = str(value or "—")[:650]
+    for i, row in enumerate(table.rows):
+        for cell in row.cells:
+            tcpr = cell._tc.get_or_add_tcPr()
+            shade = OxmlElement("w:shd")
+            shade.set(qn("w:fill"), "EAEAEA" if i == 0 else ("F7F7F7" if i % 2 == 0 else "FFFFFF"))
+            tcpr.append(shade)
+            for paragraph in cell.paragraphs:
+                paragraph.paragraph_format.space_after = Pt(1)
+                paragraph.paragraph_format.space_before = Pt(1)
+                for run in paragraph.runs:
+                    run.font.name = "Noto Sans CJK TC"
+                    run.font.size = Pt(8.5)
+                    run.bold = i == 0
+    doc.add_paragraph().paragraph_format.space_after = Pt(1)
+
+
+def _evidence_register(doc: Document, context: dict, english: bool = False) -> None:
+    w = normalize_workspace(context.get("workflow"))
+    doc.add_heading("Supporting document register" if english else "供應商文件與檢測證據索引", 1)
+    headers = (["Evidence / document", "SKU / batch", "Version / expiry", "Review status / reviewer"]
+               if english else ["證據類別／文件", "適用 SKU／批次", "版本／有效日期", "審查狀態／覆核人"])
+    rows = []
+    for ev in w["evidence"]:
+        rows.append([
+            str(ev.get("type") or ("Evidence" if english else "其他")) + "｜" +
+            str(ev.get("document") or ev.get("report_id") or "—"),
+            str(ev.get("sku") or "—") + "／" + str(ev.get("batch") or "—"),
+            str(ev.get("version") or "—") + "／" + str(ev.get("valid_until") or "—"),
+            str(ev.get("status") or "—") + "／" + str(ev.get("reviewer") or "—"),
+        ])
+    if not rows:
+        rows = [["Pending" if english else "待補文件", "—", "—", "—"]]
+    _report_table(doc, headers, rows)
+    # Source fingerprint / report ID remain visible in the file for independent retrieval.
+    for ev in w["evidence"]:
+        sha = str(ev.get("source_sha") or "").strip()
+        rid = str(ev.get("report_id") or ev.get("document") or "").strip()
+        if sha:
+            doc.add_paragraph(("Source SHA-256: " if english else "來源檔案 SHA-256：")
+                              + rid + "｜" + sha)
+
+
+def _task_register(doc: Document, context: dict, english: bool = False) -> None:
+    w = normalize_workspace(context.get("workflow"))
+    doc.add_heading("Follow-up responsibilities" if english else "補件與改善追蹤", 1)
+    rows = [[str(task.get("title") or "—"), str(task.get("owner") or "—"),
+             str(task.get("due_date") or "—"), str(task.get("status") or "—")]
+            for task in w["tasks"]]
+    _report_table(doc,
+                  ["Action", "Owner", "Due", "Status"] if english
+                  else ["待辦事項", "負責人", "預定完成日", "處理狀態"],
+                  rows or [["—", "—", "—", "—"]])
+
+
+def _product_specs(doc: Document, product, english: bool = False) -> None:
+    fields = [("material", "Material" if english else "材質／組成"),
+              ("dimensions", "Dimensions" if english else "尺寸"),
+              ("weight", "Unit weight" if english else "單件重量"),
+              ("capacity", "Capacity" if english else "容量"),
+              ("packing", "Pack size" if english else "包裝數量"),
+              ("intended_use", "Intended use" if english else "預定用途"),
+              ("properties", "Claims" if english else "性能／商業宣稱")]
+    citations = getattr(product, "fields", {}) or {}
+    rows = []
+    for field, label in fields:
+        original = citations.get(field) if hasattr(citations, "get") else None
+        quote = str(getattr(original, "quote", "") or "").strip()
+        page = getattr(original, "page", "") if original else ""
+        trace = (("p. " if english else "第 ") + str(page) +
+                 ("" if english else " 頁") + "｜" + quote[:110]) if quote else (
+                 "Source pending" if english else "待補來源引文")
+        rows.append([label, str(getattr(product, field, "") or "—"), trace])
+    _report_table(doc,
+                  ["Field", "Recorded value", "Source quotation"] if english
+                  else ["規格項目", "登錄內容", "來源引文"],
+                  rows)
+
+
+def _format_report(doc: Document) -> None:
+    section = doc.sections[0]
+    section.page_width, section.page_height = Cm(21), Cm(29.7)
+    section.top_margin, section.bottom_margin = Cm(1.85), Cm(1.85)
+    section.left_margin, section.right_margin = Cm(1.9), Cm(1.9)
+    normal = doc.styles["Normal"]
+    normal.font.name = "Noto Sans CJK TC"
+    normal.font.size = Pt(9.5)
+    normal.paragraph_format.space_after = Pt(4)
+    normal.element.get_or_add_rPr().rFonts.set(qn("w:eastAsia"), "Noto Sans CJK TC")
+    for name in ("Heading 1", "Heading 2"):
+        style = doc.styles[name]
+        style.font.name = "Noto Sans CJK TC"
+        style.font.color.rgb = RGBColor(0, 0, 0)
+        style.font.size = Pt(12 if name == "Heading 1" else 10)
+
+
 def _styled_doc(title:str,product,context:dict,recipient:str)->Document:
     w=normalize_workspace(context.get("workflow"))
     doc=Document()
+    _format_report(doc)
     doc.add_heading(title,0)
     doc.add_paragraph("文件用途："+recipient)
     doc.add_paragraph("編製日期："+date.today().isoformat())
@@ -190,20 +306,21 @@ def _styled_doc(title:str,product,context:dict,recipient:str)->Document:
 
 
 def _append_bom(doc:Document,context:dict):
-    w=normalize_workspace(context.get("workflow"))
-    doc.add_heading("包裝組件及材料明細（BOM）",1)
-    if not w["components"]:
-        doc.add_paragraph("[待補] 尚未建立 BOM，不能核算各材料重量。")
-    else:
-        t=doc.add_table(rows=1,cols=5)
-        t.style="Light Shading Accent 1"
-        for cell,title in zip(t.rows[0].cells,["組件","材質","重量 g／件","供應商","狀態"]):
-            cell.text=title
-        for c in w["components"]:
-            cells=t.add_row().cells
-            for cell,val in zip(cells,[c.get("name",""),c.get("material",""),
-                  str(c.get("weight_g","")),c.get("supplier",""),component_status(c)]):
-                cell.text=str(val)[:100]
+    w = normalize_workspace(context.get("workflow"))
+    doc.add_heading("包裝組件及材料明細（BOM）", 1)
+    rows = []
+    for component in w["components"]:
+        rows.append([
+            str(component.get("name") or "—"),
+            str(component.get("material") or "—"),
+            str(component.get("weight_g") or "—"),
+            str(component.get("supplier") or "—"),
+            str(component.get("batch") or "—"),
+            component_status(component),
+        ])
+    _report_table(doc, ["組件", "材質", "重量 g／件", "供應商", "批次", "資料狀態"],
+                  rows or [["待補", "—", "—", "—", "—", "尚未建立 BOM"]])
+
 
 
 def _doc_bytes(doc:Document)->bytes:
@@ -213,110 +330,74 @@ def _doc_bytes(doc:Document)->bytes:
 
 
 def internal_review(product,context:dict)->bytes:
-    w=normalize_workspace(context.get("workflow"))
-    status=readiness(product,context)
-    doc=_styled_doc("PackProof｜內部包裝法遵預審與補件工作底稿",product,context,"品保／法遵／出口業務內部使用")
-    doc.add_heading("案件狀態："+status["state"],1)
-    _append_bom(doc,context)
-    doc.add_heading("逐項法規／證據清單",1)
+    status = readiness(product, context)
+    doc = _styled_doc("PackProof｜內部包裝法遵預審與補件工作底稿",
+                      product, context, "品保／法遵／出口業務")
+    doc.add_heading("案件狀態：" + status["state"], 1)
+    doc.add_heading("產品規格與可追溯來源", 1)
+    _product_specs(doc, product)
+    _append_bom(doc, context)
+    doc.add_heading("逐項法規／證據查核矩陣", 1)
+    entries = []
     for item in status["items"]:
-        doc.add_heading(item["code"]+"｜"+item["subject"],2)
-        doc.add_paragraph("狀態："+item["status"])
-        if item["law"]:doc.add_paragraph("法規參考："+item["law"])
-        if item["legal_url"]:doc.add_paragraph("官方來源："+item["legal_url"])
-        doc.add_paragraph("待辦："+item["action"])
-    doc.add_heading("補件及責任追蹤",1)
-    if not w["tasks"]:doc.add_paragraph("未建立待辦紀錄。")
-    for task in w["tasks"]:
-        doc.add_paragraph("・"+str(task.get("title",""))+"｜"+str(task.get("owner","未指派"))+
-            "｜"+str(task.get("due_date","未設期限"))+"｜"+str(task.get("status","待處理")))
-    doc.add_paragraph("本底稿僅供內部檢查；法律適用性、條文時點及證據完整性均需人工覆核。")
+        linked = "、".join(str(v) for v in item.get("evidence", [])) or "待核對"
+        legal = str(item.get("law") or "待確認")
+        if item.get("legal_url"):
+            legal += "\\n" + str(item["legal_url"])
+        entries.append([
+            str(item.get("code") or "—") + "｜" + str(item.get("subject") or "—"),
+            legal + "\\n證據：" + linked,
+            str(item.get("status") or "—"),
+            str(item.get("action") or "—"),
+        ])
+    _report_table(doc, ["查核項目", "適用依據／證據", "目前狀態", "後續處理"], entries)
+    _evidence_register(doc, context)
+    _task_register(doc, context)
     return _doc_bytes(doc)
+
 
 
 def customer_packet(product,context:dict)->bytes:
-    w=normalize_workspace(context.get("workflow"))
-    doc=_styled_doc("PackProof｜出口客戶包裝技術資料包",product,context,"客戶採購／品保審閱，非官方合規證明")
-    doc.add_heading("產品規格（供客戶核對）",1)
-    for field,label in (("material","主體材料"),("weight","標示單件重量"),
-                        ("dimensions","尺寸"),("capacity","容量"),
-                        ("packing","包裝數量"),("properties","性能／商業宣稱")):
-        val=str(getattr(product,field,"") or "[待確認]")
-        citation=getattr(product,"fields",{}).get(field)
-        status=("供應商文件引文，產品關聯待人工核對" if citation and getattr(citation,"quote","")
-                else "尚無直接文件引文，需補證")
-        doc.add_paragraph(label+"："+val+"｜"+status)
-    _append_bom(doc,context)
-    doc.add_heading("隨附證據索引（本文件不包含檢驗報告原檔）",1)
-    evidence=w["evidence"]
-    if not evidence:doc.add_paragraph("[待補] 尚無已登記的檢驗報告或供應商聲明。")
-    for item in evidence:
-        doc.add_paragraph(str(item.get("type","其他"))+"｜"+str(item.get("document","未填"))+
-                          "｜"+str(item.get("status","待確認"))+
-                          "｜覆核："+str(item.get("reviewer","未覆核")))
-    doc.add_heading("客戶需確認的交易條件",1)
-    doc.add_paragraph("供貨及責任主體、食品接觸用途、上市日期、標示與語言要求，"
-                      "應由雙方依契約及實際市場核對。")
-    doc.add_paragraph("本資料包彙整供應鏈規格、文件索引與人工查核狀態。"
-                      "正式聲明與政府申報憑證由責任單位另行提供。")
+    doc = _styled_doc("PackProof｜出口客戶包裝技術資料包", product, context,
+                      "客戶採購／品保")
+    doc.add_heading("產品規格與文件來源", 1)
+    _product_specs(doc, product)
+    _append_bom(doc, context)
+    _evidence_register(doc, context)
+    _task_register(doc, context)
     return _doc_bytes(doc)
-
 
 
 
 def customer_packet_en(product,context:dict)->bytes:
-    """English evidence index for importers' technical review; not a signed DoC."""
-    w=normalize_workspace(context.get("workflow"))
-    doc=Document()
-    doc.add_heading("PackProof | Packaging Technical Information Packet",0)
-    doc.add_paragraph("Recipient: Importer / Customer Quality Assurance")
-    doc.add_paragraph("Document status: pre-signature review; unsigned.")
-    doc.add_paragraph("Prepared: "+date.today().isoformat())
-    doc.add_paragraph("Product code: "+str(product.sku))
-    doc.add_paragraph("Product description (supplier wording): "+str(product.name))
-    doc.add_paragraph("Destination: "+MARKETS.get(context.get("market"),"Other market"))
-    doc.add_paragraph("Member state / province: "+
-                      str(context.get("eu_state") or context.get("subregion") or "[TO BE VERIFIED]"))
-    doc.add_paragraph("Declared manufacturer: "+(w["manufacturer"] or "[TO BE CONFIRMED]"))
-    doc.add_paragraph("Manufacturer address: "+(w["manufacturer_address"] or "[TO BE CONFIRMED]"))
-    doc.add_paragraph("Importer: "+(w["importer"] or "[TO BE CONFIRMED]"))
-    doc.add_paragraph("Customer: "+(w["customer"] or "[TO BE CONFIRMED]"))
-    doc.add_paragraph("Operator role: "+(context.get("actor") or "[TO BE VERIFIED]"))
-    doc.add_paragraph("Supply / market date: "+(context.get("market_date") or "[TO BE VERIFIED]"))
-    doc.add_paragraph("Intended use: "+(context.get("intended_use") or
-                                        product.intended_use or "[TO BE VERIFIED]"))
-    doc.add_heading("Product specification as reported by the supplier",1)
-    for field,label in (("material","Material"),("weight","Unit weight"),
-                        ("dimensions","Dimensions"),("capacity","Capacity"),
-                        ("packing","Pack size"),("properties","Performance claim")):
-        val=str(getattr(product,field,"") or "[NOT PROVIDED]")
-        cited=getattr(product,"fields",{}).get(field)
-        status=("Supplier source quote is recorded; verify SKU/version association"
-                if cited and getattr(cited,"quote","")
-                else "No directly traceable quote; evidence required")
-        doc.add_paragraph(label+": "+val+" | "+status)
-    doc.add_heading("Packaging component BOM",1)
-    if not w["components"]:
-        doc.add_paragraph("[MISSING] Component-level material/weight details.")
-    else:
-        for c in w["components"]:
-            doc.add_paragraph(str(c.get("name",""))+": "+str(c.get("material",""))+
-                ", "+str(c.get("weight_g",""))+" g per unit; supplier: "+
-                str(c.get("supplier","Not recorded")))
-    doc.add_heading("Document register (supporting PDFs not included)",1)
-    if not w["evidence"]:
-        doc.add_paragraph("[MISSING] No supporting test/declaration documents registered.")
-    for item in w["evidence"]:
-        doc.add_paragraph(str(item.get("type","Evidence"))+" | "+
-            str(item.get("document","No document ID"))+" | "+
-            str(item.get("status","Review pending"))+" | Reviewer: "+
-            str(item.get("reviewer","Not recorded")))
-    doc.add_heading("Review status and document handover",1)
-    doc.add_paragraph(
-        "This packet summarizes supplier specifications, supporting-document "
-        "references, and current review status. Manufacturer sign-off, applicable food-contact "
-        "tests, and destination-market EPR records are tracked as separate deliverables.")
+    w = normalize_workspace(context.get("workflow"))
+    doc = Document()
+    _format_report(doc)
+    doc.add_heading("PackProof | Packaging Technical Information Packet", 0)
+    _report_table(doc, ["Field", "Recorded case value"], [
+        ["Prepared", date.today().isoformat()],
+        ["Product / SKU", str(product.name) + " / " + str(product.sku)],
+        ["Destination", MARKETS.get(context.get("market"), "Other")],
+        ["Member state", str(context.get("eu_state") or context.get("subregion") or "—")],
+        ["Manufacturer / address", w["manufacturer"] + " / " + w["manufacturer_address"]],
+        ["Importer / customer", w["importer"] + " / " + w["customer"]],
+        ["Market date", str(context.get("market_date") or "—")],
+        ["Intended use", str(context.get("intended_use") or getattr(product, "intended_use", "") or "—")],
+    ])
+    doc.add_heading("Product specification and source excerpts", 1)
+    _product_specs(doc, product, english=True)
+    doc.add_heading("Packaging components (BOM)", 1)
+    _report_table(doc,
+                  ["Component", "Material", "Weight g", "Supplier", "Batch"],
+                  [[str(c.get("name") or "—"), str(c.get("material") or "—"),
+                    str(c.get("weight_g") or "—"), str(c.get("supplier") or "—"),
+                    str(c.get("batch") or "—")] for c in w["components"]]
+                  or [["Pending", "—", "—", "—", "—"]])
+    _evidence_register(doc, context, english=True)
+    _task_register(doc, context, english=True)
     return _doc_bytes(doc)
+
+
 
 def signature_readiness(product,context:dict)->bytes:
     status=readiness(product,context)
