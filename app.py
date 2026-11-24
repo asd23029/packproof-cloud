@@ -296,7 +296,7 @@ if active == '匯入文件':
     files = st.file_uploader('選擇文件',
                              type=['pdf','docx','xlsx','csv','txt','png','jpg','jpeg'],
                              accept_multiple_files=True)
-    use_ocr = st.checkbox('掃描 PDF 啟用 OCR（逐頁辨識，可能較久）', value=False, key='cloud_upload_ocr')
+    use_ocr = st.checkbox('掃描 PDF 自動補做 OCR（逐頁辨識，可能較久）', value=ocr_ready(), key='cloud_upload_ocr', help='網站優先讀取 PDF 文字層；僅在圖片型頁面文字不足時啟動 OCR。')
     if not ocr_ready():
         st.warning('掃描文字 OCR 尚未準備完成；仍可辨識具有文字層的 PDF、Word、Excel 或 CSV。')
     if st.button('匯入並分析',type='primary',disabled=not files):
@@ -571,6 +571,13 @@ if active == '產生文件':
             st.write(f'目前目的市場：**{MARKETS[market]}**')
             st.caption('待確認資料以紅字標記，請依案件狀態選取需要的文件。')
             st.caption('更改市場請先到「法規預審」選擇目的國並儲存。')
+            extracted = sum(bool(getattr(p, field, '')) for field in
+                            ('material','dimensions','weight','capacity','packing','intended_use'))
+            if extracted <= 1:
+                st.warning('這筆 SKU 的來源規格僅成功擷取 ' + str(extracted) +
+                           ' 項。匯出文件的缺漏欄位會標示待補。請先到「商品覆核」檢視原始文字與欄位引文；'
+                           '掃描型 PDF 可回到「匯入文件」啟用 OCR 重新分析。')
+
             blockers=export_blockers(case_analyses,base_analysis.products[chosen_idx])
             if blockers:
                 st.error('來源存在尚未處理的重大證據問題，請先到商品覆核確認。')
