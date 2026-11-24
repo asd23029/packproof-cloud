@@ -47,6 +47,7 @@ def test_annex_vii_uses_actual_bom_and_evidence_instead_of_static_missing():
     assert "1 test/declaration-related evidence" in en
     assert "migration.pdf" in en
     assert "型錄未載明" not in zh
+    assert "附錄 A" not in zh and "附錄 B" not in zh
 
 
 def test_empty_register_does_not_claim_original_document_lacks_data():
