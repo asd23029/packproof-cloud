@@ -562,6 +562,41 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
         declared = str(context.get('declaration_reference') or '').strip()
         s['four_body'] = '符合性聲明編號：' + (declared or '[尚未編配]') + '。'
 
+    # Annex VII point 2 expressly requires a nonconformity risk assessment.
+    # Record the most material *evidence gaps* without expanding into a
+    # full internal checklist or implying that an unregistered document is absent.
+    risk_gaps = []
+    if not str(getattr(product, 'material', '') or '').strip():
+        risk_gaps.append('material identification')
+    if not components:
+        risk_gaps.append('component specification and weight evidence')
+    if not known_date:
+        risk_gaps.append('applicability date')
+    if not tests:
+        risk_gaps.append('applicable test-report evidence')
+    if lang == 'en':
+        s['two_content'] = (
+            'Applicable requirements and non-conformity risk review: '
+            + ('case evidence gaps include ' + ', '.join(risk_gaps[:3]) + '. '
+               if risk_gaps else 'key product identification and evidence fields are registered. ')
+            + 'Risk evaluation is based on the selected packaging type and relevant '
+              'requirements under Articles 5–12, with supporting documents in points (a)–(f).'
+        )
+    else:
+        risk_names = {
+            'material identification': '材料識別',
+            'component specification and weight evidence': '組件規格與重量證據',
+            'applicability date': '適用日期',
+            'applicable test-report evidence': '適用檢測報告證據',
+        }
+        s['two_content'] = (
+            '適用要求與不符合風險評估：'
+            + ('案件資料尚需核對' + '、'.join(risk_names[x] for x in risk_gaps[:3]) + '。'
+               if risk_gaps else '產品識別與主要證據欄位已登錄。')
+            + '依實際包裝類型與第 5 至 12 條適用要求進行風險判定，'
+              '相關設計、材料及測試證據分列於本節 (a) 至 (f)。'
+        )
+
     # Surface recorded deal context instead of leaving already-entered values
     # as entirely unknown. These are USER-DECLARED until corroborated.
     maker=str(workspace.get('manufacturer','') or '').strip()
