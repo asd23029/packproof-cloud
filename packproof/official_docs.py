@@ -475,6 +475,12 @@ def _append_annex_vii_evidence(doc, language, product, analysis, context):
             str(c.get("supplier") or "—") + " / " + str(c.get("batch") or "—"),
             str(c.get("design_assessment") or c.get("recycled_evidence") or "—")]
            for c in components] or [["待補" if zh else "Pending", "—", "—", "—", "—"]])
+    for c in components:
+        add_text(doc,
+                 ("組件來源索引：" if zh else "Component reference: ") +
+                 str(c.get("name") or "—") + " | " + str(c.get("supplier") or "—") +
+                 " | " + str(c.get("design_assessment") or "—") +
+                 " | " + str(c.get("recycled_evidence") or "—"), language)
 
     heading("附錄 B｜供應商文件與檢測證據索引"
             if zh else "Appendix B | Supplier and laboratory evidence register")
@@ -488,6 +494,12 @@ def _append_annex_vii_evidence(doc, language, product, analysis, context):
             str(ev.get("status") or "—") + " / " + str(ev.get("reviewer") or "—")]
            for ev in evidence] or [["待補" if zh else "Pending", "—", "—", "—", "—"]])
     for ev in evidence:
+        add_text(doc,
+                 ("證據來源索引：" if zh else "Evidence reference: ") +
+                 str(ev.get("document") or "—") + " | " +
+                 str(ev.get("report_id") or "—") + " | " +
+                 str(ev.get("sku") or "—") + " | " +
+                 str(ev.get("batch") or "—"), language)
         digest = str(ev.get("source_sha") or "").strip()
         if digest:
             add_text(doc, ("證據來源 SHA-256：" if zh else "Evidence source SHA-256: ")
