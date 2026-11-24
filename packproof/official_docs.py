@@ -405,6 +405,17 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
         str(e.get('report_id') or e.get('document') or '').strip()
         for e in tests if (e.get('report_id') or e.get('document'))
     ]
+    # A supporting document with an unclassified type is still a recorded
+    # source. Keep its identifier visible without calling it a passed test.
+    other_evidence = [
+        e for e in evidence_items
+        if e not in tests and (e.get('document') or e.get('report_id'))
+    ]
+    other_refs = [
+        str(e.get('report_id') or e.get('document')).strip()
+        for e in other_evidence
+    ]
+
     recorded_standards = [
         str(item.get('reference') if isinstance(item, dict) else item).strip()
         for item in (context.get('applied_standards') or [])
@@ -429,16 +440,18 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
             f'Supplier specification records material {en_mat}, dimensions {en_dim}, '
             f'and weight {en_weight}. '
             + (f'{len(components)} component BOM row(s) are registered in the case workspace; '
-               'see Appendix A for materials, weights, suppliers and batches. '
+               'materials, weights, suppliers and batches are listed in section 2(b). '
                if components else
                'No component BOM rows are registered in the case workspace. ')
-            + 'Manufacturing drawings and detailed material specifications are '
-              'listed individually when registered as supporting evidence.'
+            + 'Relevant supplier source references: ' +
+              ('; '.join(other_refs[:8]) if other_refs else 'not yet recorded in the case')
+              + '.'
+
         )
         s['c_body'] = (
             f'Supplier-declared use: {en_use}; declared properties: {en_claims}. '
             + ('Recorded packaging supply scenario: ' + usage + '. ' if usage else '')
-            + 'Test methods and operating limits: see recorded documents in Appendix B.'
+            + 'Test methods and operating limits: see recorded documents in section 2(f).'
         )
         s['d_items'][0] = (
             '(i) Standards referenced by the case: ' + '; '.join(recorded_standards[:15])
@@ -453,12 +466,14 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
             s['f_body'] = (
                 f'{len(tests)} test/declaration-related evidence entry/entries recorded: ' +
                 ('; '.join(test_names[:15]) or 'identifiers pending') + '. '
-                'Each entry has its recorded review status and product/batch link in Appendix B; '
+                'Each entry has its recorded review status and product/batch link in section 2(f); '
                 'test conclusions are not independently verified by this summary.')
         else:
             s['f_body'] = (
-                'No test/declaration reports were provided in the current case evidence register. '
-                'Review the source documents and add the relevant reports to the evidence register.')
+                'No test/declaration entries are registered under section 2(f). '
+                + ('Other case references: ' + '; '.join(other_refs[:8]) + '; '
+                   if other_refs else '') +
+                'Verify whether any of the source documents constitute an applicable test report.')
     else:
         s['one_content'] = (
             '依附件 VII 模組 A 整理內部生產管制資料。產品料號：' + sku +
@@ -470,9 +485,10 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
             '；交易角色：' + (known_actor or '[待確認]') + '。')
         s['b_body'] = (
             f'供應商文件記錄材質 {mat}、尺寸 {dim}、重量 {weight}。'
-            + (f'案件工作台已登錄 {len(components)} 筆包裝 BOM，組件材質、重量、供應商及批次見附錄 A。'
+            + (f'案件工作台已登錄 {len(components)} 筆包裝 BOM，組件材質、重量、供應商及批次見本節明細。'
                if components else '案件工作台尚未登錄包裝 BOM，可由供應商文件或人工覆核補入。')
-            + '製造圖面及細部材料規格依已登錄的證據索引逐項呈現。')
+            + '相關供應商來源文件：' +
+              ('、'.join(other_refs[:8]) if other_refs else '案件尚未登錄') + '。')
         s['c_body'] = (
             f'供應商記載用途：{use}；特性／宣稱：{claims}。'
             + ('工作台登錄的實際供貨情境：' + usage + '。' if usage else '')
@@ -488,11 +504,12 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
             s['f_body'] = (
                 f'案件已登錄 {len(tests)} 筆與檢測／聲明有關的證據：' +
                 ('、'.join(test_names[:15]) or '報告編號待補') +
-                '。對應 SKU、批次、有效日期及覆核狀態見附錄 B。')
+                '。對應 SKU、批次、有效日期及覆核狀態見本節報告索引。')
         else:
             s['f_body'] = (
-                '目前案件工作台尚未登錄檢測／聲明類證據，'
-                '請核對已上傳原件並將相關文件加入證據索引。')
+                '本案件尚未登錄適用的檢測／聲明報告。' +
+                ('其他來源文件：' + '、'.join(other_refs[:8]) + '；' if other_refs else '') +
+                '依產品用途核對相關試驗及正式報告。')
 
     # Keep the assessment and manufacturing sections consistent with the evidence
     # register, rather than inheriting demo-specific missing-document statements.
@@ -513,7 +530,7 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
             'Recorded manufacturer: ' + (str(workspace.get('manufacturer') or '').strip()
             or '[TO BE CONFIRMED]') + '. ' +
             (str(len(process_records)) +
-             ' manufacturing/traceability evidence record(s) are listed in Appendix B.'
+             ' manufacturing/traceability evidence record(s) are listed in section 2(f).'
              if process_records else
              'No manufacturing/traceability evidence is registered in this case.')
         )
@@ -523,14 +540,14 @@ def _strings_for_product(lang, product=None, analysis=None, source_hash='', cont
         s['e_body'] = (
             '第 6、10、11 條評估資料：' +
             (f'案件已登錄 {len(design_records)} 筆回收性／設計評估證據，'
-             '文件編號、覆核狀態及 SKU 關聯見附錄 B。' if design_records else
+             '文件編號、覆核狀態及 SKU 關聯見本節報告索引。' if design_records else
              '案件工作台尚未登錄回收性／設計評估資料。')
             + '依產品包裝類型及適用時點進行條款對照。'
         )
         s['three_body'] = (
             '案件登錄的製造商：' +
             (str(workspace.get('manufacturer') or '').strip() or '[待確認]') + '。' +
-            (f'製程／追溯類證據已登錄 {len(process_records)} 筆，見附錄 B。'
+            (f'製程／追溯類證據已登錄 {len(process_records)} 筆，見本節報告索引。'
              if process_records else '案件工作台尚未登錄製程／追溯類證據。')
         )
         declared = str(context.get('declaration_reference') or '').strip()
