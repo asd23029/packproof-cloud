@@ -343,7 +343,7 @@ def internal_review(product,context:dict)->bytes:
         linked = "、".join(str(v) for v in item.get("evidence", [])) or "待核對"
         legal = str(item.get("law") or "待確認")
         if item.get("legal_url"):
-            legal += "\\n" + str(item["legal_url"])
+            legal += "\n" + str(item["legal_url"])
         entries.append([
             str(item.get("code") or "—") + "｜" + str(item.get("subject") or "—"),
             legal + "\\n證據：" + linked,
