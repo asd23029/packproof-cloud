@@ -9,6 +9,7 @@ from .declaration_studio import LANGUAGES, OFFICIAL_PPWR, inspect_case, multilin
 from .ppwr_official_models import language_check
 from .case_workflow import normalize_workspace
 from .file_safety import safe_download_stem
+from .review_gate import case_fingerprint, confirm_case, review_status
 
 
 STEPS = ("① 確認產品與製造商", "② 核對資料與證據", "③ 選語言並產出")
@@ -203,6 +204,33 @@ def render_declaration_studio(store, sha: str, product, analysis) -> None:
                           for r in review["linked_evidence"]], hide_index=True,
                          width="stretch")
         st.link_button("查閱 PPWR Annex VIII 官方條文", OFFICIAL_PPWR)
+        review_state = review_status(product, analysis, ctx)
+        if review_state["valid"]:
+            st.success("資料覆核有效｜" + review_state["reviewer"] +
+                       "｜" + review_state["confirmed_at"])
+        else:
+            st.warning(review_state["message"])
+        with st.form(prefix + "_evidence_signoff"):
+            reviewer_name = st.text_input("覆核人員名稱／代碼（必填）")
+            checked_sources = st.checkbox(
+                "我已核對選定 SKU、原始文件、BOM、證據來源及尚待補件項目")
+            checked_date = st.checkbox(
+                "我已核對出口目的國、供貨日期與適用法規時點；未核實資料仍保留待確認")
+            st.caption("此確認只記錄人工資料核對，不代表產品已通過歐盟法規符合性評估。")
+            review_submitted = st.form_submit_button("儲存本版本人工覆核")
+        if review_submitted:
+            try:
+                confirmation = confirm_case(product, analysis, ctx, reviewer_name,
+                                            checked_sources, checked_date)
+                saved = {**ctx, "human_review": confirmation}
+                store.save_context(sha, product, saved)
+                store._activity(sha, product.sku, "HUMAN_EVIDENCE_REVIEW", {
+                    "fingerprint": confirmation["fingerprint"],
+                    "reviewer": confirmation["reviewer"]})
+                st.success("人工覆核已儲存。")
+                st.rerun()
+            except (ValueError, RuntimeError, OSError) as exc:
+                st.error(str(exc))
         col1, col2 = st.columns(2)
         with col1:
             if st.button("返回修改製造商資料", width="stretch", key=prefix + "_back"):
@@ -210,11 +238,16 @@ def render_declaration_studio(store, sha: str, product, analysis) -> None:
                 st.rerun()
         with col2:
             if st.button("確認核對結果，選擇文件語言", type="primary",
+                         disabled=not review_state["valid"],
                          width="stretch", key=prefix + "_next"):
                 st.session_state[step_key] = STEPS[2]
                 st.rerun()
         return
 
+    current_review = review_status(product, analysis, ctx)
+    if not current_review["valid"]:
+        st.warning(current_review["message"] + "。請返回第②步完成資料核對。")
+        return
     languages = st.multiselect(
         "文件語言", options=list(LANGUAGES),
         default=["zh", "en"], format_func=lambda lang: LANGUAGES[lang],
