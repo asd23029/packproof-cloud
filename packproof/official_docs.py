@@ -782,7 +782,11 @@ def create_document(language: str, product=None, analysis=None, context=None,
         # Source metadata is already placed in the preparation-status section.
     output = BytesIO()
     doc.save(output)
-    return output.getvalue()
+    content = output.getvalue()
+    if part in ('vii', 'both'):
+        from .document_templates import validate_annex_vii_skeleton
+        validate_annex_vii_skeleton(content, language)
+    return content
 
 
 def two_language_documents(product=None, analysis=None, context=None) -> tuple[bytes, bytes]:
