@@ -476,6 +476,99 @@ class CloudLegalIndex:
             for row in rows
         ]
 
+    def vectorize_source(self, source_sha: str, api_key: str) -> dict:
+        """Embed a user-selected, already uploaded official EU legal PDF.
+
+        Never call without an explicit on-screen click and consent. The user
+        controls the OpenAI API key and pays their chosen provider, if any.
+        """
+        from .legal_rag import embed_texts, vector_literal
+        if hasattr(self.api, "data"):
+            raise ValueError("訪客暫存模式不支援雲端向量索引，請登入後使用。")
+        if not re.fullmatch(r"[0-9a-f]{64}", source_sha):
+            raise ValueError("無效的法規文件識別碼。")
+        source = next((row for row in self.sources()
+                       if row["sha"] == source_sha and row["market"] == "EU"), None)
+        if source is None:
+            raise ValueError("只能建立本人已匯入的 EU 官方法規文件索引。")
+        rows = self.api.rows("pp_legal_fragments", {
+            "user_id": "eq." + self.uid,
+            "source_sha": "eq." + source_sha,
+            "select": "page,chunk_index,section,content",
+            "order": "page.asc,chunk_index.asc",
+            "limit": "601",
+        })
+        if not rows:
+            raise ValueError("這份法規尚無可搜尋的文字段落。")
+        if len(rows) > 600:
+            raise ValueError("單次上限為 600 段，請先拆分 PDF 再建立語意索引。")
+        indexed = 0
+        for start in range(0, len(rows), 25):
+            batch = rows[start:start + 25]
+            vectors = embed_texts([str(item["content"])[:5000]
+                                   for item in batch], api_key)
+            update = [
+                {"user_id": self.uid, "source_sha": source_sha,
+                 "page": item["page"], "chunk_index": item["chunk_index"],
+                 "section": item["section"], "content": item["content"],
+                 "embedding": vector_literal(vector)}
+                for item, vector in zip(batch, vectors)
+            ]
+            self.api.upsert("pp_legal_fragments", update,
+                            "user_id,source_sha,page,chunk_index")
+            indexed += len(update)
+        return {"sha": source_sha, "indexed": indexed,
+                "model": "text-embedding-3-small",
+                "source_revision": source.get("revision", "")}
+
+    def semantic_search(self, query: str, api_key: str,
+                        limit: int = 8, source_sha: str | None = None) -> list[dict]:
+        """Semantic lookup supplements rules and lexical lookup, never certifies."""
+        from .legal_rag import embed_texts, vector_literal
+        if hasattr(self.api, "data"):
+            return []
+        legal_sources = [s for s in self.sources() if s["market"] == "EU"]
+        allowed = {s["sha"]: s for s in legal_sources}
+        if source_sha and source_sha not in allowed:
+            raise ValueError("法規索引來源不屬於目前使用者或不是 EU 官方來源。")
+        if not legal_sources:
+            return []
+        available = self.api.rows("pp_legal_fragments", {
+            "user_id": "eq." + self.uid,
+            "source_sha": ("eq." + source_sha) if source_sha else
+                          "in.(" + ",".join(allowed) + ")",
+            "embedding": "not.is.null",
+            "select": "source_sha", "limit": "1"
+        })
+        if not available:
+            return []
+        search_embedding = vector_literal(embed_texts([query.strip()[:1500]], api_key)[0])
+        result = self.api.request(
+            "POST", "/rest/v1/rpc/pp_search_legal_vectors",
+            json_body={"in_query_embedding": search_embedding,
+                       "in_limit": max(1, min(limit, 12)),
+                       "in_source_sha": source_sha},
+            headers={"Content-Type": "application/json"})
+        if not isinstance(result, list):
+            return []
+        return [
+            {"sha": hit["source_sha"], "page": hit["page"],
+             "section": hit["section"], "quote": str(hit["content"])[:600],
+             "url": allowed[hit["source_sha"]]["url"],
+             "revision": allowed[hit["source_sha"]]["revision"],
+             "similarity": hit.get("similarity")}
+            for hit in result if hit.get("source_sha") in allowed
+        ]
+
+    def hybrid_search(self, query: str, api_key: str | None = None,
+                      limit: int = 8, market: str = "EU") -> list[dict]:
+        from .legal_rag import hybrid_merge
+        lexical = self.search(query, limit=max(limit, 8), market=market)
+        if market != "EU" or not api_key:
+            return lexical[:limit]
+        semantic = self.semantic_search(query, api_key, limit=max(limit, 8))
+        return hybrid_merge(lexical, semantic, limit)
+
     def search(self, query: str, limit: int = 8, market: str | None = None) -> list[dict]:
         tokens = re.findall(r'[^\W_]{2,}', query, re.UNICODE)
         if not tokens:

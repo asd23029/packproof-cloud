@@ -9,7 +9,8 @@ from .audit_assistant import (
     supplier_request, audit_memo_docx)
 from .ai_providers import generate_json
 from .ai_settings import provider_controls
-from .cloud_backend import CloudError
+from .cloud_backend import CloudError, CloudLegalIndex
+from .legal_rag import safe_legal_hits
 from .file_safety import safe_download_stem
 from .legal import CaseContext, evaluate
 from .markets import MARKETS, evaluate_market
@@ -79,16 +80,30 @@ def render_audit_ui(store, source_sha, analysis, case_analyses, product, setting
     question=st.text_input('想釐清的稽核問題（可留空）',
          placeholder='例如：同一產品的材質是否衝突？還需補哪些測試文件？',
          key='audit_question')
-    request_fp=sha256((case_fp+'\0'+question.strip()+'\0'+provider+'\0'+model).encode()).hexdigest()
+    law_index = CloudLegalIndex(store.api, store.user_id) if market == 'EU' else None
+    law_versions = law_index.sources() if law_index else []
+    version_digest = sha256(json.dumps(law_versions, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    request_fp=sha256((case_fp+'\0'+question.strip()+'\0'+provider+'\0'+model+'\0'+version_digest).encode()).hexdigest()
     consent=st.checkbox(
          '我同意將選中 SKU 的欄位、原文引句、BOM、已登錄證據摘要、缺失待辦、'
-         '目的市場、預審清單與已選文件的候選測試頁文字傳送至所選 AI 供應商。'
+         '目的市場、預審清單、已選文件的候選測試頁與已匯入官方法規檢索節錄傳送至所選 AI 供應商。'
          'AI 只接收這次選取的案件摘要與候選頁面文字；請先核對候選測試頁與 SKU 的關聯。',key='audit_consent')
     st.caption('每個帳號每日最多進行 10 次 AI 呼叫。')
     if st.button('開始 AI 案件稽核',type='primary',
                  disabled=not (api_key and consent),width='stretch'):
         try:
-            prompt=build_audit_prompt(case,question)
+            audit_payload = dict(case)
+            if law_index and law_versions:
+                search_query = question.strip() or 'Article 5 packaging requirements'
+                hits = law_index.hybrid_search(
+                    search_query,
+                    api_key=api_key if provider == 'openai' else None,
+                    market='EU', limit=5)
+                official_urls = {row['url'] for row in law_versions
+                                 if row.get('market') == 'EU'}
+                audit_payload['official_law_excerpts'] = safe_legal_hits(
+                    hits, official_urls, limit=5)
+            prompt=build_audit_prompt(audit_payload,question)
             with st.spinner('正在整理文件疑點與補件清單…'):
                 store.consume_ai_credit()
                 raw=generate_json(prompt,provider,api_key,model)

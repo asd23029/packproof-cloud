@@ -375,15 +375,64 @@ if active == '官方法規查詢':
                     st.caption('系統未自動下載比對官方原件；自訂國家僅儲存使用者提供的來源，法規真實性與適用性仍待人工確認。')
                 except (ValueError, RuntimeError, CloudError, OSError) as exc:
                     st.error(str(exc))
+    if uploaded_laws and law_market == "EU" and not guest_mode:
+        with st.expander('選用：建立私人 pgvector 語意索引'):
+            st.caption('只支援已上傳的 EU 官方法規 PDF；索引與原檔均維持帳號隔離。'
+                       '建立索引會將選定 PDF 的文字段落傳送至 OpenAI embeddings API，可能產生 API 費用。'
+                       '法規版本由上傳者登錄，系統不保證文件自動更新為最新版本。')
+            with st.form('law_vector_index'):
+                chosen_law = st.selectbox(
+                    '選擇已匯入的歐盟法規文件',
+                    [law['sha'] for law in uploaded_laws],
+                    format_func=lambda value: next(
+                        law['title'] + '｜' + law['revision']
+                        for law in uploaded_laws if law['sha'] == value))
+                embedding_key = st.text_input(
+                    '你的 OpenAI API 金鑰（只用於本次索引）', type='password')
+                vectors_consent = st.checkbox(
+                    '我同意將選取的歐盟法規 PDF 文字傳送至 OpenAI 建立向量索引')
+                start_index = st.form_submit_button('建立法規向量索引')
+            if start_index:
+                if not embedding_key.strip() or not vectors_consent:
+                    st.error('請提供 API 金鑰並確認本次法規文字傳送。')
+                else:
+                    try:
+                        with st.spinner('正在建立法規文字向量索引…'):
+                            done = idx.vectorize_source(chosen_law, embedding_key)
+                        st.success('建立完成：' + str(done['indexed']) +
+                                   ' 段法規文字。來源版本：' + done['source_revision'])
+                    except (ValueError, CloudError, RuntimeError) as exc:
+                        st.error(str(exc))
     if uploaded_laws:
         st.markdown('#### 搜尋已上傳的法規全文')
-        query = st.text_input('條號或關鍵字（目前選擇的市場）', key='law_query_' + law_market)
-        if query.strip():
-            for hit in idx.search(query, market=law_market):
-                st.write(f'**{hit["section"]}｜第 {hit["page"]} 頁**')
-                st.caption(hit['quote'])
-                if hit['url']:
-                    st.link_button('查看官方法規來源', hit['url'])
+        st.caption('法規檢索提供官方原文與版本線索；條文適用性由規則引擎和人工核對。')
+        with st.form('law_search_form_' + law_market):
+            query = st.text_input('條號、法規內容或查詢問題（目前市場）')
+            search_mode = st.radio(
+                '檢索方式', ['關鍵字', '語意＋關鍵字']
+                if law_market == 'EU' and not guest_mode else ['關鍵字'],
+                horizontal=True)
+            search_key = st.text_input('OpenAI API 金鑰（語意檢索用）',
+                                       type='password') if search_mode != '關鍵字' else ''
+            submitted_search = st.form_submit_button('搜尋法規')
+        if submitted_search:
+            try:
+                if not query.strip():
+                    raise ValueError('請輸入查詢內容。')
+                if search_mode != '關鍵字' and not search_key.strip():
+                    raise ValueError('語意檢索需要 OpenAI API 金鑰。')
+                found = idx.hybrid_search(query, api_key=search_key.strip()
+                                          if search_mode != '關鍵字' else None,
+                                          market=law_market, limit=8)
+                st.session_state['legal_hits_' + law_market] = found
+            except (ValueError, CloudError, RuntimeError) as exc:
+                st.error(str(exc))
+        for hit in st.session_state.get('legal_hits_' + law_market, []):
+            st.markdown('**' + str(hit['section']) + '｜第 ' + str(hit['page']) + ' 頁**')
+            st.caption('來源版次：' + str(hit.get('revision') or '待確認'))
+            st.write(str(hit.get('quote') or '')[:600])
+            if hit.get('url'):
+                st.link_button('查看官方法規來源', hit['url'])
     st.divider()
     st.button('下一步：操作紀錄',width='stretch',
               on_click=navigate,args=('操作紀錄',))
@@ -593,6 +642,14 @@ if active == '產生文件':
                     if market=='EU':
                         from packproof.official_docs import split_annex_documents
                         parts=split_annex_documents(report_product,analysis,context=context)
+                        from packproof.review_gate import review_status
+                        from packproof.document_templates import manifest
+                        review_state = review_status(p, analysis, context)
+                        if review_state["valid"]:
+                            st.success("案件資料覆核已記錄：" + review_state["reviewer"])
+                        else:
+                            st.warning("此版本尚未完成資料核對：" + review_state["message"] +
+                                       "。仍可下載未簽署草稿，正式簽署前應完成核對。")
                         st.markdown('#### Annex VII｜技術文件（獨立輸出）')
                         st.caption('包含設計、BOM、適用要求、檢測及證據缺口；此為製造商覆核用技術文件。')
                         st.download_button('下載 Annex VII 中文技術文件',parts['annex_vii_zh'],
@@ -618,6 +675,9 @@ if active == '產生文件':
                                                  ('AnnexVIII_UNSIGNED_zh','unsigned_doc_zh'),
                                                  ('AnnexVIII_UNSIGNED_en','unsigned_doc_en')]:
                                 z.writestr(f'{safe_download_stem(p.sku)}_{filename}.docx',parts[key])
+                            z.writestr('PackProof_document_manifest.json',
+                                       json.dumps(manifest('zh/en', review_state),
+                                                  ensure_ascii=False, indent=2).encode('utf-8'))
                         st.download_button('下載 Annex VII／VIII 中英文件 ZIP',package.getvalue(),
                             file_name=f'{safe_download_stem(p.sku)}_PPWR_documents.zip',mime='application/zip')
                     else:
