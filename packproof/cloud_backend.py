@@ -483,6 +483,8 @@ class CloudLegalIndex:
         controls the OpenAI API key and pays their chosen provider, if any.
         """
         from .legal_rag import embed_texts, vector_literal
+        if hasattr(self.api, "data"):
+            raise ValueError("訪客暫存模式不支援雲端向量索引，請登入後使用。")
         if not re.fullmatch(r"[0-9a-f]{64}", source_sha):
             raise ValueError("無效的法規文件識別碼。")
         source = next((row for row in self.sources()
@@ -523,6 +525,8 @@ class CloudLegalIndex:
                         limit: int = 8, source_sha: str | None = None) -> list[dict]:
         """Semantic lookup supplements rules and lexical lookup, never certifies."""
         from .legal_rag import embed_texts, vector_literal
+        if hasattr(self.api, "data"):
+            return []
         legal_sources = [s for s in self.sources() if s["market"] == "EU"]
         allowed = {s["sha"]: s for s in legal_sources}
         if source_sha and source_sha not in allowed:
