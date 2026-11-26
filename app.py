@@ -375,7 +375,7 @@ if active == '官方法規查詢':
                     st.caption('系統未自動下載比對官方原件；自訂國家僅儲存使用者提供的來源，法規真實性與適用性仍待人工確認。')
                 except (ValueError, RuntimeError, CloudError, OSError) as exc:
                     st.error(str(exc))
-    if uploaded_laws and law_market == "EU":
+    if uploaded_laws and law_market == "EU" and not guest_mode:
         with st.expander('選用：建立私人 pgvector 語意索引'):
             st.caption('只支援已上傳的 EU 官方法規 PDF；索引與原檔均維持帳號隔離。'
                        '建立索引會將選定 PDF 的文字段落傳送至 OpenAI embeddings API，可能產生 API 費用。'
@@ -409,8 +409,9 @@ if active == '官方法規查詢':
         with st.form('law_search_form_' + law_market):
             query = st.text_input('條號、法規內容或查詢問題（目前市場）')
             search_mode = st.radio(
-                '檢索方式', ['關鍵字', '語意＋關鍵字'] if law_market == 'EU'
-                else ['關鍵字'], horizontal=True)
+                '檢索方式', ['關鍵字', '語意＋關鍵字']
+                if law_market == 'EU' and not guest_mode else ['關鍵字'],
+                horizontal=True)
             search_key = st.text_input('OpenAI API 金鑰（語意檢索用）',
                                        type='password') if search_mode != '關鍵字' else ''
             submitted_search = st.form_submit_button('搜尋法規')
