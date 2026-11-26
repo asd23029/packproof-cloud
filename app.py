@@ -641,6 +641,14 @@ if active == '產生文件':
                     if market=='EU':
                         from packproof.official_docs import split_annex_documents
                         parts=split_annex_documents(report_product,analysis,context=context)
+                        from packproof.review_gate import review_status
+                        from packproof.document_templates import manifest
+                        review_state = review_status(p, analysis, context)
+                        if review_state["valid"]:
+                            st.success("案件資料覆核已記錄：" + review_state["reviewer"])
+                        else:
+                            st.warning("此版本尚未完成資料核對：" + review_state["message"] +
+                                       "。仍可下載未簽署草稿，正式簽署前應完成核對。")
                         st.markdown('#### Annex VII｜技術文件（獨立輸出）')
                         st.caption('包含設計、BOM、適用要求、檢測及證據缺口；此為製造商覆核用技術文件。')
                         st.download_button('下載 Annex VII 中文技術文件',parts['annex_vii_zh'],
@@ -666,6 +674,9 @@ if active == '產生文件':
                                                  ('AnnexVIII_UNSIGNED_zh','unsigned_doc_zh'),
                                                  ('AnnexVIII_UNSIGNED_en','unsigned_doc_en')]:
                                 z.writestr(f'{safe_download_stem(p.sku)}_{filename}.docx',parts[key])
+                            z.writestr('PackProof_document_manifest.json',
+                                       json.dumps(manifest('zh/en', review_state),
+                                                  ensure_ascii=False, indent=2).encode('utf-8'))
                         st.download_button('下載 Annex VII／VIII 中英文件 ZIP',package.getvalue(),
                             file_name=f'{safe_download_stem(p.sku)}_PPWR_documents.zip',mime='application/zip')
                     else:
