@@ -533,6 +533,15 @@ class CloudLegalIndex:
             raise ValueError("法規索引來源不屬於目前使用者或不是 EU 官方來源。")
         if not legal_sources:
             return []
+        available = self.api.rows("pp_legal_fragments", {
+            "user_id": "eq." + self.uid,
+            "source_sha": ("eq." + source_sha) if source_sha else
+                          "in.(" + ",".join(allowed) + ")",
+            "embedding": "not.is.null",
+            "select": "source_sha", "limit": "1"
+        })
+        if not available:
+            return []
         search_embedding = vector_literal(embed_texts([query.strip()[:1500]], api_key)[0])
         result = self.api.request(
             "POST", "/rest/v1/rpc/pp_search_legal_vectors",
