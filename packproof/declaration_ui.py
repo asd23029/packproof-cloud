@@ -30,6 +30,11 @@ def render_declaration_studio(store, sha: str, product, analysis) -> None:
 
     prefix = "user_docgo_" + sha[:16] + "_" + safe_download_stem(product.sku)
     step_key = prefix + "_step"
+    pending_step_key = prefix + "_pending_step"
+    pending_step = st.session_state.pop(pending_step_key, None)
+    if pending_step in STEPS:
+        # Apply navigation before the radio widget is instantiated in this run.
+        st.session_state[step_key] = pending_step
     step = st.radio("文件建立進度", STEPS, horizontal=True, key=step_key)
     workspace = normalize_workspace(ctx.get("workflow"))
     source_shas = {row["sha"] for row in store.list_sources()}
@@ -177,7 +182,7 @@ def render_declaration_studio(store, sha: str, product, analysis) -> None:
                 else:
                     ctx["notified_body"] = {"decision": "pending"}
                 store.save_context(sha, product, ctx)
-                st.session_state[step_key] = STEPS[1]
+                st.session_state[pending_step_key] = STEPS[1]
                 st.rerun()
             except (ValueError, RuntimeError, OSError) as exc:
                 st.error("資料儲存失敗：" + str(exc))
@@ -234,13 +239,13 @@ def render_declaration_studio(store, sha: str, product, analysis) -> None:
         col1, col2 = st.columns(2)
         with col1:
             if st.button("返回修改製造商資料", width="stretch", key=prefix + "_back"):
-                st.session_state[step_key] = STEPS[0]
+                st.session_state[pending_step_key] = STEPS[0]
                 st.rerun()
         with col2:
             if st.button("確認核對結果，選擇文件語言", type="primary",
                          disabled=not review_state["valid"],
                          width="stretch", key=prefix + "_next"):
-                st.session_state[step_key] = STEPS[2]
+                st.session_state[pending_step_key] = STEPS[2]
                 st.rerun()
         return
 
