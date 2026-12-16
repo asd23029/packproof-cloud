@@ -1,939 +1,540 @@
-"""PackProof Cloud: 私人文件、文字辨識與 PPWR 預審。"""
+"""PackFit 包剛好：嵌入 ERP 之出口包裝減量與 PPWR 合規預評決策系統。"""
 from __future__ import annotations
 
-from dataclasses import asdict
-from io import BytesIO
-import json
-from pathlib import Path
-import zipfile
+from copy import deepcopy
 import os
 import time
 
-import pymupdf
+import pandas as pd
 import streamlit as st
 
-from packproof.cloud_backend import (CloudCaseStore, CloudLegalIndex, CloudError,
-    sign_in,sign_up,refresh_login)
-from packproof.ai_providers import generate_json
-from packproof.ai_settings import provider_controls
-from packproof.file_safety import safe_download_stem, safe_download_filename
-from packproof.product_selector import choose_product
-from packproof.batch_export import batch_documents, MAX_BATCH_PRODUCTS
-from packproof.case_workspace_ui import render_workspace
-from packproof.case_workflow import (deliverables, internal_review, customer_packet,
-                                    signature_readiness, epr_workbook, supplier_request,
-                                    readiness, customer_packet_en)
-from packproof.offline_engine import analyze_upload, DocumentReadError
-from packproof.offline_ocr import ocr_ready
-from packproof.engineering_quality import (
-    validate_upload, verify_evidence, export_blockers,
-)
-from packproof.legal import CaseContext, evaluate
-from packproof.official_docs import two_language_documents
-from packproof.markets import MARKETS, OFFICIAL_LAWS, evaluate_market, market_documents
-from packproof.local_model import verify_fields, _parse_model_json, LocalModelError
+from packfit import demo, impact
+from packfit.cloud import (CloudError, CloudProjectStore, project_from_json, project_json,
+                           refresh_login, sign_in, sign_up)
+from packfit.domain import LAYER_FROM_LABEL, LAYER_LABELS, Carton, Component, Dims, Project, Scheme
+from packfit.erp_io import (ImportError_, customer_sheet, erp_writeback, export_workbook,
+                            import_workbook, template_workbook)
+from packfit.evaluate import Evaluation, evaluate
+from packfit.packing import OrderLine, choose_carton, design_custom_carton, empty_space_ratio, pack_mixed
+from packfit.regulation import MAX_EMPTY_SPACE_RATIO, MILESTONES, REGULATION
+from packfit.viz import packing_figure
 
-ROOT = Path(__file__).resolve().parent
-FIELDS = {
-    'name': '產品名稱', 'material': '材質／組成', 'dimensions': '尺寸',
-    'weight': '單件重量', 'capacity': '容量', 'packing': '供貨包裝',
-    'intended_use': '用途', 'properties': '特性／宣稱',
-}
-
-st.set_page_config(page_title='PackProof｜文件與法規預審', page_icon='📑',
+st.set_page_config(page_title='包剛好 PackFit｜包裝減量與 PPWR 合規預評', page_icon='📦',
                    layout='wide', initial_sidebar_state='expanded')
 st.markdown("""<style>
 html,body,[data-testid="stAppViewContainer"]{font-family:-apple-system,BlinkMacSystemFont,"Noto Sans CJK TC","Microsoft JhengHei",sans-serif;background:#fff;color:#1d1d1f}
-.block-container{max-width:1140px;padding-top:2.5rem;padding-bottom:4rem}
-[data-testid="stSidebar"]{background:#f5f5f7;border-right:1px solid #e8e8ed}
-[data-testid="stMetric"]{border:1px solid #eeeeef;border-radius:16px;padding:14px;background:#fafafa}
-[data-testid="stDataFrame"]{border:1px solid #e8e8ed;border-radius:12px;overflow:hidden}
-[data-testid="stVerticalBlockBorderWrapper"]{border-radius:16px!important}
-[data-testid="stButton"] button[kind="primary"],[data-testid="stFormSubmitButton"] button[kind="primary"],[data-testid="stDownloadButton"] button[kind="primary"]{background:#0071e3!important;border:1px solid #0071e3!important;color:white!important;font-weight:600!important;min-height:46px;border-radius:12px!important}
-[data-testid="stButton"] button[kind="primary"]:hover,[data-testid="stFormSubmitButton"] button[kind="primary"]:hover,[data-testid="stDownloadButton"] button[kind="primary"]:hover{background:#0066cc!important}
-[data-testid="stButton"] button:focus-visible,[data-testid="stFormSubmitButton"] button:focus-visible,[data-testid="stDownloadButton"] button:focus-visible{outline:3px solid #a3cfff!important;outline-offset:2px}
-div[data-baseweb="input"]>div,div[data-baseweb="select"]>div{border-radius:11px!important}
-h1{font-size:clamp(2rem,3.6vw,2.7rem)!important;font-weight:720!important;letter-spacing:-.035em}
-h2,h3{letter-spacing:-.02em}
-</style>""",unsafe_allow_html=True)
+.block-container{max-width:1280px;padding-top:2rem;padding-bottom:4rem}
+[data-testid="stSidebar"]{background:#101828}
+[data-testid="stSidebar"] *{color:#E4E7EC}
+[data-testid="stSidebar"] [data-baseweb="select"] *{color:#101828}
+[data-testid="stSidebar"] button{background:#1D2939!important;border:1px solid #344054!important}
+[data-testid="stSidebar"] button:hover{border-color:#84CAFF!important}
+[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"]{background:#1D2939;border:1px dashed #475467}
+[data-testid="stMetric"]{border:1px solid #EAECF0;border-radius:12px;padding:12px;background:#FCFCFD}
+[data-testid="stVerticalBlockBorderWrapper"]{border-radius:12px!important}
+.pf-ok{color:#067647}.pf-warn{color:#B54708}.pf-fail{color:#B42318}.pf-na{color:#667085}
+.pf-grade{display:inline-block;padding:1px 10px;border-radius:6px;font-weight:700}
+.pf-A,.pf-B{background:#D1FADF;color:#067647}.pf-C{background:#FEF0C7;color:#B54708}.pf-X{background:#FEE4E2;color:#B42318}
+.pf-kv{display:flex;justify-content:space-between;border-bottom:1px dashed #EAECF0;padding:3px 0;font-size:.92rem}
+</style>""", unsafe_allow_html=True)
+
+STATUS_LABEL = {'draft': '草稿', 'approved': '已核准', 'needs_review': '待重新確認'}
+ICON = {'ok': '✔', 'warn': '⚠', 'fail': '✖', 'na': '—'}
 
 
+# ------------------------------------------------------------------ settings & auth
 def setting(name: str) -> str:
-    # Do not provide server-funded AI API keys to disposable guest sessions.
-    if st.session_state.get('guest_mode') and name.endswith('_API_KEY'):
+    val = os.environ.get(name, '')
+    if val:
+        return val
+    try:
+        return str(st.secrets.get(name, '') or '')
+    except Exception:
         return ''
-    # Cloud secrets are read on the server, never embedded in GitHub.
-    val=os.environ.get(name,'')
-    if val: return val
-    try: return str(st.secrets.get(name,'') or '')
-    except (FileNotFoundError,KeyError): return ''
 
 
-def auth_screen(url: str, key: str) -> None:
-    st.caption("PACKPROOF")
-    st.title("包裝法遵，從這裡開始。")
-    st.write("三個步驟完成商品整理、證據核對與多語言聲明。")
-    mode=st.radio("使用方式", ["立即體驗", "登入帳號", "建立帳號"],
-                  horizontal=True, key="auth_path")
-    if mode == "立即體驗":
-        st.caption("無須註冊，資料暫存於目前工作階段。")
-        if st.button("開始使用", type="primary", width="stretch"):
-            st.session_state["guest_mode"]=True
+URL, KEY = setting('SUPABASE_URL'), setting('SUPABASE_ANON_KEY')
+CLOUD_READY = bool(URL and KEY)
+
+
+def auth_screen() -> None:
+    st.caption('PACKFIT 包剛好')
+    st.title('新品包裝，在建立料號時就做對。')
+    st.write('包裝 BOM 卷算、3D 裝箱與 PPWR 合規預評，一次比較合規與成本。')
+    options = ['立即體驗（情境個案）'] + (['登入帳號', '建立帳號'] if CLOUD_READY else [])
+    mode = st.radio('使用方式', options, horizontal=True)
+    if mode.startswith('立即體驗'):
+        st.caption('無須註冊，載入「A 公司」情境資料；資料只存在目前工作階段。')
+        if st.button('開始使用', type='primary', width='stretch'):
+            st.session_state['guest'] = True
             st.rerun()
-    elif mode == "登入帳號":
-        with st.form("login_form"):
-            email=st.text_input("電子郵件", placeholder="name@example.com")
-            password=st.text_input("密碼", type="password")
-            submitted=st.form_submit_button("登入並繼續", type="primary",
-                                            width="stretch")
-        if submitted:
+    elif mode == '登入帳號':
+        with st.form('login'):
+            email = st.text_input('電子郵件')
+            pw = st.text_input('密碼', type='password')
+            ok = st.form_submit_button('登入', type='primary', width='stretch')
+        if ok:
             try:
-                user=sign_in(url,key,email.strip(),password)
-                st.session_state["cloud_login"]=user
-                st.session_state["cloud_exp"]=time.time()+int(user.get("expires_in",3600))
+                data = sign_in(URL, KEY, email.strip(), pw)
+                st.session_state['login'] = data
+                st.session_state['login_exp'] = time.time() + int(data.get('expires_in', 3600))
                 st.rerun()
             except CloudError as exc:
                 st.error(str(exc))
     else:
-        with st.form("signup_form"):
-            email=st.text_input("電子郵件",key="register_email")
-            password=st.text_input("設定密碼（至少 8 碼）",
-                                   type="password",key="register_pass")
-            submitted=st.form_submit_button("建立帳號", type="primary",width="stretch")
-        if submitted:
-            if len(password)<8:
-                st.warning("密碼至少需要 8 碼。")
+        with st.form('signup'):
+            email = st.text_input('電子郵件', key='su_email')
+            pw = st.text_input('設定密碼（至少 8 碼）', type='password', key='su_pw')
+            ok = st.form_submit_button('建立帳號', type='primary', width='stretch')
+        if ok:
+            if len(pw) < 8:
+                st.warning('密碼至少需要 8 碼。')
             else:
                 try:
-                    sign_up(url,key,email.strip(),password)
-                    st.success("註冊資料已送出，請至信箱完成驗證。")
+                    sign_up(URL, KEY, email.strip(), pw)
+                    st.success('註冊資料已送出，請至信箱完成驗證後登入。')
                 except CloudError as exc:
                     st.error(str(exc))
 
 
-def get_login(url: str, key: str) -> dict | None:
-    data=st.session_state.get('cloud_login')
-    if not data: return None
-    if time.time()+60>=st.session_state.get('cloud_exp',0):
+def current_login() -> dict | None:
+    data = st.session_state.get('login')
+    if not data:
+        return None
+    if time.time() + 60 >= st.session_state.get('login_exp', 0):
         try:
-            data=refresh_login(url,key,data['refresh_token'])
-            st.session_state['cloud_login']=data
-            st.session_state['cloud_exp']=time.time()+int(data.get('expires_in',3600))
-        except (CloudError,KeyError):
-            st.session_state.pop('cloud_login',None)
+            data = refresh_login(URL, KEY, data['refresh_token'])
+            st.session_state['login'] = data
+            st.session_state['login_exp'] = time.time() + int(data.get('expires_in', 3600))
+        except (CloudError, KeyError):
+            st.session_state.pop('login', None)
             return None
     return data
 
 
-url,key=setting('SUPABASE_URL'),setting('SUPABASE_ANON_KEY')
-if not url or not key:
-    st.title('PackProof')
-    st.error('服務尚未完成設定，請聯絡網站管理員。')
+login = current_login() if CLOUD_READY else None
+if not login and not st.session_state.get('guest'):
+    auth_screen()
     st.stop()
 
-guest_mode=bool(st.session_state.get('guest_mode'))
-if guest_mode:
-    from packproof.guest_backend import get_guest_store, get_guest_legal_index
-    s=get_guest_store()
-    session={"user":{"id":s.user_id,"email":"訪客（暫存工作階段）"}}
-else:
-    session=get_login(url,key)
-    if not session:
-        auth_screen(url,key)
-        st.stop()
-user_id=session.get('user',{}).get('id','')
-if not user_id:
-    st.session_state.pop('cloud_login',None)
-    st.rerun()
-# Never retain one user's AI suggestions or selected document after another
-# account signs in within the same browser session.
-if st.session_state.get('_account_scope_user') != user_id:
-    for state_key in tuple(st.session_state.keys()):
-        if state_key in {'ai_proposals','ai_proposal_sha','ai_proposal_page',
-                         'ai_proposal_provider','ai_proposal_model',
-                         'user_openai_api_key', 'page','目前文件','關聯文件','商品／料號','interface_mode'} or state_key.startswith(('ctx_', 'audit_', 'extract_', 'user_', 'pre_review_')) or state_key.startswith('simple_'):
-            st.session_state.pop(state_key,None)
-    st.session_state['_account_scope_user'] = user_id
-if guest_mode:
-    idx=get_guest_legal_index(s)
-else:
-    s=CloudCaseStore(url,key,session['access_token'],user_id)
-    idx=CloudLegalIndex(s.api,s.user_id)
+USER = login['user'].get('email', '使用者') if login else '訪客'
+store = (CloudProjectStore(URL, KEY, login['access_token'], login['user']['id']) if login else None)
+
+if 'project' not in st.session_state:
+    loaded = None
+    if store:
+        try:
+            loaded = store.load()
+        except CloudError as exc:
+            st.warning(str(exc))
+    st.session_state['project'] = loaded or demo.project()
+P: Project = st.session_state['project']
 
 
-def download_zip(zh_bytes: bytes, en_bytes: bytes, sku: str, market: str = 'EU') -> bytes:
-    stream = BytesIO()
-    sku = safe_download_stem(sku)
-    marker = 'PPWR_AnnexVII-VIII' if market == 'EU' else f'{market}_pre_review'
-    with zipfile.ZipFile(stream, 'w',zipfile.ZIP_DEFLATED) as z:
-        z.writestr(f'{sku}_{marker}_zh-TW.docx', zh_bytes)
-        z.writestr(f'{sku}_{marker}_EN.docx', en_bytes)
-    return stream.getvalue()
-
-
-def pdf_preview(blob: bytes, page_num: int, evidence=None):
-    from PIL import Image, ImageDraw
-    with pymupdf.open(stream=blob,filetype='pdf') as pdf:
-        if not (1 <= page_num <= len(pdf)):
-            st.warning('原始頁碼不在此 PDF 內。')
+def commit(message: str = '') -> None:
+    """Persist the project (cloud for signed-in users) and show a toast."""
+    if store:
+        try:
+            store.save(P)
+        except CloudError as exc:
+            st.error(f'{exc} 變更仍保留在目前工作階段。')
             return
-        scale = 1.6
-        rect = pdf[page_num-1].rect
-        if (rect.width <= 0 or rect.height <= 0
-                or rect.width * rect.height * scale * scale > 24_000_000):
-            st.warning('這一頁尺寸過大，已略過高解析度預覽。請在原始 PDF 中查看。')
-            return
-        pix = pdf[page_num-1].get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
-        img = Image.frombytes('RGB',(pix.width,pix.height),pix.samples)
-        if evidence and evidence.x >= 0 and evidence.y >= 0:
-            d = ImageDraw.Draw(img)
-            # 舊版證據欄位只有文字行起點；此框提示位置，不表示完整文字 bbox。
-            x,y=int(evidence.x*scale),int(evidence.y*scale)
-            d.rectangle((max(0,x-7),max(0,y-5),min(img.width,x+115),min(img.height,y+24)),
-                        outline='#E74C3C',width=3)
-        st.image(img,caption=f'原始 PDF 第 {page_num} 頁（紅框為候選引文附近位置）',
+    if message:
+        st.toast(message)
+
+
+# ------------------------------------------------------------------ helpers
+def grade_badge(grade: str) -> str:
+    cls = 'X' if grade == '未達 C' else grade
+    return f'<span class="pf-grade pf-{cls}">{grade}</span>'
+
+
+def kv(label: str, value: str) -> str:
+    return f'<div class="pf-kv"><span>{label}</span><b>{value}</b></div>'
+
+
+def fmt_esr(ev: Evaluation) -> str:
+    return '—' if ev.esr is None else f'{ev.esr:.1%}'
+
+
+def scheme_card(ev: Evaluation, best: bool) -> None:
+    sc = ev.scheme
+    with st.container(border=True):
+        st.markdown(f"**{sc.name}** {'✓ 建議' if best else ''}  \n"
+                    f"<span style='color:#667085;font-size:.85rem'>{STATUS_LABEL.get(sc.status, sc.status)}"
+                    f" · {sc.scheme_id}</span>", unsafe_allow_html=True)
+        st.markdown(
+            kv('銷售包裝重', f'{ev.sales_weight_g:,.0f} g') +
+            kv('可回收占比', f'{ev.recyclable_share:.1%}') +
+            kv('預估等級', grade_badge(ev.grade)) +
+            kv('外箱（每箱件數）', f'{ev.carton_label}（{ev.units_per_carton}）') +
+            kv('外箱空隙率', fmt_esr(ev)) +
+            kv('40 呎櫃可裝', f'{ev.units_per_container:,} 台') +
+            kv('每台包材', f'{ev.packaging_cost:.1f} 元') +
+            kv('每台海運', f'{ev.freight_cost:.1f} 元') +
+            kv('包材＋運費', f'{ev.subtotal:.1f} 元') +
+            kv('EPR 費（示意費率）', f'{ev.epr_cost:.2f} 元'),
+            unsafe_allow_html=True)
+
+
+def checks_block(ev: Evaluation) -> None:
+    for c in ev.checks:
+        art = f'（{c.article}）' if c.article else ''
+        st.markdown(f"<div class='pf-{c.status}'>{ICON[c.status]} <b>{c.title}</b>：{c.detail}{art}</div>",
+                    unsafe_allow_html=True)
+    st.caption('可回收等級依材質重量占比預估；正式評級以歐盟委任法規公布之標準為準。')
+
+
+def best_scheme(evs: list[Evaluation]) -> Evaluation | None:
+    ok = [e for e in evs if e.fail_count == 0 and e.grade in ('A', 'B')]
+    return min(ok, key=lambda e: e.subtotal) if ok else None
+
+
+def all_item_codes() -> list[str]:
+    return sorted({c.item_code for s in P.schemes for c in s.components})
+
+
+# ------------------------------------------------------------------ sidebar
+PAGES = ['合規儀表板', '新品包裝方案', '包裝 BOM', '混裝訂單裝箱', '變更影響', 'ERP 匯入匯出', '參數與費率']
+with st.sidebar:
+    st.markdown('### 包剛好 PackFit')
+    st.caption(f'{P.company}｜{USER}')
+    page = st.radio('功能', PAGES, label_visibility='collapsed')
+    st.divider()
+    st.caption(f'法規參數：{P.regulation_version}')
+    st.download_button('下載專案檔（JSON）', project_json(P), 'packfit_project.json',
+                       'application/json', width='stretch')
+    up = st.file_uploader('載入專案檔', type=['json'], label_visibility='collapsed')
+    if up is not None and st.button('套用專案檔', width='stretch'):
+        try:
+            st.session_state['project'] = project_from_json(up.getvalue())
+            commit('已載入專案檔')
+            st.rerun()
+        except CloudError as exc:
+            st.error(str(exc))
+    if st.button('重設為情境個案資料', width='stretch'):
+        st.session_state['project'] = demo.project()
+        st.rerun()
+    if st.button('登出' if login else '離開體驗', width='stretch'):
+        for k in ('login', 'login_exp', 'guest', 'project'):
+            st.session_state.pop(k, None)
+        st.rerun()
+
+
+# ================================================================== pages
+def page_dashboard() -> None:
+    st.title('SKU 合規儀表板')
+    evs = [evaluate(P, s) for s in P.schemes]
+    by_sku = {}
+    for e in evs:
+        cur = by_sku.get(e.scheme.sku)
+        rank = {'approved': 0, 'needs_review': 1, 'draft': 2}
+        if cur is None or rank.get(e.scheme.status, 3) < rank.get(cur.scheme.status, 3):
+            by_sku[e.scheme.sku] = e
+    active = list(by_sku.values())
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric('出口 SKU', len(P.skus))
+    complete = sum(1 for s in P.skus if any(x.scheme.sku == s.sku and x.scheme.components for x in evs))
+    c2.metric('包裝資料完整', f'{complete}/{len(P.skus)}')
+    low = sum(1 for e in active if e.grade in ('C', '未達 C'))
+    c3.metric('使用中方案等級 C 以下', low)
+    over = sum(1 for e in active if e.esr is not None and e.esr > MAX_EMPTY_SPACE_RATIO)
+    c4.metric('空隙率超過 50%', over)
+    rows = []
+    for e in evs:
+        sku = P.sku(e.scheme.sku)
+        rows.append({'料號': sku.sku, '品名': sku.name, '方案': e.scheme.name,
+                     '狀態': STATUS_LABEL.get(e.scheme.status, e.scheme.status),
+                     '可回收占比': f'{e.recyclable_share:.1%}', '預估等級': e.grade,
+                     '外箱空隙率': fmt_esr(e), '包材＋運費（元／台）': round(e.subtotal, 1),
+                     '不合格項目': e.fail_count})
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width='stretch')
+    st.subheader('PPWR 主要時程')
+    st.dataframe(pd.DataFrame(MILESTONES, columns=['適用時點', '義務', '條文']),
+                 hide_index=True, width='stretch')
+    st.caption(f'依據：{REGULATION}。部分義務以法定日期或實施細則生效後一定期間之較晚者為準。')
+
+
+def page_schemes() -> None:
+    st.title('新品包裝方案比較')
+    sku_code = st.selectbox('料號', [s.sku for s in P.skus],
+                            format_func=lambda c: f'{c}｜{P.sku(c).name}')
+    sku = P.sku(sku_code)
+    schemes = P.schemes_for(sku_code)
+    if not schemes:
+        st.info('此料號尚無包裝方案，請到「包裝 BOM」建立。')
+        return
+    evs = [evaluate(P, s) for s in schemes]
+    best = best_scheme(evs)
+    st.caption(f'產品 {sku.product.label()} cm、{sku.product_weight_g:g} g、易損等級 {sku.fragility}；'
+               f'年出口歐盟 {sku.eu_annual_units:,} 台')
+    cols = st.columns(min(len(evs), 3))
+    for i, ev in enumerate(evs):
+        with cols[i % len(cols)]:
+            scheme_card(ev, best is not None and ev.scheme.scheme_id == best.scheme.scheme_id)
+    if best and len(evs) > 1:
+        base = next((e for e in evs if e.scheme.status == 'approved'), evs[0])
+        if base.scheme.scheme_id != best.scheme.scheme_id:
+            saving = (base.subtotal - best.subtotal) * sku.eu_annual_units
+            st.success(f'建議方案「{best.scheme.name}」較「{base.scheme.name}」每台節省 '
+                       f'{base.subtotal - best.subtotal:.1f} 元，以年出口量估算約 {saving:,.0f} 元。')
+
+    st.divider()
+    sid = st.radio('檢視方案', [e.scheme.scheme_id for e in evs], horizontal=True,
+                   format_func=lambda x: P.scheme(x).name)
+    ev = next(e for e in evs if e.scheme.scheme_id == sid)
+    sc = ev.scheme
+    left, right = st.columns([1.35, 1])
+    with left:
+        st.markdown(f'**3D 裝箱檢視｜外箱 {ev.carton_label} cm**')
+        if sc.carton_code and ev.placements:
+            st.plotly_chart(packing_figure(P.carton(sc.carton_code).inner, ev.placements),
+                            width='stretch', config={'displaylogo': False})
+            st.caption(f'{ev.units_per_carton} × 彩盒 {sc.sales_box.label()} cm；空隙率 {fmt_esr(ev)}'
+                       f'（上限 {MAX_EMPTY_SPACE_RATIO:.0%}）；40 呎櫃可裝 {ev.units_per_container:,} 台')
+        else:
+            st.info('尚未指定外箱或彩盒無法放入外箱。')
+    with right:
+        st.markdown(f'**合規預評｜{sc.name}**')
+        checks_block(ev)
+        st.markdown('**動作**')
+        units = st.number_input('訂製外箱每箱件數', 1, 200, ev.units_per_carton or 4, key=f'u_{sid}')
+        if st.button('依彩盒自動設計訂製外箱', key=f'design_{sid}', width='stretch'):
+            dims, grid = design_custom_carton(sc.sales_box, int(units))
+            code = f'CT-X-{sc.scheme_id}'
+            P.cartons = [c for c in P.cartons if c.code != code]
+            P.cartons.append(Carton(code, f'訂製外箱 {sc.scheme_id}', dims,
+                                    round(dims.volume_l * 10.2), round(dims.volume_l * 0.41, 1), True))
+            sc.carton_code, sc.units_per_carton = code, int(units)
+            P.log(USER, 'design_carton', scheme=sc.scheme_id, carton=dims.label(), grid=list(grid))
+            commit(f'已建立訂製外箱 {dims.label()} cm（排列 {grid[0]}×{grid[1]}×{grid[2]}）')
+            st.rerun()
+        drop = st.checkbox('已完成落摔測試', value=sc.drop_test_passed, key=f'drop_{sid}')
+        if drop != sc.drop_test_passed:
+            sc.drop_test_passed = drop
+            P.log(USER, 'drop_test', scheme=sc.scheme_id, passed=drop)
+            commit()
+            st.rerun()
+        can_approve = sc.drop_test_passed and ev.fail_count == 0
+        if st.button('核准此方案並寫回 ERP 包裝 BOM', type='primary', disabled=not can_approve,
+                     key=f'approve_{sid}', width='stretch'):
+            for other in P.schemes_for(sku_code):
+                if other.status == 'approved' and other.scheme_id != sid:
+                    other.status = 'draft'
+            sc.status, sc.approved_by = 'approved', USER
+            sc.approved_at = time.strftime('%Y-%m-%d %H:%M')
+            P.log(USER, 'approve', scheme=sid)
+            commit('已核准；可於「ERP 匯入匯出」下載寫回檔')
+            st.rerun()
+        if not can_approve:
+            st.caption('核准前須通過落摔測試，且合規預評沒有不合格項目。')
+        if st.button('複製為新草稿方案', key=f'dup_{sid}', width='stretch'):
+            new = deepcopy(sc)
+            n = len(P.schemes_for(sku_code))
+            new.scheme_id, new.name = f'{sku_code}-S{n}', f'{sc.name}（複製）'
+            new.status, new.approved_by, new.approved_at, new.drop_test_passed = 'draft', '', '', False
+            P.schemes.append(new)
+            P.log(USER, 'duplicate', source=sid, scheme=new.scheme_id)
+            commit(f'已建立 {new.scheme_id}，請到「包裝 BOM」編輯')
+            st.rerun()
+
+
+def page_bom() -> None:
+    st.title('包裝 BOM')
+    st.caption('每一層包材記錄材質、重量、版本與檢測報告，並標記 PPWR 三層分類（銷售／集合／運輸）。')
+    ids = [s.scheme_id for s in P.schemes]
+    sid = st.selectbox('方案', ids, format_func=lambda x: f'{x}｜{P.scheme(x).name}')
+    sc = P.scheme(sid)
+    c1, c2, c3, c4, c5 = st.columns([1, 1, 1, 1.6, 1])
+    l = c1.number_input('彩盒長 cm', 1.0, 300.0, float(sc.sales_box.l), 0.5)
+    w = c2.number_input('彩盒寬 cm', 1.0, 300.0, float(sc.sales_box.w), 0.5)
+    h = c3.number_input('彩盒高 cm', 1.0, 300.0, float(sc.sales_box.h), 0.5)
+    codes = [''] + [c.code for c in P.cartons]
+    carton = c4.selectbox('外箱', codes, index=codes.index(sc.carton_code) if sc.carton_code in codes else 0,
+                          format_func=lambda c: '未指定' if not c else f'{c}｜{P.carton(c).inner.label()}')
+    units = c5.number_input('每箱件數（0＝自動）', 0, 500, int(sc.units_per_carton))
+    mats = [m.code for m in P.materials]
+    df = pd.DataFrame([{'包材料號': c.item_code, '名稱': c.name, '材質': c.material,
+                        '包裝層級': LAYER_LABELS[c.layer], '單件重 g': c.weight_g, '用量': c.qty,
+                        '單價': c.unit_cost, '版本': c.version, '供應商': c.supplier,
+                        '檢測報告': c.test_report} for c in sc.components])
+    edited = st.data_editor(
+        df, num_rows='dynamic', hide_index=True, width='stretch', key=f'bom_{sid}',
+        column_config={
+            '材質': st.column_config.SelectboxColumn(options=mats, required=True),
+            '包裝層級': st.column_config.SelectboxColumn(options=list(LAYER_FROM_LABEL), required=True),
+            '單件重 g': st.column_config.NumberColumn(min_value=0.0, format='%.1f'),
+            '用量': st.column_config.NumberColumn(min_value=0.0),
+            '單價': st.column_config.NumberColumn(min_value=0.0, format='%.2f'),
+        })
+    if st.button('儲存包裝 BOM', type='primary'):
+        comps, errors = [], []
+        for i, r in edited.iterrows():
+            if not str(r['包材料號'] or '').strip():
+                continue
+            if r['材質'] not in mats or r['包裝層級'] not in LAYER_FROM_LABEL:
+                errors.append(f'第 {i + 1} 列材質或層級不正確')
+                continue
+            comps.append(Component(str(r['包材料號']).strip(), str(r['名稱'] or ''), r['材質'],
+                                   LAYER_FROM_LABEL[r['包裝層級']], float(r['單件重 g'] or 0),
+                                   float(r['用量'] or 1), float(r['單價'] or 0), str(r['版本'] or 'v1'),
+                                   str(r['供應商'] or ''), str(r['檢測報告'] or '')))
+        if errors:
+            st.error('；'.join(errors))
+        else:
+            sc.components, sc.sales_box = comps, Dims(l, w, h)
+            sc.carton_code, sc.units_per_carton = carton, int(units)
+            if sc.status == 'approved':
+                sc.status = 'needs_review'
+            P.log(USER, 'edit_bom', scheme=sid, lines=len(comps))
+            commit('包裝 BOM 已儲存')
+            st.rerun()
+    ev = evaluate(P, sc)
+    st.subheader('卷算結果')
+    rows = [{'層級': LAYER_LABELS[k], '重量 g（每台）': round(v.weight_g, 1),
+             '可回收重量 g': round(v.recyclable_g, 1),
+             '可回收占比': f'{v.share:.1%}' if v.weight_g else '—'} for k, v in ev.layers.items()]
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width='stretch')
+    st.markdown(f'銷售包裝預估等級：{grade_badge(ev.grade)}　每台包材＋運費 **{ev.subtotal:.1f} 元**',
+                unsafe_allow_html=True)
+
+
+def page_mixed() -> None:
+    st.title('混裝訂單裝箱')
+    st.caption('輸入一筆訂單的品項與數量，系統從外箱規格庫找出能裝下全部品項的最小外箱，並與慣用外箱比較空隙率。')
+    boxes = {}
+    for s in P.skus:
+        sch = next((x for x in P.schemes_for(s.sku) if x.status == 'approved'), None)
+        sch = sch or (P.schemes_for(s.sku)[0] if P.schemes_for(s.sku) else None)
+        if sch:
+            boxes[s.sku] = sch.sales_box
+    default = pd.DataFrame([{'料號': 'SP-02', '數量': 8}, {'料號': 'PS-65', '數量': 4}])
+    order = st.data_editor(default, num_rows='dynamic', hide_index=True, key='order',
+                           column_config={'料號': st.column_config.SelectboxColumn(options=list(boxes)),
+                                          '數量': st.column_config.NumberColumn(min_value=1, step=1)})
+    std = [c for c in P.cartons if not c.custom]
+    habit = st.selectbox('慣用外箱（比較基準）', [c.code for c in std],
+                         index=[c.code for c in std].index('CT-D') if 'CT-D' in [c.code for c in std] else 0,
+                         format_func=lambda c: f'{c}｜{P.carton(c).inner.label()}｜{P.carton(c).inner.volume_l:.1f} L')
+    lines = [OrderLine(r['料號'], boxes[r['料號']], int(r['數量'])) for _, r in order.iterrows()
+             if r['料號'] in boxes and pd.notna(r['數量']) and int(r['數量']) > 0]
+    if not lines:
+        st.info('請輸入至少一個品項。')
+        return
+    content = sum(ln.box.volume_l * ln.qty for ln in lines)
+    choice = choose_carton(lines, P.cartons)
+    hc = P.carton(habit)
+    habit_fit = pack_mixed(lines, hc.inner) is not None
+    c1, c2, c3 = st.columns(3)
+    c1.metric('銷售包裝總體積', f'{content:.2f} L')
+    c2.metric(f'慣用外箱 {hc.inner.label()}',
+              f'{empty_space_ratio(hc.inner.volume_l, content):.1%}' if habit_fit else '裝不下')
+    if choice:
+        c3.metric(f'建議外箱 {choice.carton.inner.label()}', f'{choice.esr:.1%}',
+                  delta=(f'{(choice.esr - empty_space_ratio(hc.inner.volume_l, content)) * 100:.1f} 個百分點'
+                         if habit_fit else None), delta_color='inverse')
+        st.plotly_chart(packing_figure(choice.carton.inner, choice.placements), width='stretch',
+                        config={'displaylogo': False})
+        st.caption('裝箱採極點法啟發式演算法，並要求每件底面至少 70% 有支撐。')
+    else:
+        c3.metric('建議外箱', '無單一外箱可裝')
+        st.warning('外箱規格庫中沒有單一外箱能裝下全部品項，請拆單或新增外箱規格。')
+
+
+def page_impact() -> None:
+    st.title('包材變更影響分析')
+    st.caption('包材換料、改重量或更換供應商時，找出所有受影響的 SKU；已核准方案會標記為「待重新確認」。')
+    code = st.selectbox('包材料號', all_item_codes())
+    sample = next(c for s in P.schemes for c in s.components if c.item_code == code)
+    c1, c2, c3 = st.columns(3)
+    mats = [m.code for m in P.materials]
+    mat = c1.selectbox('新材質', mats, index=mats.index(sample.material))
+    weight = c2.number_input('新單件重 g', 0.0, 10000.0, float(sample.weight_g), 1.0)
+    supplier = c3.text_input('新供應商', sample.supplier)
+    changes = {k: v for k, v in (('material', mat), ('weight_g', weight), ('supplier', supplier))
+               if v != getattr(sample, k)}
+    if not changes:
+        st.info(f'使用此包材的方案：{len(impact.usages(P, code))} 個。修改上方欄位即可預覽影響。')
+        return
+    hits = impact.preview(P, code, **changes)
+    st.dataframe(pd.DataFrame([{
+        '料號': h.sku, '方案': h.scheme_name, '目前狀態': STATUS_LABEL.get(h.status, h.status),
+        '可回收占比（前→後）': f'{h.share_before:.1%} → {h.share_after:.1%}',
+        '預估等級（前→後）': f'{h.grade_before} → {h.grade_after}',
+        '等級改變': '是' if h.grade_changed else '否'} for h in hits]), hide_index=True, width='stretch')
+    if st.button('套用變更並通知', type='primary'):
+        touched = impact.apply_change(P, code, user=USER, **changes)
+        commit(f'已更新 {len(touched)} 個方案，版本號已遞增')
+        st.rerun()
+
+
+def page_erp() -> None:
+    st.title('ERP 匯入匯出')
+    c1, c2 = st.columns(2)
+    with c1:
+        with st.container(border=True):
+            st.markdown('**從 ERP 匯入**')
+            st.caption('工作表：料號主檔、包裝BOM、外箱規格、材質。可先下載範本，貼上 ERP 匯出資料。')
+            st.download_button('下載匯入範本（.xlsx）', template_workbook(), 'packfit_import_template.xlsx',
+                               width='stretch')
+            up = st.file_uploader('上傳 Excel', type=['xlsx'])
+            if up is not None and st.button('匯入並取代目前資料', type='primary', width='stretch'):
+                try:
+                    new = import_workbook(up.getvalue(), P.company)
+                    new.audit = P.audit
+                    new.log(USER, 'import_excel', skus=len(new.skus), schemes=len(new.schemes))
+                    st.session_state['project'] = new
+                    commit(f'已匯入 {len(new.skus)} 個料號、{len(new.schemes)} 個方案')
+                    st.rerun()
+                except ImportError_ as exc:
+                    st.error(str(exc))
+    with c2:
+        with st.container(border=True):
+            st.markdown('**寫回 ERP 與輸出**')
+            st.download_button('已核准包裝 BOM（ERP 寫回 CSV）', erp_writeback(P), 'packfit_erp_writeback.csv',
+                               'text/csv', width='stretch')
+            st.download_button('完整資料（.xlsx）', export_workbook(P), 'packfit_export.xlsx', width='stretch')
+            sid = st.selectbox('客戶包材資料表', [s.scheme_id for s in P.schemes],
+                               format_func=lambda x: f'{x}｜{P.scheme(x).name}')
+            st.download_button('下載客戶包材資料表（.xlsx）', customer_sheet(P, sid),
+                               f'{sid}_packaging_data.xlsx', width='stretch')
+    st.subheader('稽核紀錄')
+    if P.audit:
+        st.dataframe(pd.DataFrame(P.audit[::-1]).astype(str), hide_index=True, width='stretch')
+    else:
+        st.caption('尚無紀錄。')
+
+
+def page_settings() -> None:
+    st.title('參數與費率')
+    st.caption('運費、材質回收屬性與 EPR 費率均為可調參數；預設值為情境示意，請依實際報價與各國費率更新。')
+    c1, c2 = st.columns(2)
+    cost = c1.number_input('每 40 呎櫃海運費（元）', 0.0, 1e7, float(P.freight.container_cost), 1000.0)
+    m3 = c2.number_input('每櫃可用體積（m³）', 1.0, 80.0, float(P.freight.usable_m3), 0.5)
+    st.subheader('材質')
+    mdf = pd.DataFrame([{'代碼': m.code, '名稱': m.name, '類別': m.family, '可回收': m.recyclable,
+                         'EPR 費率（元/kg）': m.epr_rate, '備註': m.note} for m in P.materials])
+    medit = st.data_editor(mdf, hide_index=True, width='stretch', disabled=['代碼'], key='mats')
+    st.subheader('外箱規格庫')
+    cdf = pd.DataFrame([{'代碼': c.code, '名稱': c.name, '長': c.inner.l, '寬': c.inner.w, '高': c.inner.h,
+                         '重量 g': c.weight_g, '單價': c.unit_cost, '訂製': c.custom} for c in P.cartons])
+    cedit = st.data_editor(cdf, hide_index=True, width='stretch', num_rows='dynamic', key='cartons')
+    if st.button('儲存參數', type='primary'):
+        P.freight.container_cost, P.freight.usable_m3 = cost, m3
+        for m, (_, r) in zip(P.materials, medit.iterrows()):
+            m.name, m.family, m.recyclable = r['名稱'], r['類別'], bool(r['可回收'])
+            m.epr_rate, m.note = float(r['EPR 費率（元/kg）']), r['備註']
+        P.cartons = [Carton(str(r['代碼']), str(r['名稱']), Dims(float(r['長']), float(r['寬']), float(r['高'])),
+                            float(r['重量 g']), float(r['單價']), bool(r['訂製']))
+                     for _, r in cedit.iterrows() if str(r['代碼'] or '').strip()]
+        P.log(USER, 'edit_settings')
+        commit('參數已儲存，所有方案將依新參數重算')
+        st.rerun()
+    st.subheader('PPWR 時程（法規參數版本 ' + P.regulation_version + '）')
+    st.dataframe(pd.DataFrame(MILESTONES, columns=['適用時點', '義務', '條文']), hide_index=True,
                  width='stretch')
 
 
-def navigate(page: str) -> None:
-    """Handle navigation in the button callback, before widgets are instantiated."""
-    st.session_state['page'] = page
-
-
-def navigate_ai_audit() -> None:
-    """Open the primary audit workflow from any other PackProof step."""
-    st.session_state['page'] = 'AI 分析與稽核'
-    st.session_state['ai_workspace_mode'] = '法遵稽核'
-
-
-if 'interface_mode' not in st.session_state:
-    # Opening an old workbench link keeps existing deep-link and test paths usable.
-    st.session_state['interface_mode'] = (
-        '完整工作台' if 'page' in st.session_state else '簡易模式'
-    )
-with st.sidebar:
-    st.caption('PACKPROOF')
-    st.radio('操作模式', ['簡易模式', '完整工作台'],
-             key='interface_mode', horizontal=False)
-if st.session_state['interface_mode'] == '簡易模式':
-    from packproof.quickstart_ui import render_quickstart
-    with st.sidebar:
-        st.caption('一個畫面，一項主要操作。')
-        account_action = st.selectbox(
-            '帳號', ['目前工作階段', '結束訪客模式' if guest_mode else '登出'],
-            key='simple_account_action'
-        )
-        if account_action != '目前工作階段':
-            st.session_state.clear()
-            st.rerun()
-    render_quickstart(s, analyze_upload, validate_upload, ocr_ready)
-    st.stop()
-
-with st.sidebar:
-    st.markdown('## PackProof')
-    st.caption('完整工作台')
-    st.caption(session.get('user',{}).get('email','已登入'))
-    if st.button('結束訪客模式' if guest_mode else '登出',width='stretch'):
-        st.session_state.clear()
-        st.rerun()
-    st.divider()
-    st.caption('主要流程：匯入文件 → 商品覆核 → 法規預審 → 產生文件')
-    if st.session_state.get('page') == 'AI 輔助':
-        st.session_state['page'] = 'AI 分析與稽核'
-    active = st.radio('功能選單', ['總覽','匯入文件','商品覆核','法規預審','產生文件','AI 分析與稽核','官方法規查詢','操作紀錄'], label_visibility='collapsed',key='page')
-    st.divider()
-    st.caption('訪客資料僅存於目前工作階段，離開後可能遺失。' if guest_mode else '文件存放於私人雲端空間')
-st.title(active)
-st.caption('供應鏈文件辨識、法規預審與可追溯的多語言聲明')
-try:
-    existing_sources = s.list_sources()
-except CloudError as exc:
-    st.error(str(exc))
-    st.stop()
-if active == '總覽':
-    a,b,c=st.columns(3)
-    a.metric('文件',len(existing_sources))
-    b.metric('商品',sum(v['products'] for v in existing_sources))
-    c.metric('儲存位置','訪客暫存' if guest_mode else '私人雲端')
-    st.markdown('### 三步驟・多語言歐盟聲明')
-    st.caption('① 確認產品與製造商 → ② 核對證據及缺口 → ③ 選擇語言並產出。')
-    st.button('開始產生多語言 EU DoC',type='primary',width='stretch',
-              disabled=not existing_sources,on_click=navigate,args=('產生文件',))
-    st.markdown('### 完整工作流程')
-    st.caption('初次使用可依序匯入文件、覆核商品及儲存法規情境。')
-    c1,c2=st.columns(2)
-    with c1:
-        st.markdown('**1. 匯入文件**')
-        st.caption('上傳 PDF、Word、Excel、圖片或型錄。')
-        st.button('開始匯入',type='primary',width='stretch',
-                  on_click=navigate,args=('匯入文件',))
-    with c2:
-        st.markdown('**2. 商品覆核**')
-        st.caption('檢查辨識資訊與文件來源。')
-        st.button('前往商品覆核',disabled=not existing_sources,width='stretch',
-                  on_click=navigate,args=('商品覆核',))
-    c3,c4=st.columns(2)
-    with c3:
-        st.markdown('**3. 法規預審**')
-        st.caption('選擇出口國家並確認適用情境。')
-        st.button('前往法規預審',disabled=not existing_sources,width='stretch',
-                  on_click=navigate,args=('法規預審',))
-    with c4:
-        st.markdown('**4. 產生文件**')
-        st.caption('多語言 EU DoC、技術文件與各國預審資料。')
-        st.button('前往產生文件',disabled=not existing_sources,width='stretch',
-                  on_click=navigate,args=('產生文件',))
-    st.button('開啟 AI 法遵稽核', disabled=not existing_sources,
-              on_click=navigate_ai_audit, width='stretch')
-    if existing_sources:
-        st.markdown('### 最近文件')
-        st.dataframe([{'檔案':x['name'],'商品數':x['products']} for x in existing_sources[:10]],hide_index=True,width='stretch')
-    st.stop()
-
-if active == '匯入文件':
-    st.subheader('新增文件')
-    st.write('拖曳檔案或點選下方區域上傳。支援 PDF、Word、Excel、CSV、文字和圖片。')
-    files = st.file_uploader('選擇文件',
-                             type=['pdf','docx','xlsx','csv','txt','png','jpg','jpeg'],
-                             accept_multiple_files=True)
-    use_ocr = st.checkbox('掃描 PDF 自動補做 OCR（逐頁辨識，可能較久）', value=ocr_ready(), key='cloud_upload_ocr', help='網站優先讀取 PDF 文字層；僅在圖片型頁面文字不足時啟動 OCR。')
-    if not ocr_ready():
-        st.warning('掃描文字 OCR 尚未準備完成；仍可辨識具有文字層的 PDF、Word、Excel 或 CSV。')
-    if st.button('匯入並分析',type='primary',disabled=not files):
-        succeeded = 0
-        for file in files or []:
-            try:
-                content=file.getvalue()
-                validate_upload(file.name,content)
-                progress=st.progress(0,text=f'{file.name}：準備分析')
-                def report(page,total):
-                    progress.progress(min(page/max(total,1),1.0),text=f'{file.name}：已處理 {page}/{total} 頁')
-                try:
-                    with st.spinner(f'分析並儲存 {file.name} ...'):
-                        image_file=file.name.lower().endswith(('.png','.jpg','.jpeg'))
-                        obj=analyze_upload(content,file.name,use_ocr=(use_ocr or image_file),progress=report)
-                        digest=s.add_source(file.name,content)
-                        if digest != obj.sha256:
-                            raise ValueError('來源 SHA-256 與解析結果不一致')
-                        s.save_analysis(obj)
-                finally:
-                    progress.empty()
-                st.success(f'{file.name} 已匯入，找到 {len(obj.products)} 筆商品資料。')
-                for warn in obj.warnings[:3]:
-                    st.caption(warn)
-                succeeded += 1
-            except (DocumentReadError,ValueError,OSError,CloudError) as exc:
-                st.error(f'{file.name}：{exc}')
-        if succeeded:
-            st.success('匯入完成。可至「商品覆核」查看結果。')
-    current_sources=s.list_sources()
-    if current_sources:
-        st.metric('已匯入文件', len(current_sources))
-        st.divider()
-        st.button('下一步：商品覆核',type='primary',width='stretch',
-                  on_click=navigate,args=('商品覆核',))
-
-
-if active == '官方法規查詢':
-    st.subheader('常見出口市場｜官方法規資料庫')
-    st.write('已內建各市場的政府官方法規連結與預審清單。可另上傳官方 PDF 建立個人全文索引。')
-    st.caption('以下提供官方法規查詢入口，可逐項查詢申報門檻、法規版本與地域適用條件。')
-    law_market = st.selectbox('選擇目的市場', list(MARKETS),
-                              format_func=lambda v: MARKETS[v], key='law_library_market')
-    refs = OFFICIAL_LAWS.get(law_market, ())
-    if refs:
-        for i, (title, official_url, note) in enumerate(refs):
-            with st.container(border=True):
-                st.markdown('**' + title + '**')
-                st.caption(note)
-                st.link_button('查看政府官方法規', official_url)
-    else:
-        st.info('可上傳目的國法規 PDF 建立私人索引。自訂來源尚未經系統驗證官方身分，報告不會自動判定符合法律。')
-    uploaded_laws = [v for v in idx.sources() if v['market'] == law_market]
-    st.markdown('#### 已建立的私人法規全文索引')
-    st.caption(f'這個市場已匯入 {len(uploaded_laws)} 份 PDF；不同使用者的資料彼此隔離。')
-    if uploaded_laws:
-        st.dataframe([{'文件': v['title'], '頁數':v['pages'], '版本':v['revision'],
-                       '官方來源':v['url']} for v in uploaded_laws],
-                     hide_index=True, width='stretch')
-    with st.expander('上傳政府官方法規 PDF 並建立全文索引'):
-        with st.form('legal_pdf_import_' + law_market):
-            pdf = st.file_uploader('官方法規 PDF（須有可搜尋的文字層）', type=['pdf'],
-                                   key='legal_pdf_' + law_market)
-            law_url = st.text_input('PDF 原始來源網址（必填，其他國家須人工確認官方身分）',
-                                    placeholder='https:// 政府網站的實際文件來源')
-            revision = st.text_input('法規版次或取得日期', value='')
-            submitted = st.form_submit_button('匯入此市場的法規全文', type='primary')
-        if submitted:
-            if pdf is None or not law_url.strip() or not revision.strip():
-                st.error('請選擇 PDF，填寫實際的政府官方來源網址與版本／取得日期。')
-            else:
-                try:
-                    result = idx.import_pdf(pdf.getvalue(), pdf.name, law_url.strip(), revision.strip(),
-                        expected_market=law_market)
-                    st.success(f"已匯入 {result['pages']} 頁，建立 {result['fragments']} 個文字索引段落。")
-                    st.caption('系統未自動下載比對官方原件；自訂國家僅儲存使用者提供的來源，法規真實性與適用性仍待人工確認。')
-                except (ValueError, RuntimeError, CloudError, OSError) as exc:
-                    st.error(str(exc))
-    if uploaded_laws and law_market == "EU" and not guest_mode:
-        with st.expander('選用：建立私人 pgvector 語意索引'):
-            st.caption('只支援已上傳的 EU 官方法規 PDF；索引與原檔均維持帳號隔離。'
-                       '建立索引會將選定 PDF 的文字段落傳送至 OpenAI embeddings API，可能產生 API 費用。'
-                       '法規版本由上傳者登錄，系統不保證文件自動更新為最新版本。')
-            with st.form('law_vector_index'):
-                chosen_law = st.selectbox(
-                    '選擇已匯入的歐盟法規文件',
-                    [law['sha'] for law in uploaded_laws],
-                    format_func=lambda value: next(
-                        law['title'] + '｜' + law['revision']
-                        for law in uploaded_laws if law['sha'] == value))
-                embedding_key = st.text_input(
-                    '你的 OpenAI API 金鑰（只用於本次索引）', type='password')
-                vectors_consent = st.checkbox(
-                    '我同意將選取的歐盟法規 PDF 文字傳送至 OpenAI 建立向量索引')
-                start_index = st.form_submit_button('建立法規向量索引')
-            if start_index:
-                if not embedding_key.strip() or not vectors_consent:
-                    st.error('請提供 API 金鑰並確認本次法規文字傳送。')
-                else:
-                    try:
-                        with st.spinner('正在建立法規文字向量索引…'):
-                            done = idx.vectorize_source(chosen_law, embedding_key)
-                        st.success('建立完成：' + str(done['indexed']) +
-                                   ' 段法規文字。來源版本：' + done['source_revision'])
-                    except (ValueError, CloudError, RuntimeError) as exc:
-                        st.error(str(exc))
-    if uploaded_laws:
-        st.markdown('#### 搜尋已上傳的法規全文')
-        st.caption('法規檢索提供官方原文與版本線索；條文適用性由規則引擎和人工核對。')
-        with st.form('law_search_form_' + law_market):
-            query = st.text_input('條號、法規內容或查詢問題（目前市場）')
-            search_mode = st.radio(
-                '檢索方式', ['關鍵字', '語意＋關鍵字']
-                if law_market == 'EU' and not guest_mode else ['關鍵字'],
-                horizontal=True)
-            search_key = st.text_input('OpenAI API 金鑰（語意檢索用）',
-                                       type='password') if search_mode != '關鍵字' else ''
-            submitted_search = st.form_submit_button('搜尋法規')
-        if submitted_search:
-            try:
-                if not query.strip():
-                    raise ValueError('請輸入查詢內容。')
-                if search_mode != '關鍵字' and not search_key.strip():
-                    raise ValueError('語意檢索需要 OpenAI API 金鑰。')
-                found = idx.hybrid_search(query, api_key=search_key.strip()
-                                          if search_mode != '關鍵字' else None,
-                                          market=law_market, limit=8)
-                st.session_state['legal_hits_' + law_market] = found
-            except (ValueError, CloudError, RuntimeError) as exc:
-                st.error(str(exc))
-        for hit in st.session_state.get('legal_hits_' + law_market, []):
-            st.markdown('**' + str(hit['section']) + '｜第 ' + str(hit['page']) + ' 頁**')
-            st.caption('來源版次：' + str(hit.get('revision') or '待確認'))
-            st.write(str(hit.get('quote') or '')[:600])
-            if hit.get('url'):
-                st.link_button('查看官方法規來源', hit['url'])
-    st.divider()
-    st.button('下一步：操作紀錄',width='stretch',
-              on_click=navigate,args=('操作紀錄',))
-    st.stop()
-
-sources=s.list_sources()
-if not sources:
-    if active == '商品覆核':
-        st.info('尚未匯入文件，請先新增文件。')
-    elif active == '法規預審':
-        st.info('尚無商品可查核。')
-    elif active == '產生文件':
-        st.info('尚無商品可輸出。')
-    elif active == 'AI 分析與稽核':
-        st.info('尚未匯入文件，請先新增文件。')
-    elif active == '操作紀錄':
-        st.info('目前沒有操作紀錄。')
-    st.button('前往匯入文件',type='primary',width='stretch',
-              on_click=navigate,args=('匯入文件',))
-    st.stop()
-
-source_labels={f'{v["name"]} • {v["sha"][:10]} • {v["products"]} 筆':v['sha'] for v in sources}
-with st.sidebar:
-    selected_label = st.selectbox('目前文件',list(source_labels))
-sha=source_labels[selected_label]
-with st.sidebar:
-    linked_labels = st.multiselect('其他關聯文件（最多 3 份）',
-        [label for label in source_labels if label != selected_label],
-        max_selections=3,
-        help='目前文件會自動納入；最多再選 3 份同一商品與供應鏈的文件。')
-linked_shas = {source_labels[x] for x in linked_labels} | {sha}
-case_analyses = [s.get_analysis(x) for x in linked_shas]
-base_analysis = s.get_analysis(sha)
-analysis = s.apply_corrections(base_analysis)
-products = analysis.products
-# Product selection is the first visible control on every case workflow page.
-# A dedicated session value preserves the chosen SKU across those pages.
-chosen_idx, selected_product = choose_product(
-    products, sha, user_id, active
-)
-if selected_product is None and active in ('法規預審', '產生文件', 'AI 分析與稽核'):
-    st.info('尚無可檢驗產品，請先至「商品覆核」建立或確認產品。')
-
-if active == '商品覆核':
-    if not selected_product:
-        st.warning('沒有找到商品編碼。請確認文件內容，或新增產品資料。')
-        with st.form('manual_product_form'):
-            pname=st.text_input('原文件中看到的產品名稱')
-            ppage=st.number_input('所在頁碼',min_value=1,max_value=max(1,analysis.page_count),value=1)
-            reviewer=st.text_input('建立人員姓名／代碼')
-            create=st.form_submit_button('建立待覆核產品記錄')
-        if create:
-            try:
-                new_sku=s.add_manual_product(sha,int(ppage),pname,reviewer)
-                st.success(f'已建立：{new_sku}。全部未驗證欄位須經人工核實。')
-                st.rerun()
-            except (ValueError,CloudError) as exc:
-                st.error(str(exc))
-    else:
-        p=selected_product
-        st.subheader(f'{p.sku}｜{p.name}')
-        m1,m2,m3=st.columns(3)
-        m1.metric('來源頁',p.page)
-        m2.metric('已有引文欄位',len(p.fields))
-        m3.metric('自動配對信心',p.confidence)
-        related=[]
-        for other in case_analyses:
-            if other.sha256 != sha:
-                for op in other.products:
-                    if op.sku == p.sku:
-                        related.append({'文件':other.filename,'料號':op.sku,'材質':op.material,
-                                        '規格':op.dimensions,'重量':op.weight,'頁碼':op.page})
-        if related:
-            with st.expander('同一案件／同料號：其他文件的證據（不自動合併）'):
-                st.dataframe(related,hide_index=True,width='stretch')
-                st.caption('請先核對企業名稱、批次與產品版本，再採用關聯文件內容。')
-        if p.notes:
-            with st.expander('辨識風險及人工修改註記'):
-                for note in p.notes: st.write('• '+note)
-        left,right=st.columns([1.05,1],gap='large')
-        with left:
-            st.markdown('#### 欄位與對應引文')
-            rows=[]
-            for key,label in [('sku','SKU／編碼')]+list(FIELDS.items()):
-                ev=p.fields.get(key)
-                rows.append({'欄位':label,'辨識值':getattr(p,key,''),
-                             '引文':ev.quote if ev else '人工修正或尚無直接引文',
-                             '頁碼':ev.page if ev else p.page})
-            st.dataframe(rows,hide_index=True,width='stretch',
-                         column_config={'引文':st.column_config.TextColumn(width='large')})
-            st.markdown('#### 修正不確定欄位')
-            st.caption('修改後將保留原始文件與操作紀錄。')
-            with st.form('correction_form'):
-                reviewer=st.text_input('覆核人員',placeholder='例如：品保 A')
-                field=st.selectbox('欲修正的欄位',list(FIELDS),
-                                   format_func=lambda k:FIELDS[k])
-                newval=st.text_input('核實後的正確值',value=getattr(p,field,''))
-                committed=st.form_submit_button('儲存修改')
-            if committed:
-                try:
-                    s.record_correction(sha,p,field,newval,reviewer)
-                    st.success('修改已儲存。')
-                    st.rerun()
-                except (ValueError,CloudError) as exc:
-                    st.error(str(exc))
-        with left:
-            missing_fields=[field for field in FIELDS if not str(getattr(p,field,'') or '').strip()]
-            with st.expander(f'在 App 內補齊缺漏資料（{len(missing_fields)} 項）',expanded=bool(missing_fields)):
-                st.caption('補填值會列為「人工修正待佐證」，保留原始文件及修正紀錄。'
-                           '填入數值不會自動取得法規合規資格。')
-                if missing_fields:
-                    with st.form('fill_missing_fields_'+sha+'_'+str(p.page)+'_'+safe_download_stem(p.sku)):
-                        reviewer_missing=st.text_input('覆核人員（必填）')
-                        filled={}
-                        for field in missing_fields:
-                            filled[field]=st.text_input(FIELDS[field],key='fill_'+sha+'_'+str(p.page)+'_'+safe_download_stem(p.sku)+'_'+field)
-                        confirm_missing=st.checkbox('我已根據供應商資料或內部紀錄確認補填內容')
-                        commit_missing=st.form_submit_button('儲存已填寫的缺漏欄位',type='primary')
-                    if commit_missing:
-                        provided={field:value.strip() for field,value in filled.items() if value.strip()}
-                        if not reviewer_missing.strip() or not confirm_missing or not provided:
-                            st.error('請輸入覆核人員、至少一個補填欄位，並勾選人工確認。')
-                        else:
-                            completed=0
-                            try:
-                                for field,value in provided.items():
-                                    s.record_correction(sha,p,field,value,reviewer_missing)
-                                    completed+=1
-                                st.success(f'已儲存 {completed} 個補填欄位。')
-                                st.rerun()
-                            except (CloudError,ValueError) as exc:
-                                st.error(f'已儲存 {completed} 項，其餘失敗：{exc}')
-                else:
-                    st.success('目前沒有空白商品欄位。資料是否有充分原始證據，仍請檢視來源查核。')
-        with right:
-            st.markdown('#### 原始文件來源')
-            field_key=st.selectbox('定位原始證據',list(p.fields),
-                                   format_func=lambda k: FIELDS.get(k,'SKU／編碼')) if p.fields else None
-            evidence=p.fields.get(field_key) if field_key else None
-            if analysis.filename.lower().endswith('.pdf'):
-                pdf_preview(s.get_bytes(sha),evidence.page if evidence else p.page,evidence)
-            else:
-                st.info('目前 PDF 支援原始頁面定位；Word、Excel 可檢視擷取文字與修正記錄。')
-            if evidence:
-                st.code(evidence.quote,language='text',wrap_lines=True)
-        from packproof.engineering_quality import find_cross_document_conflicts
-        errs=verify_evidence([base_analysis]) + find_cross_document_conflicts(case_analyses)
-        relevant=[e for e in errs if e.sku==p.sku]
-        if relevant:
-            st.warning('偵測到來源核對問題：請先覆核下列項目，可能限制文件輸出。')
-            st.dataframe([asdict(x) for x in relevant],hide_index=True)
-
-if active == '商品覆核':
-    st.divider()
-    st.button('下一步：法規預審',type='primary',width='stretch',
-              disabled=not bool(selected_product),
-              on_click=navigate,args=('法規預審',))
-
-if active == '法規預審':
-    from packproof.pre_review_ui import render_pre_review
-    context_saved = render_pre_review(s, sha, selected_product)
-    st.divider()
-    st.button('前往 AI 法遵稽核', on_click=navigate_ai_audit,
-              width='stretch', key='audit_from_compliance')
-    st.button('下一步：產生文件', type='primary', width='stretch',
-              disabled=not context_saved,
-              on_click=navigate, args=('產生文件',))
-
-if active == '產生文件':
-    from packproof.declaration_ui import render_declaration_studio
-    render_declaration_studio(s, sha, selected_product, analysis)
-    st.divider()
-    st.subheader('其他文件與批次匯出')
-    export_mode=st.radio('報告產生方式',['單筆產品','批次產品'],
-                         horizontal=True,key='export_mode')
-    if export_mode == '單筆產品':
-        if not selected_product:
-            st.warning('尚無可輸出商品。')
-        else:
-            p=selected_product
-            context=s.get_context(sha,p)
-            market=context.get('market','EU')
-            if market not in MARKETS:
-                market='OTHER'
-            st.write(f'目前目的市場：**{MARKETS[market]}**')
-            st.caption('待確認資料以紅字標記，請依案件狀態選取需要的文件。')
-            st.caption('更改市場請先到「法規預審」選擇目的國並儲存。')
-            extracted = sum(bool(getattr(p, field, '')) for field in
-                            ('material','dimensions','weight','capacity','packing','intended_use'))
-            if extracted <= 1:
-                st.warning('這筆 SKU 的來源規格僅成功擷取 ' + str(extracted) +
-                           ' 項。匯出文件的缺漏欄位會標示待補。請先到「商品覆核」檢視原始文字與欄位引文；'
-                           '掃描型 PDF 可回到「匯入文件」啟用 OCR 重新分析。')
-
-            blockers=export_blockers(case_analyses,base_analysis.products[chosen_idx])
-            if blockers:
-                st.error('來源存在尚未處理的重大證據問題，請先到商品覆核確認。')
-                st.dataframe([asdict(entry) for entry in blockers],hide_index=True)
-            else:
-                from copy import deepcopy
-                report_product=deepcopy(p)
-                for fld in FIELDS:
-                    if any(note.startswith(f'{fld}：') and '人工修正' in note for note in p.notes):
-                        value=getattr(report_product,fld,'')
-                        setattr(report_product,fld,f'[人工修正待佐證] {value}' if value else '[待確認]')
-                try:
-                    if market=='EU':
-                        from packproof.official_docs import split_annex_documents
-                        parts=split_annex_documents(report_product,analysis,context=context)
-                        from packproof.review_gate import review_status
-                        from packproof.document_templates import manifest
-                        review_state = review_status(p, analysis, context)
-                        if review_state["valid"]:
-                            st.success("案件資料覆核已記錄：" + review_state["reviewer"])
-                        else:
-                            st.warning("此版本尚未完成資料核對：" + review_state["message"] +
-                                       "。仍可下載未簽署草稿，正式簽署前應完成核對。")
-                        st.markdown('#### Annex VII｜技術文件（獨立輸出）')
-                        st.caption('包含設計、BOM、適用要求、檢測及證據缺口；此為製造商覆核用技術文件。')
-                        st.download_button('下載 Annex VII 中文技術文件',parts['annex_vii_zh'],
-                            file_name=f'{safe_download_stem(p.sku)}_AnnexVII_zh.docx',
-                            mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-                        st.download_button('Download Annex VII Technical Documentation',parts['annex_vii_en'],
-                            file_name=f'{safe_download_stem(p.sku)}_AnnexVII_en.docx',
-                            mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-                        st.markdown('#### Annex VIII｜EU DoC 未簽署草稿')
-                        st.caption('文件狀態：未簽署。可於完成符合性評估與資料核對後由責任製造商簽署。')
-                        st.download_button('下載 Annex VIII 中文未簽署聲明草稿',parts['unsigned_doc_zh'],
-                            file_name=f'{safe_download_stem(p.sku)}_EU_DoC_UNSIGNED_zh.docx',
-                            mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-                        st.download_button('Download Annex VIII UNSIGNED EU DoC',parts['unsigned_doc_en'],
-                            file_name=f'{safe_download_stem(p.sku)}_EU_DoC_UNSIGNED_en.docx',
-                            mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-                        from io import BytesIO as _BytesIO
-                        from zipfile import ZipFile as _ZipFile, ZIP_DEFLATED as _ZIP_DEFLATED
-                        package=_BytesIO()
-                        with _ZipFile(package,'w',_ZIP_DEFLATED) as z:
-                            for filename,key in [('AnnexVII_zh','annex_vii_zh'),
-                                                 ('AnnexVII_en','annex_vii_en'),
-                                                 ('AnnexVIII_UNSIGNED_zh','unsigned_doc_zh'),
-                                                 ('AnnexVIII_UNSIGNED_en','unsigned_doc_en')]:
-                                z.writestr(f'{safe_download_stem(p.sku)}_{filename}.docx',parts[key])
-                            z.writestr('PackProof_document_manifest.json',
-                                       json.dumps(manifest('zh/en', review_state),
-                                                  ensure_ascii=False, indent=2).encode('utf-8'))
-                        st.download_button('下載 Annex VII／VIII 中英文件 ZIP',package.getvalue(),
-                            file_name=f'{safe_download_stem(p.sku)}_PPWR_documents.zip',mime='application/zip')
-                    else:
-                        imported=[row for row in idx.sources() if row['market']==market]
-                        zh,en=market_documents(report_product,analysis,market,context,imported)
-                        tag=market+'_pre_review'
-                        st.download_button('下載繁體中文 Word',zh,
-                            file_name=f'{safe_download_stem(p.sku)}_{tag}_zh-TW.docx',
-                            mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-                        st.download_button('Download English Word',en,
-                            file_name=f'{safe_download_stem(p.sku)}_{tag}_EN.docx',
-                            mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-                        st.download_button('下載中英雙語 ZIP',
-                            download_zip(zh,en,p.sku,market),
-                            file_name=f'{safe_download_stem(p.sku)}_{tag}_documents.zip',mime='application/zip')
-                except (ValueError,RuntimeError,CloudError,OSError) as exc:
-                    st.error(f'無法產生文件：{exc}')
-            if context:
-                st.markdown('### 依收件對象產生實用文件')
-                st.caption('內部底稿給品保與法遵、技術資料包給國外客戶、簽署前檢查給責任製造商。'
-                           'EPR 表整理申報所需的材質、重量與供貨資料。')
-                from packproof.case_workflow import normalize_workspace
-                ws=normalize_workspace(context.get('workflow'))
-                if not ws['manufacturer'] or not ws['components']:
-                    st.warning('尚未完成製造商資料或 BOM；可先產生待補資料底稿，'
-                               '請至「法規預審」的出口案件工作台補齊。')
-                ready=readiness(p,context)
-                st.write('**案件狀態：** '+ready['state']+
-                         f"｜待補／待確認項目 {len(ready['missing'])} 項")
-                purpose=st.selectbox('文件用途與收件人',[
-                    '內部品保／法遵預審底稿',
-                    '國外客戶技術資料包（英文）',
-                    '客戶技術資料包（繁體中文）',
-                    '法定製造商簽署前檢查表',
-                    '供應商補件要求',
-                    'EPR 重量資料準備',
-                    '完整資料包（ZIP）'],key='report_audience')
-                exports={
-                    '內部品保／法遵預審底稿':(internal_review,'internal_review.docx'),
-                    '國外客戶技術資料包（英文）':(customer_packet_en,'customer_packet_EN.docx'),
-                    '客戶技術資料包（繁體中文）':(customer_packet,'customer_packet_zh.docx'),
-                    '法定製造商簽署前檢查表':(signature_readiness,'signature_checklist.docx'),
-                    '供應商補件要求':(supplier_request,'supplier_request.docx'),
-                    'EPR 重量資料準備':(epr_workbook,'epr_data.xlsx')}
-                try:
-                    if purpose == '完整資料包（ZIP）':
-                        blob=deliverables(p,analysis,context)
-                        filename=safe_download_stem(p.sku)+'_export_delivery.zip'
-                        mime='application/zip'
-                    else:
-                        writer,suffix=exports[purpose]
-                        blob=writer(p,context)
-                        filename=safe_download_stem(p.sku)+'_'+suffix
-                        mime=('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-                              if suffix.endswith('xlsx')
-                              else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
-                    st.download_button('下載：'+purpose,blob,file_name=filename,mime=mime,
-                                       type='primary',width='stretch')
-                    if purpose.startswith(('國外客戶技術資料包','客戶技術資料包')):
-                        st.caption('客戶資料包列出測試與聲明文件索引；原始檢測 PDF 可依清單逐份附上。')
-                except (ValueError,RuntimeError,CloudError,OSError) as exc:
-                    st.error('文件產生失敗：'+str(exc))
-    else:
-        st.write('選擇本次要檢驗的多個 SKU。每筆使用自己已儲存的出口市場與查核情境，'
-                 '獨立輸出中英文 Word，並附 Excel 批次預審總表。')
-        st.caption(f'單次最多 {MAX_BATCH_PRODUCTS} 筆；未設定市場、資料缺漏或有矛盾的商品'
-                   '會在總表分別註記，不會影響其他商品。')
-        resolved=[]
-        seen_source=set()
-        for doc in [analysis]+case_analyses:
-            if doc.sha256 in seen_source:
-                continue
-            seen_source.add(doc.sha256)
-            current_doc=analysis if doc.sha256==sha else s.apply_corrections(doc)
-            for product in current_doc.products:
-                resolved.append((current_doc,product))
-        if not resolved:
-            st.info('尚無已辨識商品可供批次處理。請先至商品覆核確認。')
-        else:
-            choices=list(range(len(resolved)))
-            default=choices[:min(10,len(choices))]
-            selected_ids=st.multiselect('勾選要產生報告的產品',
-                options=choices,default=default,
-                max_selections=MAX_BATCH_PRODUCTS,
-                format_func=lambda i:(
-                    f'{resolved[i][1].sku}｜{resolved[i][1].name[:28]}｜'
-                    f'{resolved[i][0].filename}｜第 {resolved[i][1].page} 頁'
-                ),
-                key='batch_product_choices')
-            st.caption(f'已選擇 {len(selected_ids)} / {len(resolved)} 筆商品')
-            if selected_ids:
-                preview=[{'SKU':resolved[i][1].sku,'品名':resolved[i][1].name,
-                          '來源':resolved[i][0].filename,'頁碼':resolved[i][1].page}
-                         for i in selected_ids]
-                st.dataframe(preview,hide_index=True,width='stretch')
-            include_delivery=st.checkbox('批次包含內部底稿、客戶資料包及 EPR 數據',
-                value=True,key='batch_delivery_documents')
-            selection_key=(tuple((resolved[i][0].sha256,resolved[i][1].sku,
-                                   resolved[i][1].page,i) for i in selected_ids),
-                           include_delivery)
-            if st.button('開始批次檢驗並產生報告',type='primary',
-                         disabled=not bool(selected_ids),width='stretch'):
-                try:
-                    selected_items=[resolved[i] for i in selected_ids]
-                    contexts={(doc.sha256,p.sku,p.page):s.get_context(doc.sha256,p)
-                              for doc,p in selected_items}
-                    laws_by_market={}
-                    for row in idx.sources():
-                        laws_by_market.setdefault(row['market'],[]).append(row)
-                    with st.spinner('正在逐筆產生預審報告與總表...'):
-                        archive,rows=batch_documents(
-                            selected_items,
-                            [doc for doc,_ in selected_items],
-                            contexts,laws_by_market,include_delivery=include_delivery)
-                    st.session_state['batch_export_result']=(selection_key,archive,rows)
-                    st.success(f'已完成 {len(rows)} 筆批次預審。')
-                except (CloudError,ValueError,RuntimeError,OSError) as exc:
-                    st.session_state.pop('batch_export_result',None)
-                    st.error('批次報告產生失敗：'+str(exc))
-            cached=st.session_state.get('batch_export_result')
-            if cached and cached[0]==selection_key:
-                _,archive,rows=cached
-                st.markdown('#### 批次檢驗結果')
-                st.dataframe([{'SKU':x['sku'],'出口市場':x['market_label'],
-                               '狀態':x['status'],'缺漏數量':len(x['missing']),
-                               '說明':x['error'] or '；'.join(x['issues'])[:130]} for x in rows],
-                             hide_index=True,width='stretch')
-                st.download_button('下載批次報告（Excel 總表＋逐 SKU 中英文 Word）',
-                    archive,file_name='PackProof_Batch_Review.zip',
-                    mime='application/zip',type='primary',width='stretch')
-                st.caption('批次報告逐筆列出目的市場、資料來源、檢查結果與待補項目。')
-    st.divider()
-    st.button('前往 AI 法遵稽核', on_click=navigate_ai_audit,
-              width='stretch')
-    st.button('下一步：官方法規查詢（選用）',width='stretch',
-              on_click=navigate,args=('官方法規查詢',))
-
-if active == 'AI 分析與稽核':
-    st.write('使用目前選定的 SKU 與來源文件，進行跨文件稽核或補全商品欄位。')
-    st.caption('側邊欄可切換目前文件，並選擇最多 3 份關聯文件；原始文件與覆核紀錄保持可追溯。')
-    ai_mode = st.radio(
-        '分析功能',
-        ['法遵稽核', '欄位辨識'],
-        horizontal=True, key='ai_workspace_mode',
-        help='法遵稽核適用跨文件風險與補件檢查；欄位辨識適用單一商品來源頁的資訊補全。'
-    )
-    if ai_mode == '法遵稽核':
-        st.caption('檢查供應商文件的規格衝突、來源證據及法規預審疑點，並產出補件清單與可下載的稽核文件。')
-        from packproof.audit_ui import render_audit_ui
-        render_audit_ui(s, sha, analysis, case_analyses, selected_product, setting)
-    else:
-        st.caption('僅分析選定商品的原文頁面；產生候選欄位後，由人工逐項核對並決定是否採用。')
-        st.subheader('AI 欄位辨識與補全')
-        st.write('根據目前選定的商品與來源頁面，擷取可逐字核對的材質、重量、尺寸及其他缺漏欄位。所有建議須人工確認後才會寫入紀錄。')
-        st.caption('每日每個帳號最多分析 10 次。')
-        provider, model, api_key = provider_controls(setting, 'extract')
-        if selected_product and analysis.pages.get(selected_product.page,'').strip():
-            page_text=analysis.pages.get(selected_product.page,'')
-            st.caption(f'來源文件：{analysis.filename}，第 {selected_product.page} 頁')
-            consent=st.checkbox('我同意將目前這一頁的文字傳送至選定的 AI 供應商進行分析。')
-            if st.button('開始分析',type='primary',disabled=not bool(api_key) or not consent or not page_text):
-                try:
-                    with st.spinner('正在分析文件...'):
-                        s.consume_ai_credit()
-                        allowed={p.sku for p in analysis.products if p.page==selected_product.page}
-                        prompt=('你是商品規格表候選資訊辨識工具。不要猜測或宣稱符合法規。'
-                                '只回傳JSON {"products":[{"sku":"...","fields":'
-                                '{"material":{"value":"...","quote":"原文逐字引句"}}}]}。'
-                                '當多欄可能混淆時不要給出欄位。每個quote必須原文完全一致。'
-                                f'允許商品編碼：{sorted(allowed)}。\n原文：\n{page_text[:14000]}')
-                        raw=generate_json(prompt,provider,api_key,model)
-                        proposals=verify_fields(_parse_model_json(raw),page_text,allowed)
-                        st.session_state['ai_proposals']=proposals
-                        st.session_state['ai_proposal_sha']=sha
-                        st.session_state['ai_proposal_page']=selected_product.page
-                        st.session_state['ai_proposal_provider']=provider
-                        st.session_state['ai_proposal_model']=model
-                        st.success('分析完成，請確認以下建議。')
-                except (CloudError,LocalModelError,OSError,RuntimeError,KeyError,ValueError,TypeError) as exc:
-                    st.error(str(exc))
-            if (st.session_state.get('ai_proposal_sha')==sha and
-                st.session_state.get('ai_proposal_page')==selected_product.page and
-                st.session_state.get('ai_proposal_provider')==provider and
-                st.session_state.get('ai_proposal_model')==model):
-                selected=st.session_state.get('ai_proposals',{}).get(selected_product.sku,{})
-                if selected:
-                    st.markdown('#### AI 提取的候選欄位')
-                    st.caption('每個建議均含目前頁面可逐字查到的原文引句。'
-                               '請核對所選 SKU、商品版本與計量單位。')
-                    with st.form('accept_ai_fields_'+sha+'_'+str(selected_product.page)+'_'+safe_download_stem(selected_product.sku)):
-                        accepted_fields={}
-                        for field,suggestion in selected.items():
-                            if field not in FIELDS:
-                                continue
-                            st.markdown('**'+FIELDS[field]+'**')
-                            st.caption('原文引句：'+suggestion['quote'][:280])
-                            accepted_fields[field]=st.checkbox(
-                                '採用 AI 建議：'+suggestion['value'][:120],
-                                value=False,key='ai_accept_'+field)
-                        reviewer_ai=st.text_input('採用人員（必填）')
-                        confirmed_ai=st.checkbox('我已對照原始文件，確認這些候選資料屬於目前 SKU')
-                        apply_ai=st.form_submit_button('儲存已勾選的 AI 建議',type='primary')
-                    if apply_ai:
-                        chosen=[field for field,ticked in accepted_fields.items() if ticked]
-                        if not chosen or not reviewer_ai.strip() or not confirmed_ai:
-                            st.error('請勾選至少一個欄位，填寫採用人員並確認原始文件。')
-                        else:
-                            completed=0
-                            try:
-                                for field in chosen:
-                                    suggestion=selected[field]
-                                    if suggestion['quote'] not in page_text:
-                                        raise ValueError('原文引句已變更，請重新辨識。')
-                                    s.record_correction(sha,selected_product,field,
-                                                        suggestion['value'],reviewer_ai)
-                                    s._activity(sha,selected_product.sku,'AI_SUGGESTION_ACCEPTED',{
-                                        'field':field,'source_quote':suggestion['quote'][:300],
-                                        'page':selected_product.page,'provider':provider,
-                                        'model':model,'reviewer':reviewer_ai.strip()})
-                                    completed+=1
-                                st.success(f'已儲存 {completed} 項候選欄位，並保留人工覆核紀錄。')
-                                st.rerun()
-                            except (CloudError,ValueError) as exc:
-                                st.error(f'已儲存 {completed} 項，其餘失敗：{exc}')
-                else:
-                    st.info('目前沒有找到足夠原文依據的補充資料。')
-            st.caption('只傳送目前頁面的擷取文字至選定的 AI 服務，不會傳送整份原始 PDF。請依供應商服務條款使用。')
-        else:
-            st.info('請選擇有可搜尋原文的 PDF、Word 或文字商品。Excel 可先使用「商品覆核」補填，或切換至上方的「法遵稽核」比對已選文件。')
-    st.divider()
-    st.button('下一步：官方法規查詢（選用）', width='stretch',
-              on_click=navigate, args=('官方法規查詢',))
-
-if active == '操作紀錄':
-    st.subheader('來源與稽核軌跡')
-    st.dataframe(s.list_sources(),hide_index=True,width='stretch')
-    st.caption('每位使用者只能查看自己的檔案及變更紀錄；訪客資料只存在目前工作階段。' if guest_mode else '每位使用者只能查看自己的檔案及變更紀錄')
-    st.download_button('下載原始文件',s.get_bytes(sha),file_name=safe_download_filename(analysis.filename),
-                       mime='application/octet-stream')
-    with st.expander('刪除文件'):
-        st.warning('刪除後，這份文件及其商品覆核、法規情境和操作紀錄都無法復原。')
-        confirm=st.checkbox('我確定要永久刪除這份文件')
-        if st.button('永久刪除',disabled=not confirm):
-            try:
-                s.delete_source(sha)
-                st.success('文件已刪除。')
-                st.rerun()
-            except (CloudError,ValueError) as exc: st.error(str(exc))
-    acts=s.activity(sha)
-    if acts: st.dataframe(acts,hide_index=True,width='stretch')
-    else: st.info('這份文件尚無人工覆核／情境調整紀錄。')
-    if st.button('檢查來源引句完整性'):
-        issues=verify_evidence([base_analysis])
-        if issues: st.dataframe([asdict(i) for i in issues],hide_index=True)
-        else: st.success('檔案引用與原文引句檢查通過。請確認商品與欄位配對結果。')
-
-if active == '操作紀錄':
-    st.divider()
-    st.button('返回總覽',width='stretch',on_click=navigate,args=('總覽',))
+{'合規儀表板': page_dashboard, '新品包裝方案': page_schemes, '包裝 BOM': page_bom,
+ '混裝訂單裝箱': page_mixed, '變更影響': page_impact, 'ERP 匯入匯出': page_erp,
+ '參數與費率': page_settings}[page]()

@@ -1,14 +1,42 @@
-# PackProof Cloud
+# 包剛好 PackFit
 
-Private multi-user packaging documentation app.
+嵌入 ERP 之出口包裝減量與歐盟 PPWR 合規預評決策系統（2027 E化系統創意應用競賽作品）。
 
-## Status
-Deployment scaffolding initialized. Do not deploy until `app.py` and the `packproof/` package have been added and checked.
+在 ERP 建立新料號、包裝尚未打樣時，PackFit 就以包裝 BOM 卷算材質與重量、以 3D 裝箱演算法選擇外箱並計算空隙率、依法規門檻預估可回收等級，並同時試算包材、海運與 EPR 成本，讓包裝課在打樣前比較多個方案。核准方案寫回 ERP，成為採購、出貨與客戶資料的單一來源。
 
-## Architecture
-- Streamlit interface
-- Tesseract OCR
-- Supabase Auth, PostgreSQL and private Storage
-- Optional OpenAI API-assisted analysis
+## 功能
 
-Never commit API keys or uploaded customer documents to the repository.
+| 頁面 | 說明 |
+|---|---|
+| 合規儀表板 | 全部 SKU 的可回收等級、空隙率、單位成本與 PPWR 時程 |
+| 新品包裝方案 | 多方案並列比較、3D 裝箱檢視、合規預評、自動設計訂製外箱、核准流程 |
+| 包裝 BOM | 依銷售／集合／運輸三層分類編輯包材，記錄版本、供應商與檢測報告 |
+| 混裝訂單裝箱 | 極點法啟發式裝箱，從外箱規格庫找出最小可用外箱 |
+| 變更影響 | 包材換料、改重量或換供應商時，列出受影響 SKU 並標記待重新確認 |
+| ERP 匯入匯出 | Excel 範本匯入、核准包裝 BOM 寫回 CSV、客戶包材資料表 |
+| 參數與費率 | 運費、材質回收屬性、EPR 費率與外箱規格庫皆可調整 |
+
+## 計算方法
+
+- 空隙率 =（外箱體積 − Σ 銷售包裝體積）÷ 外箱體積（PPWR 第 24 條第 3 項），上限 50%。
+- 可回收材質占比 = Σ 可回收包材重量 ÷ Σ 包材重量，對照 A ≥ 95%、B ≥ 80%、C ≥ 70%（PPWR 附件 II 表 3）。
+- 每台成本 = 包材成本 ＋ 每櫃運費 ÷ 每櫃可裝台數；EPR 費依材質重量 × 費率另列。
+
+回收設計細部標準與空隙率計算方法仍待歐盟實施細則公布，所有門檻與材質屬性均為可調參數，結果屬「預評」。內建資料為情境個案「A 公司」之示意數據。
+
+## 本機執行
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py          # 未設定 Supabase 時僅提供訪客模式
+python -m pytest -q tests     # 計算引擎與所有頁面的回歸測試
+```
+
+## 架構
+
+- 介面：Streamlit、Plotly（3D 裝箱）
+- 計算：`packfit/`（包裝 BOM 卷算、裝箱演算法、合規規則、成本模型、變更影響）
+- 雲端：Supabase Auth 與私有 Storage（專案以 JSON 存於使用者自己的資料夾）
+- 部署：Docker、Render（`render.yaml` 使用獨立服務名稱 `packfit-cloud`）
+
+請勿將 API 金鑰或客戶資料提交到 repository。

@@ -1,20 +1,17 @@
 services:
   - type: web
-    name: packproof-cloud
+    # A separate service, so the existing PackProof deployment is not replaced.
+    name: packfit-cloud
     runtime: docker
     plan: free
     region: singapore
-    # In a Blueprint-managed service, wait for GitHub Actions to pass.
     autoDeployTrigger: checksPass
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /_stcore/health
     envVars:
+      # Optional: without these two values the app runs in guest mode only.
       - key: SUPABASE_URL
         value: https://lfengigwojlaexlsufhd.supabase.co
       - key: SUPABASE_ANON_KEY
         sync: false
-      - key: OPENAI_API_KEY
-        sync: false
-      - key: OPENAI_MODEL
-        value: gpt-4.1-mini

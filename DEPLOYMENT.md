@@ -1,19 +1,16 @@
-# PackProof deployment safeguard
+# PackFit deployment
 
-The app's production `Dockerfile` runs `compileall` and the full
-`pytest` regression suite before an image is eligible to deploy.
-The GitHub Actions workflow `verify.yml` builds that same Dockerfile.
+The production `Dockerfile` runs `compileall` and the full `pytest` suite
+before an image can deploy; GitHub Actions `verify.yml` builds the same image.
 
-For the **existing Render service** (created outside Blueprint management),
-also open its Render dashboard, then **Settings → Auto-Deploy →
-After CI Checks Pass**. The `autoDeployTrigger: checksPass` field in
-`render.yaml` is effective for Blueprint-managed services but **does not
-automatically update** a dashboard-managed service.
+`render.yaml` defines a **new** service, `packfit-cloud`, so the existing
+PackProof service keeps running. Create it from the Blueprint, then set
+`SUPABASE_ANON_KEY` in the Render dashboard if sign-in is wanted. Without it,
+the app runs in guest mode with the scenario dataset.
 
-If the GitHub check fails, inspect that run and fix the code before
-deploying. Historical Render failure notifications cannot be revoked.
-The prior live deploy remains available during a failed build.
+Signed-in projects are stored as JSON at `<user_id>/packfit/project.json` in the
+existing private bucket `packproof-private`, so the per-user Storage policy
+already in place applies unchanged.
 
-Production smoke check: open the app, switch to guest mode, import a sample
-document, choose a product, and open the combined AI workspace. The build
-suite never calls external AI services or uses real customer documents.
+Smoke check: open the app → 立即體驗 → 新品包裝方案 → confirm the 3D view and
+that 方案 C is recommended.
