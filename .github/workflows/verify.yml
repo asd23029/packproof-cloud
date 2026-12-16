@@ -2,7 +2,7 @@ name: PackFit deployment verification
 
 on:
   push:
-    branches: [main]
+    branches: [main, packfit]
   pull_request:
     branches: [main]
   workflow_dispatch:
