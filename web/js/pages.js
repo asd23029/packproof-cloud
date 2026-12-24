@@ -118,7 +118,7 @@ function savingsBlock(ev) {
       <tr><td>回收第一年費用所需的出貨量</td><td class="num">${f.breakEven ? `${n0(f.breakEven)} 台` : '無法回收'}</td></tr></tbody></table></section>`;
 }
 function loadingBlock(evs) {
-  return `<section class="block"><h2>裝載方式檢驗</h2><p>左側以可用體積估算，右側按貨櫃內徑整齊堆疊。</p><div class="scroll"><table><thead>
+  return `<section class="block"><h2>裝載方式檢驗</h2><p>左側以可用體積估算，右側按貨櫃內徑整齊堆疊。</p><div class="scroll"><table class="snug"><thead>
     <tr><th rowspan="2">方案</th><th colspan="2" class="num">可用體積</th><th colspan="2" class="num">整齊堆疊</th><th rowspan="2" class="num">棧板<br>每層</th></tr>
     <tr><th class="num">台／櫃</th><th class="num">元／台</th><th class="num">台／櫃</th><th class="num">元／台</th></tr></thead><tbody>${evs.filter((e) => e.units).map((e) => {
     const x = E.loading(S.project, e);
@@ -227,10 +227,10 @@ function batchDetail({ b, a, i }) {
   if (!a) return `<section class="block"><h2>批號 ${esc(b.no)}</h2><p>${b.date} 出貨時，這個品項還沒有核准的包裝版本。請主管核准當時使用的方案，並把生效日設在出貨日之前。</p></section>`;
   const q = E.snapshotProject(p, a), s = a.snapshot.scheme, ev = E.evaluate(q, s), docs = E.documents(q, s, E.isoDate());
   return `<section class="block"><div class="figure-title"><h2>批號 ${esc(b.no)}</h2><div class="row"><button class="btn primary" data-do="batchSheet" data-i="${i}">下載客戶包材資料表</button>${canEdit() ? `<button class="btn quiet" data-do="dropBatch" data-i="${i}">刪除這筆批號</button>` : ''}</div></div>
-    <p>${b.date} 出貨時生效的是<strong>${esc(s.name)} V${a.version}</strong>，${a.effective} 起適用，${a.by ? `由 ${esc(a.by)} 核准` : '已核准'}${a.note ? `（${esc(a.note)}）` : ''}。</p>
+    <p>${b.date} 出貨時生效的是<strong>${esc(s.name)} V${a.version}</strong>，${a.effective} 起適用，${a.by ? `由${/^[!-~]/.test(a.by) ? ` ${esc(a.by)} ` : esc(a.by)}核准` : '已核准'}${a.note ? `（${esc(a.note)}）` : ''}。</p>
     <dl class="kpis flat"><div><dt>銷售包裝總重</dt><dd class="big">${n0(ev.weight)} 公克</dd></div><div><dt>可回收占比</dt><dd class="big">${pct(ev.share)}</dd></div><div><dt>外箱</dt><dd class="big">${ev.carton ? size(ev.carton.size) : '依訂單'}</dd></div><div><dt>空隙率</dt><dd class="big">${ev.void === null ? '依訂單' : pct(ev.void)}</dd></div></dl>
     <div class="two top spaced">${table(['包材', '材質', ['每台重量', 'num'], '供應商'], s.components.map((c) => `<tr><td>${esc(c.name)} ${esc(c.version)}</td><td>${esc(E.find(q.materials, 'code', c.material).name)}</td><td class="num">${n1(c.weight * c.qty)} 公克</td><td>${esc(c.supplier)}</td></tr>`))}
-    ${table(['佐證文件', '編號', '狀態'], docs.map((d) => `<tr><td class="wrap">${d.title}${d.key.startsWith('item:') ? `<br><small class="muted">${esc(d.scope)}</small>` : ''}</td><td>${esc(d.no)}</td><td>${doneTag(d)}</td></tr>`))}</div></section>`;
+    ${table(['佐證文件', '狀態'], docs.map((d) => { const more = [d.key.startsWith('item:') ? d.scope : '', d.no].filter(Boolean).join('，'); return `<tr><td class="wrap">${d.title}${more ? `<br><small class="muted">${esc(more)}</small>` : ''}</td><td>${doneTag(d)}</td></tr>`; }))}</div></section>`;
 }
 
 // ------------------------------------------------------------------ supporting documents

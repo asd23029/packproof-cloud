@@ -102,7 +102,8 @@ main{padding:28px clamp(16px,3vw,40px) 72px;max-width:1240px;width:100%}
 .two{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px}
 .two>.block{margin-top:20px}
 .two.top{align-items:start} .two .scroll{margin:0;padding:0}
-.block.first,.head+.two>.block{margin-top:0}
+.block.first,.head+.two>.block:first-child{margin-top:0}
+@media (min-width:1241px){.head+.two>.block{margin-top:0}}
 .row{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
 .row>.field{flex:1 1 130px}
 .actions{display:grid;gap:10px;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
@@ -118,13 +119,16 @@ tfoot td,tr.total>*{border-top:1.5px solid var(--ink);font-weight:700}
 td.num,th.num{text-align:right}
 .scroll td,.scroll th{white-space:nowrap}
 .scroll .wrap{white-space:normal;min-width:17em}
-.edit td{padding:4px}
+.two .scroll .wrap{min-width:14em}
+.edit td{padding:4px 2px} .edit th{padding-inline:4px}
 .edit input[type=date]{min-width:136px}
 .edit input:not([type=checkbox]),.edit select{min-height:36px;padding:4px 8px;border-color:var(--line)}
-.edit input[type=number]{text-align:right;min-width:72px}
+.edit input[type=number]{text-align:right;min-width:66px}
 .edit input[type=text]{min-width:var(--w,96px)}
-.edit select{min-width:112px}
+.edit select{min-width:104px}
 .edit .btn.quiet{min-height:36px}
+
+.snug th,.snug td{padding-inline:6px}
 
 /* scheme comparison */
 .compare{table-layout:fixed;min-width:760px}
@@ -198,7 +202,11 @@ td .btn.quiet{min-height:26px;padding-block:0}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:var(--r);opacity:0;pointer-events:none;transition:opacity .15s;max-width:calc(100vw - 32px);z-index:9}
 #toast.on{opacity:1}
 
+@media (max-width:1240px){
+  .two{grid-template-columns:minmax(0,1fr);gap:0} .two.top{gap:20px}
+}
 @media (max-width:960px){
+  .compare th[scope=row]{position:sticky;left:0;z-index:1;background:var(--surface)}
   .frame{display:block}
   .side{position:static;height:auto;padding:14px 0 0;gap:10px;border-right:0;border-bottom:1px solid var(--line)}
   .side .name{display:flex;gap:10px;align-items:baseline;padding-inline:16px}
@@ -206,7 +214,7 @@ td .btn.quiet{min-height:26px;padding-block:0}
   .side nav p{display:none}
   .side nav a{white-space:nowrap;padding:9px 14px;border-left:0;border-bottom:4px solid transparent}
   .side .tools{display:flex;flex-wrap:wrap;gap:0 16px;padding-inline:16px;border-top:1px solid var(--line)}
-  .two,.start{grid-template-columns:minmax(0,1fr)}
+  .start{grid-template-columns:minmax(0,1fr)}
   .start{min-height:0}
   .kpis{grid-template-columns:1fr 1fr} .kpis>div:nth-child(2){border-right:0} .kpis>div:nth-child(-n+2){border-bottom:1px solid var(--line)}
   .time{grid-template-columns:1fr} .time>li{border-top:0;border-left:3px solid var(--line);padding:0 0 18px 20px} .time>li::before{left:-9px;top:2px} .time>li.past{border-color:var(--ink)}
