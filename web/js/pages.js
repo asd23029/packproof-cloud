@@ -3,7 +3,7 @@ import * as E from './engine.js';
 import { ORDERS, FREIGHT_CASES } from './data.js';
 import { topView, COLORS } from './draw.js';
 import { S, canEdit, canApprove, isAdmin } from './store.js';
-import { esc, n0, n1, n2, signed, pct, zhDate, zhTime, opts, seg, tag, passTag, table } from './ui.js';
+import { esc, n0, n1, n2, opts, passTag, pct, seg, signed, skeleton, table, tag, zhDate, zhTime } from './ui.js';
 import { user } from './cloud.js';
 
 export const ROLES = { admin: '管理者', manager: '主管', editor: '編輯', viewer: '檢視' };
@@ -282,14 +282,14 @@ page.history = (remote) => {
     const log = S.project.log;
     return `${head('操作紀錄', '試用資料存在這台電腦的瀏覽器。')}<section class="block first">${log.length ? table(['時間', '內容'], log.slice(0, 200).map((x) => `<tr><td>${zhTime(x.time)}</td><td class="wrap">${esc(x.text)}</td></tr>`)) : '<p class="empty">核准方案、修改 BOM 或匯入資料後，會記錄在這裡。</p>'}</section>`;
   }
-  if (!remote) return `${head('操作紀錄')}<div class="block empty">讀取中…</div>`;
+  if (!remote) return `${head('操作紀錄')}<div class="block">${skeleton('正在讀取操作紀錄')}</div>`;
   return `${head('操作紀錄', '由伺服器記錄時間與帳號，任何角色都不能修改或刪除。')}<section class="block first"><h2>紀錄</h2>${table(['時間', '帳號', '內容'], remote.audit.map((x) => `<tr><td>${zhTime(x.at)}</td><td>${esc(x.email)}</td><td class="wrap">${esc(x.text)}</td></tr>`))}</section>
   <section class="block"><h2>歷史版本</h2><p>保留最近 100 次儲存，同一人十分鐘內的修改合併為一筆。還原時，核准版本與出貨批號維持現況。</p>${table(['儲存時間', '帳號', ''], remote.revisions.map((r, i) => `<tr><td>${zhTime(r.saved_at)}</td><td>${esc(r.saved_email)}</td><td>${i === 0 ? '目前版本' : canEdit() ? `<button class="btn quiet" data-do="restore" data-id="${r.revision}">還原</button>` : ''}</td></tr>`))}</section>`;
 };
 
 page.members = (remote) => {
   if (!S.team) return head('成員與權限') + '<div class="block empty">登入公司帳號後，可以邀請同事並設定權限。</div>';
-  if (!remote) return `${head('成員與權限')}<div class="block empty">讀取中…</div>`;
+  if (!remote) return `${head('成員與權限')}<div class="block">${skeleton('正在讀取成員', 3)}</div>`;
   const me = user()?.id, roles = Object.entries(ROLES);
   return `${head('成員與權限', '', isAdmin() ? '<button class="btn primary" data-do="invite">邀請成員</button>' : '')}
   <section class="block first"><h2>成員</h2>${table(['帳號', '角色', '加入時間', ''], remote.members.map((m) => `<tr><td>${esc(m.email)}${m.user_id === me ? '（你）' : ''}</td><td>${isAdmin() ? `<select data-role="${m.user_id}" aria-label="${esc(m.email)} 的角色">${opts(roles, m.role)}</select>` : ROLES[m.role]}</td><td>${zhTime(m.joined_at)}</td>

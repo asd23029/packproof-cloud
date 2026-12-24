@@ -6,10 +6,10 @@ import { mount3d, COLORS } from './draw.js';
 import { applyImport, customerSheet, documentIndex, exportWorkbook, ImportProblem, readWorkbook, writeBackCsv } from './erp.js';
 import { GROUPS, ROLES, TITLES, colors, page, presets, resetViews, views } from './pages.js';
 import { S, canApprove, canEdit, close, commit, flush, isAdmin, listen, localProject, openLocal, openProject, openTeam, reload, settle, unsaved } from './store.js';
-import { ask, download, esc, n0, opts, pct, toast, zhTime } from './ui.js';
+import { ask, beam, download, esc, n0, opts, pct, ripple, skeleton, toast, zhTime } from './ui.js';
 
 const root = document.getElementById('app');
-const G = { ready: false, start: 'demo', auth: 'signin', orgs: null, busy: false, error: '', info: '', remote: null };
+const G = { ready: false, start: 'demo', auth: 'signin', orgs: null, opening: '', busy: false, error: '', info: '', remote: null };
 const scheme = (id) => E.find(S.project.schemes, 'id', id);
 const size = (d) => esc(E.dimLabel(d));
 
@@ -48,9 +48,10 @@ function authForm() {
 }
 const passwordForm = () => `<h1>設定新密碼</h1><form class="stack auth" data-form="password"><label class="field">新密碼（至少 10 個字元）<input type="password" name="password" autocomplete="new-password" minlength="10" required></label>${messages()}<button class="btn primary"${busy()}>儲存新密碼</button></form>`;
 function orgPicker() {
+  if (G.opening) return `<h1>${esc(G.opening)}</h1>${skeleton('正在載入公司資料')}`;
   const list = G.orgs;
   return `<h1>${list?.length ? '選擇公司' : '建立公司工作區'}</h1><p>目前登入 ${esc(cloud.user().email)}。</p>${messages()}
-    ${list === null ? '<p class="muted">讀取中…</p>' : list.length ? `<div class="stack">${list.map((o) => `<button class="btn org" data-do="org" data-id="${o.id}"${busy()}><strong>${esc(o.name)}</strong><span>${ROLES[o.role]}</span></button>`).join('')}</div>`
+    ${list === null ? (G.error ? '' : skeleton('正在讀取公司清單', 2)) : list.length ? `<div class="stack">${list.map((o) => `<button class="btn org" data-do="org" data-id="${o.id}"${busy()}><strong>${esc(o.name)}</strong><span>${ROLES[o.role]}</span></button>`).join('')}</div>`
     : '<p>你還沒有加入任何公司。若同事已邀請你，請確認邀請的信箱和登入的信箱相同；第一次使用則由你建立公司，再邀請同事加入。</p>'}
     ${list ? `<form class="stack auth" data-form="createOrg"><h2>${list.length ? '或建立新的公司' : ''}</h2><label class="field">公司名稱<input name="name" maxlength="80" required></label>
       <label class="field">起始資料<select name="seed"><option value="blank">空白，之後用 Excel 匯入</option><option value="demo">A 公司情境資料，先熟悉操作</option></select></label><button class="btn${list.length ? '' : ' primary'}"${busy()}>建立</button></form>` : ''}
@@ -66,12 +67,12 @@ async function loadOrgs(auto = true) {
   render();
 }
 async function enter(org) {
-  G.busy = true; render();
+  G.busy = true; G.opening = org.name; render();
   try {
     const draft = await openTeam(org);
-    G.busy = false; pickFirstOrder(); go('dashboard');
+    G.busy = false; G.opening = ''; pickFirstOrder(); go('dashboard');
     if (draft) keepDraft(draft, '上次離線時的修改和同事的更新衝突，沒有自動套用。');
-  } catch (e) { close(); G.busy = false; G.error = e.message; render(); }
+  } catch (e) { close(); G.busy = false; G.opening = ''; G.error = e.message; render(); }
 }
 
 // ------------------------------------------------------------------ rendering
@@ -84,7 +85,7 @@ function showStatus() {
   el.textContent = S.team ? STATE[S.team.state] + (S.team.state === 'saved' && S.team.at ? `（${zhTime(S.team.at).split(' ').at(-1)}）` : '') : '試用中，資料存在這台電腦';
   el.className = `status ${S.team?.state === 'offline' || S.team?.state === 'expired' || S.team?.state === 'conflict' ? 'warn' : ''}`;
 }
-let mounted = [];
+let mounted = [], told = {};
 function render(top = false) {
   if (!S.project) return startPage();
   const el = document.activeElement, key = el?.dataset?.key ?? null, radio = el?.type === 'radio' ? el.name : null, caret = key && el.type === 'search' ? el.selectionStart : null;
@@ -112,6 +113,9 @@ function render(top = false) {
   document.title = `${TITLES[now]}｜PackFit`;
   mounted = views.map((v) => mount3d(document.getElementById(v.id), v));
   main.querySelectorAll('.scroll').forEach((x) => { if (x.scrollWidth > x.clientWidth) { x.tabIndex = 0; x.setAttribute('role', 'region'); x.setAttribute('aria-label', '可左右捲動的表格'); } });
+  const verdict = main.querySelector('.verdict'), text = verdict?.textContent;
+  if (verdict && told.sku === S.sku && told.text !== text) beam(verdict);
+  if (now === 'schemes') told = { sku: S.sku, text };
   const again = key ? main.querySelector(`[data-key="${CSS.escape(key)}"]`) : radio ? main.querySelector(`input[name="${radio}"]:checked`) : null;
   if (again) { again.focus({ preventScroll: true }); if (caret !== null) again.setSelectionRange(caret, caret); }
   else if (top) { main.focus({ preventScroll: true }); window.scrollTo(0, 0); }
@@ -427,6 +431,8 @@ const change = {
   },
 };
 
+document.addEventListener('pointerdown', (e) => { const el = e.target.closest?.('.btn:not(.quiet)'); if (el && !el.disabled && e.button === 0) ripple(el, e.clientX, e.clientY); });
+document.addEventListener('pointercancel', () => document.querySelectorAll('.ripple').forEach((x) => x.remove()));   // the finger was scrolling
 document.addEventListener('click', (e) => { const el = e.target.closest('[data-do]'); if (el && !el.disabled) act[el.dataset.do](el); });
 document.addEventListener('change', (e) => {
   const el = e.target, d = el.dataset;

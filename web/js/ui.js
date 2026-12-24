@@ -17,6 +17,26 @@ export const tag = (state, text) => `<span class="tag ${state}">${text}</span>`;
 export const passTag = (ok) => tag(ok ? 'ok' : 'todo', ok ? '通過' : '待改善');
 export const table = (head, rows, cls = '') => `<div class="scroll"><table class="${cls}"><thead><tr>${head.map((h) => (Array.isArray(h) ? `<th class="${h[1]}">${h[0]}</th>` : `<th>${h}</th>`)).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
 
+/** Grey rows that stand in for a list while the server answers. */
+export const skeleton = (text, rows = 5) => `<div class="skeleton" role="status"><span class="sr">${esc(text)}</span>${'<i></i>'.repeat(rows)}</div>`;
+
+/** Press feedback, for mouse and touch alike: a wave that starts where the button was pressed. */
+export function ripple(button, x, y) {
+  const r = button.getBoundingClientRect(), w = document.createElement('i');
+  w.className = 'ripple';
+  w.style.setProperty('--reach', `${2 * Math.hypot(Math.max(x - r.left, r.right - x), Math.max(y - r.top, r.bottom - y))}px`);
+  w.style.left = `${x - r.left}px`; w.style.top = `${y - r.top}px`;
+  button.append(w);
+  w.onanimationend = () => w.remove();
+}
+/** Run a line once around a result that has just been recalculated. */
+export function beam(el) {
+  const b = document.createElement('i');
+  b.className = 'beam'; b.setAttribute('aria-hidden', 'true');
+  el.append(b);
+  b.onanimationend = () => b.remove();
+}
+
 let timer;
 export function toast(text) {
   const el = document.getElementById('toast');

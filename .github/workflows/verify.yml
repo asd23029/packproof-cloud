@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Build the production image, which runs all tests
         run: docker build --pull --progress=plain --tag packfit-ci .

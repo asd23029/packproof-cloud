@@ -20,7 +20,7 @@ button,input,select{font:inherit;color:inherit}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 
 /* controls */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:7px 16px;border:1px solid var(--ink);border-radius:var(--r);background:var(--surface);font-weight:600;cursor:pointer;text-align:center;text-decoration:none}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:7px 16px;border:1px solid var(--ink);border-radius:var(--r);background:var(--surface);font-weight:600;cursor:pointer;text-align:center;text-decoration:none;position:relative;overflow:hidden}
 .btn:hover{background:var(--soft)}
 .btn.primary{background:var(--ink);color:#fff}
 .btn.primary:hover{background:#2a4148}
@@ -217,9 +217,23 @@ td .btn.quiet{min-height:26px;padding-block:0}
   .pair{grid-template-columns:1fr;gap:28px} canvas{height:280px}
   .falls .value{font-size:13px} .falls>div{font-size:12px}
 }
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* motion: only as an answer to something the person did or is waiting for */
+.ripple{position:absolute;width:var(--reach);height:var(--reach);margin:calc(var(--reach)/-2) 0 0 calc(var(--reach)/-2);border-radius:50%;background:var(--ink);opacity:.16;pointer-events:none;animation:ripple .45s ease-out forwards}
+.btn.primary .ripple{background:var(--tape);opacity:.5}
+@keyframes ripple{from{transform:scale(0)}to{transform:scale(1);opacity:0}}
+.verdict{position:relative}
+.beam{position:absolute;inset:-4px;padding:3px;border-radius:6px;overflow:hidden;pointer-events:none;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.beam::before{content:"";position:absolute;width:150px;height:60px;background:linear-gradient(90deg,transparent,var(--ink) 85%);offset-path:rect(0 100% 100% 0 round 5px);offset-anchor:85% 50%;animation:beam 1.3s cubic-bezier(.45,.05,.4,1) forwards}
+@keyframes beam{from{offset-distance:0%}to{offset-distance:100%}}
+.skeleton{display:grid;gap:14px;padding-block:4px;animation:appear .2s .2s both}
+.skeleton i{height:18px;border-radius:2px;background:linear-gradient(100deg,var(--soft) 40%,#f7f9f9 50%,var(--soft) 60%) 100% 0/300% 100%;animation:shimmer 1.6s linear infinite}
+.skeleton i:nth-of-type(3n){width:72%} .skeleton i:nth-of-type(3n+1){width:88%}
+@keyframes shimmer{to{background-position:-50% 0}}
+@keyframes appear{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important} .ripple,.beam{display:none}}
 @media print{
-  .side,.actions,#toast,.skip,.rates,.pick,.head .row,.btn{display:none!important}
+  .beam,.side,.actions,#toast,.skip,.rates,.pick,.head .row,.btn{display:none!important}
   .compare .title{display:block!important}
   body,.frame{display:block;background:#fff} main{padding:0;max-width:none} .block{break-inside:avoid;border-color:#999} .scroll{overflow:visible}
   *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
