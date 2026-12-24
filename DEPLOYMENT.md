@@ -9,7 +9,7 @@
    - URL Configuration：把網站網址加入 Redirect URLs。
    - Email：開啟 Confirm email，密碼至少 10 個字元，並開啟外洩密碼檢查。
    - SMTP：同事開始註冊前，先設定公司自己的寄信服務。Supabase 內建寄信只寄給專案團隊成員的信箱，其他人收不到確認信，會看到「Email address not authorized」。每小時的寄信數量也有限制。
-3. **設定 Render 環境變數**：`SUPABASE_URL` 與 `SUPABASE_ANON_KEY`（publishable 或 anon 金鑰，不可使用 `service_role`）。儲存後重新部署，首頁就會出現「登入公司帳號」。
+3. **設定 Render 環境變數**：`SUPABASE_URL` 與 `SUPABASE_ANON_KEY`（publishable 或 anon 金鑰，不可使用 `service_role`）。儲存後重新部署，登入頁就會出現「建立帳號」。
 
 ## 正式使用前
 
