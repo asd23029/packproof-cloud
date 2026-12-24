@@ -1,5 +1,5 @@
 // ERP exchange: the import template, the full export, the write-back CSV and the customer sheet.
-import { LAYERS, STATUS, approve, approvalsOf, documents, evaluate, find, dimLabel, isoDate, lastApproval, migrate, same } from './engine.js';
+import { LAYERS, STATUS, approve, approvalsOf, documents, evaluate, find, dimLabel, isoDate, lastApproval, migrate, pct, same } from './engine.js';
 import { readXlsx, writeXlsx } from './xlsx.js';
 
 const SKU = ['料號', '品名', '產品長cm', '產品寬cm', '產品高cm', '產品重g', '年出口歐盟量', '通路', '食品接觸', '須直立', '上方不壓貨'];
@@ -56,9 +56,9 @@ export function customerSheet(p, scheme, about = []) {
   }
   return writeXlsx([
     { name: '摘要', rows: [['項目', '內容'], ['料號', e.sku.sku], ['品名', e.sku.name], ['方案', scheme.name], ...about,
-      ['銷售包裝總重（公克）', +e.weight.toFixed(1)], ['可回收材質重量占比', `${(e.share * 100).toFixed(1)}%`],
+      ['銷售包裝總重（公克）', +e.weight.toFixed(1)], ['可回收材質重量占比', pct(e.share)],
       ['彩盒尺寸（公分）', dimLabel(scheme.box)], ['外箱尺寸（公分）', e.carton ? dimLabel(e.carton.size) : '依訂單'],
-      ['每箱件數', e.units || '依訂單'], ['運輸包裝空隙率', e.void === null ? '依訂單' : `${(e.void * 100).toFixed(1)}%`]] },
+      ['每箱件數', e.units || '依訂單'], ['運輸包裝空隙率', e.void === null ? '依訂單' : pct(e.void)]] },
     { name: '包材明細', rows: [['料號', '品名', '包裝層級', '包材料號', '包材名稱', '材質', '每台重量（公克）', '可回收', '版本', '供應商', '檢測報告'], ...rows] },
   ]);
 }

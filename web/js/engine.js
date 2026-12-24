@@ -30,7 +30,7 @@ export const FAMILIES = { paper: '紙', pulp: '紙漿', plastic: '塑膠', eps: 
 const EPS = 1e-6;
 export const CLEARANCE = 2;                 // reserved on every axis of a carton
 const PALLET = [120, 80];                   // EUR pallet
-const CONTAINER = [1203, 235, 239];         // 40' container, inside
+const CONTAINER = [1203, 235, 269];         // 40' high-cube container, inside
 const div = (a, b) => Math.floor((a + EPS) / b);
 const sum = (xs, f = (x) => x) => xs.reduce((t, x) => t + f(x), 0);
 
@@ -296,7 +296,8 @@ export function evaluate(project, scheme) {
 
 const salesLines = (s) => JSON.stringify(s.components.filter((c) => c.layer === 'sales')
   .map((c) => [c.item, c.material, c.weight, c.qty]).sort());
-const pct = (v) => `${(v * 100).toFixed(1)}%`;
+/** One decimal, halves rounded up (0.6375 is 63.8%, whatever its binary form). */
+export const pct = (v) => `${(Math.round(v * 1000 + 1e-9) / 10).toFixed(1)}%`;
 const g = (v) => `${+v.toFixed(1)} 公克`;
 
 function runChecks(project, ev) {

@@ -51,7 +51,7 @@ test('write-back holds approved schemes only', () => {
 
 test('customer sheet lists the carton share', () => {
   const p = scenario(), rows = readXlsx(customerSheet(p, find(p.schemes, 'id', 'DF-12-S3')))['包材明細'];
-  assert.deepEqual(rows.at(-1).slice(2, 8), ['運輸包裝', 'CT-DF12C', '方案 C 外箱', '瓦楞紙板', 225, '是']);
+  assert.deepEqual(rows.at(-1).slice(2, 8), ['運輸包裝', 'CT-DF12C', '方案 C 外箱', '瓦楞紙板', 330, '是']);
   assert.ok(readXlsx(customerSheet(p, find(p.schemes, 'id', 'SP-02-S0')))['摘要']);
 });
 

@@ -4,15 +4,15 @@ import assert from 'node:assert/strict';
 import * as E from '../web/js/engine.js';
 import { scenario, linerCase, ORDERS, FIXED_CARTON } from '../web/js/data.js';
 
-const round = (v, n = 0) => Number(v.toFixed(n));
+const round = (v, n = 0) => Number((v + 1e-9).toFixed(n));
 const ev = (p, id) => E.evaluate(p, E.find(p.schemes, 'id', id));
 const detail = (e, title) => e.checks.find((c) => c.title === title).detail;
 
 test('table 7: specification and unit cost of the four schemes', () => {
   const p = scenario();
   const rows = {
-    'DF-12-S0': [590, 75.4, false, 36.8, 1712, 50, 52.6, 102.6], 'DF-12-S1': [590, 75.4, false, 12.2, 2376, 50, 37.9, 87.9],
-    'DF-12-S2': [600, 99.2, true, 36.8, 1712, 56, 52.6, 108.6], 'DF-12-S3': [530, 99.1, true, 13.1, 2948, 42, 30.5, 72.5],
+    'DF-12-S0': [400, 63.8, false, 36.8, 1712, 50, 52.6, 102.6], 'DF-12-S1': [400, 63.8, false, 12.2, 2376, 50, 37.9, 87.9],
+    'DF-12-S2': [410, 98.8, true, 36.8, 1712, 61, 52.6, 113.6], 'DF-12-S3': [340, 98.5, true, 13.1, 2948, 42, 30.5, 72.5],
   };
   for (const [id, want] of Object.entries(rows)) {
     const e = ev(p, id);
@@ -21,6 +21,11 @@ test('table 7: specification and unit cost of the four schemes', () => {
     assert.equal(e.units, 4);
   }
   assert.equal(E.bestScheme(E.schemesFor(p, 'DF-12').map((s) => E.evaluate(p, s))).scheme.id, 'DF-12-S3');
+});
+
+test('producer fees in the Netherlands, 2026 rates', () => {
+  const p = scenario();
+  assert.deepEqual(p.schemes.slice(0, 4).map((s) => round(E.evaluate(p, s).epr / 35.4, 2)), [0.21, 0.21, 0.04, 0.04]);
 });
 
 test('table 8: three sources of the saving', () => {
@@ -33,7 +38,7 @@ test('table 8: three sources of the saving', () => {
 
 test('table 9: stacking and pallet layers', () => {
   const p = scenario();
-  const rows = { 'DF-12-S0': [1440, 112.5, 8], 'DF-12-S1': [1920, 96.9, 8], 'DF-12-S2': [1440, 118.5, 8], 'DF-12-S3': [2520, 77.7, 16] };
+  const rows = { 'DF-12-S0': [1800, 100, 8], 'DF-12-S1': [2304, 89.1, 8], 'DF-12-S2': [1800, 111, 8], 'DF-12-S3': [3024, 71.8, 16] };
   for (const [id, want] of Object.entries(rows)) {
     const x = E.loading(p, ev(p, id));
     assert.deepEqual([x.stacked, round(x.total, 1), x.pallet], want, id);
@@ -60,7 +65,7 @@ test('table 10: three mixed orders', () => {
 test('table 11: PPWR pre-assessment', () => {
   const p = scenario();
   const rows = {
-    'DF-12-S0': ['基準 590 公克', '沿用既有報告', '須備妥', 'EPS 須補來源證明'], 'DF-12-S1': ['重量不變', '外箱須重測', '外箱改版後更新', 'EPS 須補來源證明'],
+    'DF-12-S0': ['基準 400 公克', '沿用既有報告', '須備妥', 'EPS 須補來源證明'], 'DF-12-S1': ['重量不變', '外箱須重測', '外箱改版後更新', 'EPS 須補來源證明'],
     'DF-12-S2': ['每台增加 10 公克', '須打樣測試', '換料後更新', '確認其餘塑膠件 15 公克'],
     'DF-12-S3': ['每台減少 60 公克', '須打樣測試', '改版後更新', '確認其餘塑膠件 15 公克'],
   };
@@ -76,7 +81,7 @@ test('table 13: the liner changes supplier', () => {
   const [hit, ...rest] = E.previewChange(p, 'PK-IN-DF12', change);
   assert.equal(rest.length, 0);
   assert.deepEqual([hit.before.weight, hit.after.weight, round(hit.before.total, 1), round(hit.after.total, 1), round(hit.after.share * 100, 1)],
-    [530, 536, 72.5, 71.7, 99.1]);
+    [340, 346, 72.5, 71.7, 98.6]);
   const s = E.find(p.schemes, 'id', 'DF-12-S3');
   assert.equal(s.components[1].version, 'v1', 'preview must not change the project');
   Object.assign(s, { status: 'approved', dropTest: true });
@@ -141,8 +146,8 @@ test('figure 5: every batch is answered with the version it shipped with', () =>
     return [b.no, a.version, e.weight, round(e.total, 1), a.snapshot.scheme.components[1].supplier, a.snapshot.docs.drop.no];
   });
   assert.deepEqual(got, [
-    ['B01', 1, 530, 72.5, '供應商甲', 'DT-2026-041'], ['B02', 1, 530, 72.5, '供應商甲', 'DT-2026-041'], ['B03', 1, 530, 72.5, '供應商甲', 'DT-2026-041'],
-    ['B04', 2, 536, 71.7, '供應商乙', 'DT-2026-057'], ['B05', 2, 536, 71.7, '供應商乙', 'DT-2026-057']]);
+    ['B01', 1, 340, 72.5, '供應商甲', 'DT-2026-041'], ['B02', 1, 340, 72.5, '供應商甲', 'DT-2026-041'], ['B03', 1, 340, 72.5, '供應商甲', 'DT-2026-041'],
+    ['B04', 2, 346, 71.7, '供應商乙', 'DT-2026-057'], ['B05', 2, 346, 71.7, '供應商乙', 'DT-2026-057']]);
   assert.equal(E.versionAt(p, 'DF-12', '2026-09-30').scheme, 'DF-12-S0');
   assert.equal(E.versionAt(p, 'DF-12', '2025-12-31'), null);
 });
@@ -157,15 +162,15 @@ test('approving freezes the specification', () => {
   assert.deepEqual(E.schemesFor(p, 'DF-12').map((s) => s.status), ['draft', 'draft', 'draft', 'approved']);
   c.components[0].weight = 1; p.cartons.find((x) => x.code === 'CT-DF12C').size.l = 99; p.rules.maxVoid = 0.01;
   const q = E.snapshotProject(p, a), e = E.evaluate(q, q.schemes[0]);
-  assert.deepEqual([e.weight, round(e.void * 100, 1), e.blocked], [530, 13.1, false]);
+  assert.deepEqual([e.weight, round(e.void * 100, 1), e.blocked], [340, 13.1, false]);
   assert.equal(E.earliest(p, 'DF-12', '2027-02-01'), '2027-02-01');
 });
 
 test('thresholds are project data', () => {
   const p = scenario();
-  p.rules = { ...p.rules, version: 'PPWR-2027.01', maxVoid: 0.3, recyclableScreen: 0.7 };
+  p.rules = { ...p.rules, version: 'PPWR-2027.01', maxVoid: 0.3, recyclableScreen: 0.6 };
   const e = ev(p, 'DF-12-S0');
-  assert.deepEqual([detail(e, '運輸包裝空隙率'), detail(e, '可回收材質重量占比'), e.blocked], ['36.8%，超過上限 30%', '75.4%，通過（內部門檻 70%）', true]);
+  assert.deepEqual([detail(e, '運輸包裝空隙率'), detail(e, '可回收材質重量占比'), e.blocked], ['36.8%，超過上限 30%', '63.8%，通過（內部門檻 60%）', true]);
 });
 
 test('supporting documents: missing, expired and on file', () => {

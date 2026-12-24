@@ -1,6 +1,6 @@
 // Page templates. Each function returns HTML for the current state; app.js handles the events.
 import * as E from './engine.js';
-import { ORDERS, FREIGHT_CASES } from './data.js';
+import { FREIGHT_CASES, ORDERS, SOURCES } from './data.js';
 import { topView, COLORS } from './draw.js';
 import { S, canEdit, canApprove, isAdmin } from './store.js';
 import { esc, n0, n1, n2, opts, passTag, pct, seg, signed, skeleton, table, tag, zhDate, zhTime } from './ui.js';
@@ -123,7 +123,7 @@ function loadingBlock(evs) {
     <tr><th class="num">台／櫃</th><th class="num">元／台</th><th class="num">台／櫃</th><th class="num">元／台</th></tr></thead><tbody>${evs.filter((e) => e.units).map((e) => {
     const x = E.loading(S.project, e);
     return `<tr><td>${esc(e.scheme.name)}</td><td class="num">${n0(e.perContainer)}</td><td class="num">${n1(e.total)}</td><td class="num">${n0(x.stacked)}</td><td class="num">${x.stacked ? n1(x.total) : ''}</td><td class="num">${x.pallet} 台</td></tr>`;
-  }).join('')}</tbody></table></div><p class="small muted under">貨櫃內徑 12.03×2.35×2.39 公尺，外箱維持直立。棧板為 120×80 公分，外箱不超出邊緣。</p></section>`;
+  }).join('')}</tbody></table></div><p class="small muted under">40 呎高櫃內徑 12.03×2.35×2.69 公尺，外箱維持直立。棧板為 120×80 公分，外箱不超出邊緣。</p></section>`;
 }
 
 // ------------------------------------------------------------------ packaging BOM
@@ -139,7 +139,7 @@ page.bom = () => {
   <section class="block"><div class="row"><label class="field wide">方案名稱<input type="text" data-bom="name" data-key="name" value="${esc(s.name)}"${off}></label>${[['l', '長'], ['w', '寬'], ['h', '高']].map(([k, t]) => `<label class="field">彩盒${t}（公分）${num(`box.${k}`, s.box[k], 'any', `彩盒${t}`)}</label>`).join('')}
     <label class="field wide">外箱<select data-bom="carton" data-key="carton"${off}><option value="">依混裝訂單選箱</option>${opts(p.cartons.map((c) => [c.code, `${c.name} ${E.dimLabel(c.size)}`]), s.carton)}</select></label>
     <label class="field">每箱件數（0 為自動）${num('units', s.units, 1, '每箱件數')}</label></div></section>
-  <section class="block"><h2>包材明細</h2>${table(['包材料號', '名稱', '材質', '用途', ['單件重（公克）', 'num'], ['用量', 'num'], ['單價（元）', 'num'], '版本', '供應商', '材質證明', ''], s.components.map((c, i) => `<tr><td>${text(`c.${i}.item`, c.item, '包材料號', 122)}</td><td>${text(`c.${i}.name`, c.name, '名稱', 118)}</td>
+  <section class="block"><h2>包材明細</h2>${table(['包材料號', '名稱', '材質', '用途', ['單重（公克）', 'num'], ['用量', 'num'], ['單價（元）', 'num'], '版本', '供應商', '材質證明', ''], s.components.map((c, i) => `<tr><td>${text(`c.${i}.item`, c.item, '包材料號', 122)}</td><td>${text(`c.${i}.name`, c.name, '名稱', 108)}</td>
       <td>${pick(`c.${i}.material`, mats, c.material, '材質')}</td><td>${pick(`c.${i}.layer`, Object.entries(E.LAYERS), c.layer, '用途')}</td>
       <td>${num(`c.${i}.weight`, c.weight, 'any', '單件重')}</td><td>${num(`c.${i}.qty`, c.qty, 'any', '用量')}</td><td>${num(`c.${i}.cost`, c.cost, 'any', '單價')}</td>
       <td>${text(`c.${i}.version`, c.version, '版本', 46)}</td><td>${text(`c.${i}.supplier`, c.supplier, '供應商', 84)}</td><td>${text(`c.${i}.report`, c.report, '材質證明編號', 84)}</td>
@@ -273,7 +273,8 @@ page.settings = () => {
   <section class="block"><h2>外箱規格</h2><p>勾選「專用」的外箱只給指定方案使用，不列入混裝訂單的候選。</p>${table(['代碼', '名稱', ['長', 'num'], ['寬', 'num'], ['高', 'num'], ['重量（公克）', 'num'], ['單價（元）', 'num'], '專用', ''], p.cartons.map((c, i) => `<tr><td>${esc(c.code)}</td><td>${text(`cartons.${i}.name`, c.name, `${c.code} 名稱`)}</td>${['l', 'w', 'h'].map((k) => `<td>${num(`cartons.${i}.size.${k}`, c.size[k], `${c.code} ${{ l: '長', w: '寬', h: '高' }[k]}`)}</td>`).join('')}<td>${num(`cartons.${i}.weight`, c.weight, `${c.code} 重量`)}</td><td>${num(`cartons.${i}.cost`, c.cost, `${c.code} 單價`)}</td><td>${box(`cartons.${i}.custom`, c.custom, `${c.code} 專用`)}</td><td>${drop('dropCarton', i, c.name)}</td></tr>`), 'edit')}
     ${canEdit() ? '<p class="under"><button class="btn" data-do="addCarton">新增外箱</button></p>' : ''}</section>
   <section class="block"><h2>材質</h2>${table(['代碼', '名稱', '類別', '可回收', ['EPR 費率（元／公斤）', 'num'], ''], p.materials.map((m, i) => `<tr><td>${esc(m.code)}</td><td>${text(`materials.${i}.name`, m.name, `${m.code} 名稱`)}</td><td><select data-cfg="materials.${i}.family" data-key="materials.${i}.family" aria-label="${esc(m.code)} 類別"${off}>${opts([...Object.entries(E.FAMILIES), ...(E.FAMILIES[m.family] ? [] : [[m.family, m.family]])], m.family)}</select></td><td>${box(`materials.${i}.recyclable`, m.recyclable, `${m.code} 可回收`)}</td><td>${num(`materials.${i}.epr`, m.epr, `${m.code} EPR 費率`)}</td><td>${drop('dropMaterial', i, m.name)}</td></tr>`), 'edit')}
-    ${canEdit() ? '<p class="under"><button class="btn" data-do="addMaterial">新增材質</button></p>' : ''}</section>`;
+    ${canEdit() ? '<p class="under"><button class="btn" data-do="addMaterial">新增材質</button></p>' : ''}</section>
+  ${p.sample ? `<section class="block"><h2>情境資料的來源</h2><p>A 公司是虛構個案，數值依企業與官方公開資料設定或核對。彩盒單價、年出貨量與建置費為團隊設定。</p>${table(['參數', '本站設定', '公開資料', '來源'], SOURCES.map(([k, v, t, name, url]) => `<tr><td>${k}</td><td class="wrap">${v}</td><td class="wrap">${t}</td><td class="wrap"><a href="${url}" target="_blank" rel="noopener noreferrer">${name}</a></td></tr>`), 'sources')}</section>` : ''}`;
 };
 
 /** `remote` = { audit, revisions } once loaded for a company; undefined while loading. */

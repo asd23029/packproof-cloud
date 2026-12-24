@@ -57,7 +57,7 @@ function orgPicker() {
       <label class="field">起始資料<select name="seed"><option value="blank">空白，之後用 Excel 匯入</option><option value="demo">A 公司情境資料，先熟悉操作</option></select></label><button class="btn${list.length ? '' : ' primary'}"${busy()}>建立</button></form>` : ''}
     <p class="row"><button class="btn quiet" data-do="signOut">登出</button></p>`;
 }
-const blank = () => ({ ...scenario(), skus: [], schemes: [], approvals: [], batches: [], docs: {}, log: [], cartons: scenario().cartons.filter((c) => /模組/.test(c.name)) });
+const blank = () => ({ ...scenario(), sample: false, skus: [], schemes: [], approvals: [], batches: [], docs: {}, log: [], cartons: scenario().cartons.filter((c) => /模組/.test(c.name)) });
 async function loadOrgs(auto = true) {
   G.orgs = null; render();
   try {
@@ -245,9 +245,9 @@ const act = {
   },
   design() {
     const s = scheme(S.view), units = Math.max(1, Math.min(200, Math.round(+document.getElementById('units').value) || 1));
-    const box = E.fitCarton(s.box, units), v = E.litres(box), code = `CT-${s.id}`, paper = E.find(S.project.materials, 'code', 'CORR') ?? S.project.materials[0];
+    const box = E.fitCarton(s.box, units), area = 2 * (box.l + box.w) * (box.w + box.h) / 1e4, code = `CT-${s.id}`, paper = E.find(S.project.materials, 'code', 'CORR') ?? S.project.materials[0];
     S.project.cartons = S.project.cartons.filter((c) => c.code !== code);
-    S.project.cartons.push({ code, name: `${s.id} 專用箱`, size: box, weight: Math.round(v * 10.2), cost: Math.round(v * 4.1) / 10, material: paper.code, custom: true });
+    S.project.cartons.push({ code, name: `${s.id} 專用箱`, size: box, weight: Math.round(area * 880), cost: Math.round(area * 32), material: paper.code, custom: true });
     s.carton = code; s.units = units; review(s);
     update(`為 ${s.name} 設計外箱 ${E.dimLabel(box)}，每箱 ${units} 件`); toast(`外箱改為 ${E.dimLabel(box)} 公分，重量與單價為估計值`);
   },

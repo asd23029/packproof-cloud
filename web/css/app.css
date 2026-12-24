@@ -120,12 +120,13 @@ td.num,th.num{text-align:right}
 .scroll td,.scroll th{white-space:nowrap}
 .scroll .wrap{white-space:normal;min-width:17em}
 .two .scroll .wrap{min-width:14em}
+.sources .wrap{min-width:11em}
 .edit td{padding:4px 2px} .edit th{padding-inline:4px}
 .edit input[type=date]{min-width:136px}
 .edit input:not([type=checkbox]),.edit select{min-height:36px;padding:4px 8px;border-color:var(--line)}
 .edit input[type=number]{text-align:right;min-width:66px}
 .edit input[type=text]{min-width:var(--w,96px)}
-.edit select{min-width:104px}
+.edit select{min-width:98px}
 .edit .btn.quiet{min-height:36px}
 
 .snug th,.snug td{padding-inline:6px}

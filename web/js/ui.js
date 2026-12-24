@@ -6,7 +6,7 @@ const fix = (v, d) => {
 };
 export const n0 = (v) => fix(v, 0), n1 = (v) => fix(v, 1), n2 = (v) => fix(v, 2);
 export const signed = (v, d) => `${v > 0 && Number(fix(v, d).replace(/,/g, '')) ? '+' : ''}${fix(v, d)}`;
-export const pct = (v) => `${(v * 100).toFixed(1)}%`;
+export { pct } from './engine.js';
 export const zhDate = (d) => { const [y, m, day] = d.split('-'); return `${y} 年 ${+m} 月 ${+day} 日`; };
 export const zhTime = (t) => new Date(t).toLocaleString('zh-TW', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
