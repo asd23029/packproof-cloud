@@ -6,6 +6,8 @@ let config = null;
 let session = null;
 
 const TEXT = {
+  demo: '示範帳號與密碼都是 admin。',
+  off: '目前連不上公司帳號。請稍後再試，或用 admin 登入示範資料。',
   offline: '連不上伺服器，請檢查網路。',
   conflict: '其他成員已經更新資料。',
   forbidden: '你的角色沒有這項權限，請洽公司管理者。',

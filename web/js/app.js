@@ -9,7 +9,8 @@ import { S, canApprove, canEdit, close, commit, flush, isAdmin, listen, localPro
 import { ask, beam, download, esc, n0, opts, pct, ripple, skeleton, toast, zhTime } from './ui.js';
 
 const root = document.getElementById('app');
-const G = { ready: false, start: 'demo', auth: 'signin', orgs: null, opening: '', busy: false, error: '', info: '', remote: null };
+const DEMO = 'admin';      // Account and password of the demonstration. Public by design: it opens local scenario data, never the database.
+const G = { ready: false, demo: false, start: 'demo', auth: 'signin', orgs: null, opening: '', busy: false, error: '', info: '', remote: null };
 const scheme = (id) => E.find(S.project.schemes, 'id', id);
 const size = (d) => esc(E.dimLabel(d));
 
@@ -35,16 +36,17 @@ function welcome() {
   const choice = (v, title, text) => `<label><input type="radio" name="start" data-set="start" value="${v}"${G.start === v ? ' checked' : ''}><strong>${title}</strong><span>${text}</span></label>`;
   return `<h1>在新品建檔時<br>比較包裝方案</h1><p>依包裝 BOM 彙總材質與重量，試排外箱並檢核 PPWR 要求，再比較各方案的包材費與海運費。</p>
     <fieldset class="choice"><legend class="sr">使用方式</legend>${choice('demo', '立即體驗（情境個案）', '載入 A 公司的三個品項，不需註冊。')}
-      ${G.ready ? choice('login', '登入公司帳號', '與同事共用資料，由主管核准，並保留版本與操作紀錄。') : ''}
+      ${choice('login', '登入公司帳號', `示範帳號與密碼都是 ${DEMO}。公司成員請用自己的信箱登入。`)}
       ${kept ? choice('saved', '繼續上次的試算', `${esc(kept.company)}，${n0(kept.schemes.length)} 個方案，存在這台電腦。`) : ''}</fieldset>
-    ${G.start === 'login' && G.ready ? authForm() : `<div><button class="btn primary" data-do="begin">開始使用</button></div>${messages()}<p class="small muted">試用時，計算都在你的瀏覽器裡完成，資料不會上傳。</p>`}`;
+    ${G.start === 'login' ? authForm() : `<div><button class="btn primary" data-do="begin">開始使用</button></div>${messages()}<p class="small muted">試用時，計算都在你的瀏覽器裡完成，資料不會上傳。</p>`}`;
 }
 function authForm() {
   const t = { signin: ['登入', '登入'], signup: ['建立帳號', '建立帳號'], recover: ['重設密碼', '寄送重設信'] }[G.auth];
   const other = (m, text) => `<button type="button" class="btn quiet" data-do="auth" data-id="${m}">${text}</button>`;
-  return `<form class="stack auth" data-form="${G.auth}"><h2>${t[0]}</h2><label class="field">公司信箱<input type="email" name="email" autocomplete="username" required></label>
-    ${G.auth === 'recover' ? '' : `<label class="field">密碼${G.auth === 'signup' ? '（至少 10 個字元）' : ''}<input type="password" name="password" autocomplete="${G.auth === 'signup' ? 'new-password' : 'current-password'}" minlength="${G.auth === 'signup' ? 10 : 1}" required></label>`}
-    ${messages()}<button class="btn primary"${busy()}>${t[1]}</button><p class="row">${G.auth === 'signin' ? `${other('signup', '建立帳號')}${other('recover', '忘記密碼')}` : other('signin', '回到登入')}</p></form>`;
+  return `<form class="stack auth" data-form="${G.auth}"><h2>${t[0]}</h2>${G.auth === 'signin' ? `<label class="field">帳號<input type="text" name="email" inputmode="email" autocapitalize="none" spellcheck="false" autocomplete="username" value="${DEMO}" required></label>`
+    : '<label class="field">公司信箱<input type="email" name="email" autocomplete="username" required></label>'}
+    ${G.auth === 'recover' ? '' : `<label class="field">密碼${G.auth === 'signup' ? '（至少 10 個字元）' : ''}<input type="password" name="password" autocomplete="${G.auth === 'signup' ? 'new-password' : 'current-password'}" minlength="${G.auth === 'signup' ? 10 : 1}"${G.auth === 'signin' ? ` value="${DEMO}"` : ''} required></label>`}
+    ${messages()}<button class="btn primary"${busy()}>${t[1]}</button>${G.auth === 'signin' ? `<p class="small muted">用 ${DEMO} 登入會開啟 A 公司示範資料，資料存在這台電腦，不會上傳。</p>` : ''}${G.auth === 'signin' && !G.ready ? '' : `<p class="row">${G.auth === 'signin' ? `${other('signup', '建立帳號')}${other('recover', '忘記密碼')}` : other('signin', '回到登入')}</p>`}</form>`;
 }
 const passwordForm = () => `<h1>設定新密碼</h1><form class="stack auth" data-form="password"><label class="field">新密碼（至少 10 個字元）<input type="password" name="password" autocomplete="new-password" minlength="10" required></label>${messages()}<button class="btn primary"${busy()}>儲存新密碼</button></form>`;
 function orgPicker() {
@@ -82,7 +84,7 @@ const STATE = { saved: '已儲存', dirty: '儲存中', saving: '儲存中', off
 function showStatus() {
   const el = root.querySelector('#status');
   if (!el) return;
-  el.textContent = S.team ? STATE[S.team.state] + (S.team.state === 'saved' && S.team.at ? `（${zhTime(S.team.at).split(' ').at(-1)}）` : '') : '試用中，資料存在這台電腦';
+  el.textContent = S.team ? STATE[S.team.state] + (S.team.state === 'saved' && S.team.at ? `（${zhTime(S.team.at).split(' ').at(-1)}）` : '') : G.demo ? `${DEMO} 已登入示範資料，資料存在這台電腦` : '試用中，資料存在這台電腦';
   el.className = `status ${S.team?.state === 'offline' || S.team?.state === 'expired' || S.team?.state === 'conflict' ? 'warn' : ''}`;
 }
 let mounted = [], told = {};
@@ -190,6 +192,7 @@ const versionLines = (a, b) => [['核准版本', `V${a.version}`], ['生效日',
 const act = {
   // start
   begin() {
+    G.demo = false;
     if (G.start === 'saved') openLocal(localProject() ?? scenario()); else openLocal(scenario());
     pickFirstOrder(); go('schemes');
   },
@@ -198,8 +201,9 @@ const act = {
   async signOut() { await cloud.signOut(); G.orgs = null; G.error = G.info = ''; G.auth = 'signin'; render(); },
   async leave() {
     if (S.team) { await flush(); if (unsaved() && !await ask({ title: '還有修改沒有儲存', body: '<p>目前連不上伺服器。離開後，修改會留在這台電腦，下次開啟這家公司時再繼續儲存。</p>', ok: '離開' })) return; }
-    const team = !!S.team;
-    close(); history.replaceState(null, '', location.pathname); root.innerHTML = ''; G.start = team ? 'login' : 'saved';
+    const team = !!S.team || !!cloud.user(), login = team || G.demo;
+    G.demo = false;
+    close(); history.replaceState(null, '', location.pathname); root.innerHTML = ''; G.start = login ? 'login' : 'saved';
     if (team) loadOrgs(false); else render();
   },
   // files
@@ -359,7 +363,17 @@ const set = {
 };
 
 const forms = {
-  async signin(v) { await cloud.signIn(v.email.trim(), v.password); G.busy = false; await loadOrgs(); },
+  async signin(v) {
+    if (v.email.trim().toLowerCase() === DEMO) {
+      if (v.password !== DEMO) throw new cloud.CloudError('demo');
+      const kept = localProject();
+      G.busy = false; G.demo = true;
+      openLocal(kept && (kept.sample !== undefined || kept.log?.length) ? kept : scenario());    // an untouched older scenario is replaced by the current one
+      pickFirstOrder(); go('schemes'); return;
+    }
+    if (!G.ready) throw new cloud.CloudError('off');
+    await cloud.signIn(v.email.trim(), v.password); G.busy = false; await loadOrgs();
+  },
   async signup(v) { if (await cloud.signUp(v.email.trim(), v.password)) { G.busy = false; return loadOrgs(); } G.auth = 'signin'; G.info = '驗證信已寄出，請到信箱點選連結後再登入。'; },
   async recover(v) { await cloud.recover(v.email.trim()); G.auth = 'signin'; G.info = '如果這個信箱有帳號，會收到重設密碼的信。'; },
   async password(v) { await cloud.setPassword(v.password); G.auth = 'signin'; G.busy = false; await loadOrgs(); toast('密碼已更新'); },
@@ -455,8 +469,9 @@ document.addEventListener('submit', async (e) => {
   G.busy = true; G.error = G.info = '';
   form.querySelector('button.btn:not(.quiet)').disabled = true;
   try { await forms[form.dataset.form](v); G.busy = false; if (!S.project) render(); }
-  catch (err) { if (!(err instanceof cloud.CloudError)) console.error(err); G.busy = false; G.error = err instanceof cloud.CloudError ? err.message : '沒有完成，請再試一次。'; render(); const mail = root.querySelector('.auth input[type=email]'); if (mail && v.email) mail.value = v.email; }
+  catch (err) { if (!(err instanceof cloud.CloudError)) console.error(err); G.busy = false; G.error = err instanceof cloud.CloudError ? err.message : '沒有完成，請再試一次。'; render(); const mail = root.querySelector('.auth [name=email]'); if (mail && v.email) { mail.value = v.email; const pass = root.querySelector('.auth [name=password]'); if (pass) pass.value = ''; } }
 });
+document.addEventListener('focusin', (e) => { if (e.target.matches?.('.auth input') && e.target.value === DEMO) e.target.select(); });     // typing replaces the demonstration account
 window.addEventListener('hashchange', () => { S.error = ''; S.find = ''; S.status = ''; S.shown = 50; if (S.project && location.hash.startsWith('#/')) render(true); });
 
 G.start = localProject() ? 'saved' : 'demo';
@@ -467,5 +482,10 @@ if (G.ready) {
   if (link === 'recovery') G.auth = 'password';
   else if (link === 'error') { G.start = 'login'; G.error = '這個連結已失效，請重新登入或再寄一次。'; }
   if (cloud.user()) G.start = 'login';
-  if (cloud.user() && G.auth !== 'password') await loadOrgs(); else if (!S.project) render();
+  if (!S.project && cloud.user() && G.auth !== 'password') await loadOrgs();
+  else if (!S.project) {                                    // keep what was typed while the settings were loading
+    const typed = [...root.querySelectorAll('.auth input')].map((x) => x.value), at = document.activeElement?.name;
+    render();
+    root.querySelectorAll('.auth input').forEach((x, i) => { if (typed[i] !== undefined) x.value = typed[i]; if (x.name === at) x.focus(); });
+  }
 }
