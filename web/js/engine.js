@@ -13,14 +13,14 @@ export const rulesOf = (p) => ({ ...RULES, ...p.rules });
 
 // Same rows as table 1 of the submission.
 export const MILESTONES = [
-  ['2026-08-12', '製造商須備妥技術文件與符合性聲明', '第 15、39 條'],
-  ['2026-08-12', '食品接觸包裝適用 PFAS 限值', '第 5 條'],
-  ['2028-08-12', '適用範圍內的包裝採用統一材質標示', '第 12 條'],
-  ['2030-01-01', '依可回收設計準則評估包裝等級', '第 6 條'],
-  ['2030-01-01', '塑膠包裝須達到再生料最低含量', '第 7 條'],
-  ['2030-01-01', '集合、運輸及電商包裝空隙率上限 50%', '第 24 條'],
-  ['2030-01-01', '在維持必要功能下減少重量及體積', '第 10 條'],
-  ['2038-01-01', '適用包裝須達可回收性能 A 或 B 級', '第 6 條'],
+  ['2026-08-12', '技術文件與符合性聲明', '第 15、39 條'],
+  ['2026-08-12', '食品接觸包裝的 PFAS 限值', '第 5 條'],
+  ['2028-08-12', '統一材質標示', '第 12 條'],
+  ['2030-01-01', '可回收設計分級', '第 6 條'],
+  ['2030-01-01', '塑膠再生料最低含量', '第 7 條'],
+  ['2030-01-01', '空隙率上限 50%', '第 24 條'],
+  ['2030-01-01', '包裝減重與減積', '第 10 條'],
+  ['2038-01-01', '可回收性能達 A 或 B 級', '第 6 條'],
 ];
 
 export const LAYERS = { sales: '銷售包裝', grouped: '集合包裝', transport: '運輸包裝' };
@@ -311,33 +311,33 @@ function runChecks(project, ev) {
   const add = (state, title, detail, article = '') => out.push({ state, title, detail, article });
 
   if (ev.void === null) {
-    add('todo', '運輸包裝空隙率', scheme.carton ? '彩盒放不進指定的外箱' : '隨混裝訂單出貨，依訂單選箱', '第 24 條');
+    add('todo', '空隙率', scheme.carton ? '彩盒放不進外箱' : '依訂單選箱', '第 24 條');
   } else {
     const ok = ev.void <= rules.maxVoid + 1e-9;
-    add(ok ? 'ok' : 'fail', '運輸包裝空隙率', `${pct(ev.void)}，${ok ? '符合' : '超過'}上限 ${cap}`, '第 24 條');
+    add(ok ? 'ok' : 'fail', '空隙率', `${pct(ev.void)}，${ok ? '' : '超過'}上限 ${cap}`, '第 24 條');
   }
-  add(ev.pass ? 'ok' : 'todo', '可回收材質重量占比', `${pct(ev.share)}，${ev.pass ? '通過' : '待改善'}（內部門檻 ${floor}）`);
+  add(ev.pass ? 'ok' : 'todo', '可回收占比', `${pct(ev.share)}，${ev.pass ? '' : '未達'}門檻 ${floor}`);
   const watch = [['eps', 'EPS'], ['composite', '覆膜']].filter(([f]) => sales.families[f])
     .map(([f, name]) => `${name} ${g(sales.families[f])}`);
-  add(watch.length ? 'todo' : 'ok', '材質警示', watch.length ? `含 ${watch.join('、')}` : '沒有 EPS 或覆膜');
-  if (sales.families.eps) add('todo', '塑膠再生料含量', 'EPS 須補來源證明', '第 7 條');
-  else if (sales.families.plastic) add('todo', '塑膠再生料含量', `確認其餘塑膠件 ${g(sales.families.plastic)}`, '第 7 條');
-  else add('ok', '塑膠再生料含量', '沒有塑膠件', '第 7 條');
+  add(watch.length ? 'todo' : 'ok', 'EPS 與覆膜', watch.length ? watch.join('、') : '無');
+  if (sales.families.eps) add('todo', '再生料來源', 'EPS 須附證明', '第 7 條');
+  else if (sales.families.plastic) add('todo', '再生料來源', `塑膠件 ${g(sales.families.plastic)}待確認`, '第 7 條');
+  else add('ok', '再生料來源', '無塑膠件', '第 7 條');
 
   const baseWeight = rollup(project, base).sales.weight, diff = sales.weight - baseWeight;
-  if (inUse) add('info', '銷售包裝減量', `基準 ${g(baseWeight)}`, '第 10 條');
-  else if (Math.abs(diff) < 1e-9) add('info', '銷售包裝減量', '重量不變', '第 10 條');
-  else add(diff < 0 ? 'ok' : 'todo', '銷售包裝減量', `每台${diff < 0 ? '減少' : '增加'} ${g(Math.abs(diff))}`, '第 10 條');
+  if (inUse) add('info', '包裝減量', `基準 ${g(baseWeight)}`, '第 10 條');
+  else if (Math.abs(diff) < 1e-9) add('info', '包裝減量', '不變', '第 10 條');
+  else add(diff < 0 ? 'ok' : 'todo', '包裝減量', `每台${diff < 0 ? '少' : '多'} ${g(Math.abs(diff))}`, '第 10 條');
 
   if (sku.food) {
     const has = scheme.components.some((c) => c.layer === 'sales' && /PFAS/i.test(c.report ?? ''));
-    add(has ? 'ok' : 'fail', 'PFAS 限值', has ? '已附檢測報告' : '食品接觸包裝須附檢測報告', '第 5 條');
+    add(has ? 'ok' : 'fail', 'PFAS 限值', has ? '已附報告' : '須附檢測報告', '第 5 條');
   }
   if (scheme.dropTest) add('ok', '落摔測試', inUse ? '沿用既有報告' : '已通過');
-  else add('todo', '落摔測試', boxChanged || bomChanged || inUse ? '須打樣測試' : '外箱須重測');
-  add('todo', '統一材質標示', '待施行細則公布', '第 12 條');
-  add('todo', '技術文件與符合性聲明', inUse ? '須備妥' : boxChanged ? '改版後更新' : bomChanged ? '換料後更新'
-    : cartonChanged ? '外箱改版後更新' : '須備妥', '第 15、39 條');
+  else add('todo', '落摔測試', boxChanged || bomChanged || inUse ? '待打樣測試' : '外箱待重測');
+  add('todo', '材質標示', '細則尚未公布', '第 12 條');
+  add('todo', '技術文件與聲明', inUse ? '待備妥' : boxChanged ? '改版後更新' : bomChanged ? '換料後更新'
+    : cartonChanged ? '外箱改版後更新' : '待備妥', '第 15、39 條');
   return out;
 }
 
@@ -424,8 +424,8 @@ export const lastApproval = (p, id) => p.approvals.findLast((a) => a.scheme === 
 export function blockers(project, ev) {
   const out = ev.checks.filter((c) => c.state === 'fail').map((c) => `${c.title}：${c.detail}`);
   if (!ev.scheme.dropTest) out.push('尚未通過落摔測試');
-  if (ev.scheme.carton && !ev.units) out.push('彩盒放不進指定的外箱');
-  if (!ev.scheme.components.length || !ev.weight) out.push('包裝 BOM 沒有重量');
+  if (ev.scheme.carton && !ev.units) out.push('彩盒放不進外箱');
+  if (!ev.scheme.components.length || !ev.weight) out.push('BOM 沒有重量');
   return out;
 }
 

@@ -75,7 +75,7 @@ export class ImportProblem extends Error {}
 /** Read a filled-in template. Throws ImportProblem with the sheet, row and column to fix. */
 export function readWorkbook(bytes) {
   let book;
-  try { book = readXlsx(bytes); } catch { throw new ImportProblem('讀不到這個檔案，請用 .xlsx 範本填寫後再匯入。'); }
+  try { book = readXlsx(bytes); } catch { throw new ImportProblem('無法讀取，請使用 .xlsx 範本'); }
   const table = {};
   for (const [name, cols] of Object.entries({ ...SHEETS, ...EXTRA })) {
     if (!book[name]) { if (EXTRA[name]) { table[name] = []; continue; } throw new ImportProblem(`缺少工作表「${name}」。`); }

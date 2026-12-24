@@ -30,9 +30,9 @@ export const SOURCES = [
 ];
 export const FIXED_CARTON = 'CT-STD';
 export const FREIGHT_CASES = [
-  { value: 78200, label: '2025 年 12 月 11 日運價' },
-  { value: 90000, label: '試算基準' },
-  { value: 161300, label: '2026 年 12 月 17 日運價' },
+  { value: 78200, label: '2025/12/11' },
+  { value: 90000, label: '基準' },
+  { value: 161300, label: '2026/12/17' },
 ];
 
 export function scenario() {

@@ -1,14 +1,18 @@
 // Drawings: top view of a carton (SVG) and a rotatable 3D view (canvas, no WebGL needed).
 export const COLORS = ['#257de0', '#f47230', '#00a884', '#8b6fd6', '#d9a406', '#c2496b', '#5b6b73'];
-const KRAFT = { wall: '#ead6b5', floor: '#dcc297', edge: '#8a6538' };
+let printing = false;
+/** Lines on black by default; the light theme and paper get a filled drawing. */
+const look = () => (printing || document.documentElement.dataset.theme === 'light'
+  ? { wall: '#f4f4f4', floor: '#e6e6e6', edge: '#6b6b6b', dot: '#b5b5b5', faces: [-0.12, -0.32, 0.28], line: () => 'rgba(255,255,255,.9)' }
+  : { wall: null, floor: '#0c0c0c', edge: '#8c8c8c', dot: '#4d4d4d', faces: [-0.74, -0.84, -0.6], line: (hex) => shade(hex, 0.22) });
 
 /** Top view to scale. `full` holds the largest length and width in the comparison, so drawings share one scale. */
 export function topView(carton, placements, full, color) {
   const { l, w } = carton, off = 1, x0 = 0, y0 = full.w - w;
   const layer = placements.filter((p) => p.z < 0.01);
   return `<svg class="topview" viewBox="-1 -1 ${full.l + 2} ${full.w + 2}" style="width:100%" role="img" aria-label="外箱俯視圖，長 ${l} 公分、寬 ${w} 公分">
-    <rect x="${x0}" y="${y0}" width="${l}" height="${w}" fill="${KRAFT.floor}" stroke="${KRAFT.edge}" stroke-width=".9"/>
-    ${layer.map((p) => `<rect x="${x0 + off + p.x}" y="${y0 + off + p.y}" width="${p.l}" height="${p.w}" fill="${color}" stroke="#fff" stroke-width=".5"/>`).join('')}</svg>`;
+    <rect class="tray" x="${x0}" y="${y0}" width="${l}" height="${w}"/>
+    ${layer.map((p) => `<rect x="${x0 + off + p.x}" y="${y0 + off + p.y}" width="${p.l}" height="${p.w}" fill="${color}" stroke="${color}"/>`).join('')}</svg>`;
 }
 
 const shade = (hex, k) => {
@@ -56,6 +60,7 @@ export function mount3d(canvas, view) {
     if (!width) return;
     canvas.width = width * dpr; canvas.height = height * dpr;
     const c = canvas.getContext('2d'), { l, w, h } = view.carton, f = view.full;
+    const ink = look();
     const [cy, sy, cp, sp] = [Math.cos(at.yaw), Math.sin(at.yaw), Math.cos(at.pitch), Math.sin(at.pitch)];
     const v = [cp * cy, cp * sy, sp];
     const scale = Math.min(width / Math.hypot(f.l, f.w), height / (Math.hypot(f.l, f.w) * 0.56 + f.h)) * 0.97;
@@ -76,13 +81,15 @@ export function mount3d(canvas, view) {
     };
     c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, width, height); c.lineJoin = 'round';
     const outer = { x: 0, y: 0, z: 0, l, w, h };
-    [2, 0, 1].forEach((a) => poly(face(outer, a, v[a] < 0), a === 2 ? KRAFT.floor : KRAFT.wall, KRAFT.edge, 1.2));
+    [2, 0, 1].forEach((a) => poly(face(outer, a, v[a] < 0), a === 2 ? ink.floor : ink.wall, ink.edge, 1.1));
+    c.fillStyle = ink.dot;
+    if (v[2] > 0) for (let x = 5; x < l; x += 5) for (let y = 5; y < w; y += 5) { const [a, b] = pt(x, y, 0); c.beginPath(); c.arc(a, b, 0.9, 0, 7); c.fill(); }
     const boxes = view.placements.slice(0, view.show ?? view.placements.length).map((b) => ({ ...b, x: b.x + 1, y: b.y + 1 }));
     for (const i of paintOrder(boxes, v)) {
       const b = boxes[i], color = view.colors[b.label] ?? COLORS[0];
-      [[0, -0.12], [1, -0.32], [2, 0.28]].forEach(([a, k]) => poly(face(b, a, v[a] > 0), shade(color, k), 'rgba(255,255,255,.85)', 1));
+      ink.faces.forEach((k, a) => poly(face(b, a, v[a] > 0), shade(color, k), ink.line(color), 1.1));
     }
-    [0, 1, 2].forEach((a) => poly(face(outer, a, v[a] > 0), null, KRAFT.edge, 1.2, [5, 4]));
+    [0, 1, 2].forEach((a) => poly(face(outer, a, v[a] > 0), null, ink.edge, 1.1, [4, 5]));
   };
   let from = null;
   canvas.onpointerdown = (e) => { from = [e.clientX, e.clientY, at.yaw, at.pitch]; canvas.setPointerCapture(e.pointerId); };
@@ -109,4 +116,19 @@ let mounted = [];
 const alive = () => (mounted = mounted.filter((m) => m.canvas.isConnected));
 const redraw = (group) => alive().forEach((m) => { if (m.group === group) m.draw(); });
 export const redrawAll = () => alive().forEach((m) => m.draw());
-if (typeof window !== 'undefined') window.addEventListener('resize', redrawAll);
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', redrawAll);
+  window.addEventListener('beforeprint', () => { printing = true; redrawAll(); });
+  window.addEventListener('afterprint', () => { printing = false; redrawAll(); });
+}
+/** Load the boxes one after another, in packing order. */
+export function load(shown) {
+  const total = shown.view.placements.length, start = performance.now();
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  const tick = (now) => {
+    shown.view.show = Math.min(total, Math.ceil(((now - start) / 700) * total));
+    shown.draw();
+    if (shown.view.show < total) requestAnimationFrame(tick);
+  };
+  shown.view.show = 0; shown.draw(); requestAnimationFrame(tick);
+}
