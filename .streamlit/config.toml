@@ -1,7 +1,0 @@
-[client]
-# Navigation lives in the sidebar radio of app.py.
-showSidebarNavigation = false
-toolbarMode = "minimal"
-
-[theme]
-primaryColor = "#1570EF"

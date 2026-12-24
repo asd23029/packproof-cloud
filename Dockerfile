@@ -1,16 +1,14 @@
-FROM python:3.12-slim
-ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+# Tests run first: an image is only produced when every figure and permission rule still holds.
+FROM node:22-alpine AS test
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY . .
-# Verify the calculation engine and every page before replacing the running service.
-RUN python -m pip install --no-cache-dir pytest && \
-    python -m compileall -q app.py packfit scripts && \
-    python -m pytest -q tests && \
-    python -m pip uninstall -y pytest
-RUN useradd --create-home --uid 10001 appuser && chown -R appuser:appuser /app
-USER appuser
-ENV HOME=/home/appuser
-EXPOSE 8501
-CMD ["sh","-c","exec streamlit run app.py --server.address=0.0.0.0 --server.port=${PORT:-8501} --server.headless=true"]
+RUN npm test && touch /tests-passed
+
+FROM nginxinc/nginx-unprivileged:stable-alpine
+ENV PORT=8080 SUPABASE_URL= SUPABASE_ANON_KEY=
+COPY --from=test /tests-passed /tests-passed
+COPY deploy/nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY web /usr/share/nginx/html
+EXPOSE 8080

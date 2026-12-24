@@ -1,7 +1,0 @@
-# Direct dependencies for PackFit (tested 2026-12-16 with Python 3.12/3.13).
-streamlit==1.68.0
-pandas==3.0.5
-numpy==2.5.3
-openpyxl==3.1.5
-plotly==7.2.0
-requests==2.34.2

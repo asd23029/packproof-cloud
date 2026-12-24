@@ -1,0 +1,492 @@
+// PackFit calculation engine: packaging BOM roll-up, carton packing, PPWR pre-assessment, unit cost.
+// Pure functions without DOM access, so the same file runs in the browser and in `node --test`.
+// Dimensions are centimetres, weights grams, money NT$.
+
+/** Default thresholds. Each project carries its own copy, so a company can update them. */
+export const RULES = {
+  version: 'PPWR-2026.12',
+  maxVoid: 0.5,          // Art. 24: grouped, transport and e-commerce packaging
+  targetVoid: 0.4,       // internal target for mixed orders
+  recyclableScreen: 0.8, // internal screening threshold, not a PPWR performance grade
+};
+export const rulesOf = (p) => ({ ...RULES, ...p.rules });
+
+// Same rows as table 1 of the submission.
+export const MILESTONES = [
+  ['2026-08-12', '製造商須備妥技術文件與符合性聲明', '第 15、39 條'],
+  ['2026-08-12', '食品接觸包裝適用 PFAS 限值', '第 5 條'],
+  ['2028-08-12', '適用範圍內的包裝採用統一材質標示', '第 12 條'],
+  ['2030-01-01', '依可回收設計準則評估包裝等級', '第 6 條'],
+  ['2030-01-01', '塑膠包裝須達到再生料最低含量', '第 7 條'],
+  ['2030-01-01', '集合、運輸及電商包裝空隙率上限 50%', '第 24 條'],
+  ['2030-01-01', '在維持必要功能下減少重量及體積', '第 10 條'],
+  ['2038-01-01', '適用包裝須達可回收性能 A 或 B 級', '第 6 條'],
+];
+
+export const LAYERS = { sales: '銷售包裝', grouped: '集合包裝', transport: '運輸包裝' };
+export const STATUS = { draft: '草稿', approved: '已核准', needs_review: '待重新確認' };
+export const FAMILIES = { paper: '紙', pulp: '紙漿', plastic: '塑膠', eps: '發泡塑膠', composite: '複合材', other: '其他' };
+
+const EPS = 1e-6;
+export const CLEARANCE = 2;                 // reserved on every axis of a carton
+const PALLET = [120, 80];                   // EUR pallet
+const CONTAINER = [1203, 235, 239];         // 40' container, inside
+const div = (a, b) => Math.floor((a + EPS) / b);
+const sum = (xs, f = (x) => x) => xs.reduce((t, x) => t + f(x), 0);
+
+export const litres = (d) => (d.l * d.w * d.h) / 1000;
+export const dimLabel = (d) => `${d.l}×${d.w}×${d.h}`;
+export const usable = (d) => ({
+  l: Math.max(d.l - CLEARANCE, 0), w: Math.max(d.w - CLEARANCE, 0), h: Math.max(d.h - CLEARANCE, 0),
+});
+export const voidRatio = (outer, content) => Math.max(0, (outer - content) / outer);
+
+// ------------------------------------------------------------------ geometry
+export function orientations(d, upright = false) {
+  const { l, w, h } = d;
+  const all = [[l, w, h], [l, h, w], [w, l, h], [w, h, l], [h, l, w], [h, w, l]];
+  const seen = new Set();
+  return all.filter((o) => {
+    const key = o.join();
+    if ((upright && o[2] !== h) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** Most identical boxes in a uniform grid inside `inner`. */
+export function gridFit(item, inner, upright = false) {
+  let best = { count: 0, o: [item.l, item.w, item.h], grid: [0, 0, 0] };
+  for (const o of orientations(item, upright)) {
+    const grid = [div(inner.l, o[0]), div(inner.w, o[1]), div(inner.h, o[2])];
+    const count = grid[0] * grid[1] * grid[2];
+    if (count > best.count) best = { count, o, grid };
+  }
+  return best;
+}
+
+export function gridPlacements(item, inner, count, label, upright = false) {
+  const { count: max, o, grid } = gridFit(item, inner, upright);
+  const out = [];
+  for (let k = 0; k < grid[2]; k++)
+    for (let j = 0; j < grid[1]; j++)
+      for (let i = 0; i < grid[0]; i++)
+        if (out.length < Math.min(max, count))
+          out.push({ label, x: i * o[0], y: j * o[1], z: k * o[2], l: o[0], w: o[1], h: o[2] });
+  return out;
+}
+
+/** Smallest carton for `units` upright boxes in a grid, clearance included. */
+export function fitCarton(item, units) {
+  let best = null;
+  for (let a = 1; a <= units; a++) {
+    if (units % a) continue;
+    for (let b = 1; b <= units / a; b++) {
+      if ((units / a) % b) continue;
+      const c = units / a / b;
+      for (const [p, q] of [[item.l, item.w], [item.w, item.l]]) {
+        const round = (v) => Math.round(v * 10) / 10;
+        let l = round(a * p + CLEARANCE), w = round(b * q + CLEARANCE);
+        const h = round(c * item.h + CLEARANCE);
+        if (w > l) [l, w] = [w, l];
+        const d = { l, w, h };
+        const v = litres(d);
+        if (!best || v < best.v - EPS || (Math.abs(v - best.v) <= EPS && h < best.d.h)) best = { v, d };
+      }
+    }
+  }
+  return best.d;
+}
+
+/** Boxes of footprint a×b in one layer, mixing the two horizontal directions. */
+export function perLayer(length, width, a, b) {
+  let best = 0;
+  for (let n = 0; n <= div(length, a); n++)
+    best = Math.max(best, n * div(width, b) + div(length - n * a, b) * div(width, a));
+  return best;
+}
+export const palletLayer = (c) => perLayer(...PALLET, c.l, c.w);
+export const stackedCartons = (c) => perLayer(CONTAINER[0], CONTAINER[1], c.l, c.w) * div(CONTAINER[2], c.h);
+
+// ------------------------------------------------------------------ mixed orders
+function random(seed) {                      // mulberry32, so a result can be reproduced
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const hits = (a, x, y, z, l, w, h) =>
+  x < a.x + a.l - EPS && a.x < x + l - EPS && y < a.y + a.w - EPS && a.y < y + w - EPS &&
+  z < a.z + a.h - EPS && a.z < z + h - EPS;
+
+function supported(placed, x, y, z, l, w) {
+  if (z < EPS) return true;
+  let area = 0;
+  for (const p of placed) {
+    if (Math.abs(p.z + p.h - z) > EPS) continue;
+    const ox = Math.min(x + l, p.x + p.l) - Math.max(x, p.x);
+    const oy = Math.min(y + w, p.y + p.w) - Math.max(y, p.y);
+    if (ox > EPS && oy > EPS) {
+      if (p.topClear) return false;
+      area += ox * oy;
+    }
+  }
+  return area >= l * w - 1e-3;
+}
+
+function place(sequence, inner, rnd) {
+  const placed = [];
+  let points = [[0, 0, 0]];
+  for (const item of sequence) {
+    let best = null, bestKey = null;
+    for (const [x, y, z] of points) {
+      for (const [l, w, h] of orientations(item.box, item.upright)) {
+        if (x + l > inner.l + EPS || y + w > inner.w + EPS || z + h > inner.h + EPS) continue;
+        if (placed.some((p) => hits(p, x, y, z, l, w, h))) continue;
+        if (!supported(placed, x, y, z, l, w)) continue;
+        const key = [rnd() < 0.5 ? z + h : z, x + y, rnd()];
+        if (!best || key[0] < bestKey[0] || (key[0] === bestKey[0] &&
+            (key[1] < bestKey[1] || (key[1] === bestKey[1] && key[2] < bestKey[2])))) {
+          best = { label: item.label, x, y, z, l, w, h, topClear: item.topClear };
+          bestKey = key;
+        }
+      }
+    }
+    if (!best) return null;
+    const n = best;
+    const next = [...points, [n.x + n.l, n.y, n.z], [n.x, n.y + n.w, n.z], [n.x, n.y, n.z + n.h]];
+    for (const p of placed) {
+      next.push([p.x + p.l, n.y, n.z], [n.x, p.y + p.w, n.z], [p.x + p.l, p.y, n.z], [p.x, p.y + p.w, n.z]);
+    }
+    placed.push(n);
+    const seen = new Set();
+    points = next.filter((q) => {
+      const key = q.join();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return !placed.some((p) => q[0] >= p.x - EPS && q[0] < p.x + p.l - EPS && q[1] >= p.y - EPS &&
+        q[1] < p.y + p.w - EPS && q[2] >= p.z - EPS && q[2] < p.z + p.h - EPS);
+    });
+  }
+  return placed;
+}
+
+/**
+ * Trial packing of a mixed order (problem definition: Martello, Pisinger & Vigo, 2000).
+ * Large boxes go first. Every box rests on the floor or is fully supported; `upright` boxes stay
+ * standing and nothing rests on `topClear` boxes. When an order does not fit, the placing sequence
+ * is varied and tried again. Returns placements in loading order, or null.
+ */
+export function packMixed(lines, carton, tries = 120, seed = 1) {
+  const inner = usable(carton);
+  const items = lines.flatMap((ln) => Array.from({ length: ln.qty }, () => ln));
+  if (sum(items, (i) => litres(i.box)) > litres(inner) + EPS) return null;
+  for (const ln of lines)
+    if (ln.qty && !orientations(ln.box, ln.upright)
+      .some((o) => o[0] <= inner.l + EPS && o[1] <= inner.w + EPS && o[2] <= inner.h + EPS)) return null;
+  const rnd = random(seed);
+  for (let t = 0; t < tries; t++) {
+    const seq = items.map((i) => [-litres(i.box) * (t === 0 ? 1 : 0.3 + 1.4 * rnd()), i])
+      .sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    const placed = place(seq, inner, rnd);
+    if (placed) return placed;
+  }
+  return null;
+}
+
+const cache = new Map();
+export function packCached(lines, carton) {
+  const key = JSON.stringify([lines, carton]);
+  if (!cache.has(key)) {
+    if (cache.size > 300) cache.clear();
+    cache.set(key, packMixed(lines, carton));
+  }
+  return cache.get(key);
+}
+
+export const orderContent = (lines) => sum(lines, (ln) => litres(ln.box) * ln.qty);
+
+/** All shared cartons with the result for this order, smallest first. */
+export function cartonCandidates(project, lines) {
+  const content = orderContent(lines);
+  return project.cartons.filter((c) => !c.custom).map((carton) => {
+    const placements = packCached(lines, carton.size);
+    return {
+      carton, placements, fits: !!placements, void: voidRatio(litres(carton.size), content),
+      freight: cartonFreight(project, carton), pallet: palletLayer(carton.size),
+    };
+  }).sort((a, b) => litres(a.carton.size) - litres(b.carton.size));
+}
+
+export const cartonFreight = (project, carton) =>
+  (project.freight.container * litres(carton.size)) / (project.freight.m3 * 1000);
+
+// ------------------------------------------------------------------ project lookups
+export const find = (list, key, value) => list.find((x) => x[key] === value);
+export const skuOf = (p, code) => find(p.skus, 'sku', code);
+export const schemesFor = (p, sku) => p.schemes.filter((s) => s.sku === sku);
+/** The scheme in use, which the other schemes of the item are compared with. */
+export const baseline = (p, sku) =>
+  schemesFor(p, sku).find((s) => s.status !== 'draft') ?? schemesFor(p, sku)[0];
+
+export function orderLines(project, order) {
+  return order.map(([code, qty]) => {
+    const sku = skuOf(project, code);
+    return { label: code, box: baseline(project, code).box, qty, upright: !!sku.upright, topClear: !!sku.topClear };
+  });
+}
+
+// ------------------------------------------------------------------ evaluation
+export function rollup(project, scheme) {
+  const out = {};
+  for (const layer of Object.keys(LAYERS)) out[layer] = { weight: 0, recyclable: 0, families: {} };
+  for (const c of scheme.components) {
+    const m = find(project.materials, 'code', c.material);
+    const row = out[c.layer], w = c.weight * c.qty;
+    row.weight += w;
+    if (m.recyclable) row.recyclable += w;
+    row.families[m.family] = (row.families[m.family] ?? 0) + w;
+  }
+  return out;
+}
+
+export function evaluate(project, scheme) {
+  const sku = skuOf(project, scheme.sku);
+  const layers = rollup(project, scheme);
+  const sales = layers.sales;
+  const share = sales.weight ? sales.recyclable / sales.weight : 0;
+  const carton = scheme.carton ? find(project.cartons, 'code', scheme.carton) : null;
+  let units = 0, ratio = null, perContainer = 0, placements = [], cartonCost = 0, epr = 0;
+  if (carton) {
+    const inner = usable(carton.size);
+    const { count } = gridFit(scheme.box, inner, sku.upright);
+    units = Math.min(scheme.units || count, count);
+    if (units) {
+      ratio = voidRatio(litres(carton.size), units * litres(scheme.box));
+      placements = gridPlacements(scheme.box, inner, units, scheme.sku, sku.upright);
+      perContainer = Math.floor((project.freight.m3 * 1000) / litres(carton.size)) * units;
+      cartonCost = carton.cost / units;
+      const m = find(project.materials, 'code', carton.material ?? 'CORR');
+      const w = carton.weight / units;
+      layers.transport.weight += w;
+      if (m.recyclable) layers.transport.recyclable += w;
+      epr += (w / 1000) * m.epr;
+    }
+  }
+  let packaging = cartonCost;
+  for (const c of scheme.components) {
+    const per = c.layer === 'transport' && units ? units : 1;
+    packaging += (c.cost * c.qty) / per;
+    epr += ((c.weight * c.qty) / 1000) * find(project.materials, 'code', c.material).epr / per;
+  }
+  const freight = perContainer ? project.freight.container / perContainer : 0;
+  const ev = {
+    scheme, sku, carton, layers, weight: sales.weight, share,
+    pass: share >= rulesOf(project).recyclableScreen - 1e-9, units, void: ratio, perContainer, placements,
+    packaging, freight, epr, total: packaging + freight,
+  };
+  ev.checks = runChecks(project, ev);
+  ev.blocked = ev.checks.some((c) => c.state === 'fail');
+  return ev;
+}
+
+const salesLines = (s) => JSON.stringify(s.components.filter((c) => c.layer === 'sales')
+  .map((c) => [c.item, c.material, c.weight, c.qty]).sort());
+const pct = (v) => `${(v * 100).toFixed(1)}%`;
+const g = (v) => `${+v.toFixed(1)} 公克`;
+
+function runChecks(project, ev) {
+  const { scheme, sku } = ev, sales = ev.layers.sales, base = baseline(project, scheme.sku), rules = rulesOf(project);
+  const cap = `${+(rules.maxVoid * 100).toFixed(1)}%`, floor = `${+(rules.recyclableScreen * 100).toFixed(1)}%`;
+  const inUse = scheme.id === base.id;
+  const boxChanged = dimLabel(scheme.box) !== dimLabel(base.box);
+  const bomChanged = salesLines(scheme) !== salesLines(base);
+  const cartonChanged = scheme.carton !== base.carton;
+  const out = [];
+  const add = (state, title, detail, article = '') => out.push({ state, title, detail, article });
+
+  if (ev.void === null) {
+    add('todo', '運輸包裝空隙率', scheme.carton ? '彩盒放不進指定的外箱' : '隨混裝訂單出貨，依訂單選箱', '第 24 條');
+  } else {
+    const ok = ev.void <= rules.maxVoid + 1e-9;
+    add(ok ? 'ok' : 'fail', '運輸包裝空隙率', `${pct(ev.void)}，${ok ? '符合' : '超過'}上限 ${cap}`, '第 24 條');
+  }
+  add(ev.pass ? 'ok' : 'todo', '可回收材質重量占比', `${pct(ev.share)}，${ev.pass ? '通過' : '待改善'}（內部門檻 ${floor}）`);
+  const watch = [['eps', 'EPS'], ['composite', '覆膜']].filter(([f]) => sales.families[f])
+    .map(([f, name]) => `${name} ${g(sales.families[f])}`);
+  add(watch.length ? 'todo' : 'ok', '材質警示', watch.length ? `含 ${watch.join('、')}` : '沒有 EPS 或覆膜');
+  if (sales.families.eps) add('todo', '塑膠再生料含量', 'EPS 須補來源證明', '第 7 條');
+  else if (sales.families.plastic) add('todo', '塑膠再生料含量', `確認其餘塑膠件 ${g(sales.families.plastic)}`, '第 7 條');
+  else add('ok', '塑膠再生料含量', '沒有塑膠件', '第 7 條');
+
+  const baseWeight = rollup(project, base).sales.weight, diff = sales.weight - baseWeight;
+  if (inUse) add('info', '銷售包裝減量', `基準 ${g(baseWeight)}`, '第 10 條');
+  else if (Math.abs(diff) < 1e-9) add('info', '銷售包裝減量', '重量不變', '第 10 條');
+  else add(diff < 0 ? 'ok' : 'todo', '銷售包裝減量', `每台${diff < 0 ? '減少' : '增加'} ${g(Math.abs(diff))}`, '第 10 條');
+
+  if (sku.food) {
+    const has = scheme.components.some((c) => c.layer === 'sales' && /PFAS/i.test(c.report ?? ''));
+    add(has ? 'ok' : 'fail', 'PFAS 限值', has ? '已附檢測報告' : '食品接觸包裝須附檢測報告', '第 5 條');
+  }
+  if (scheme.dropTest) add('ok', '落摔測試', inUse ? '沿用既有報告' : '已通過');
+  else add('todo', '落摔測試', boxChanged || bomChanged || inUse ? '須打樣測試' : '外箱須重測');
+  add('todo', '統一材質標示', '待施行細則公布', '第 12 條');
+  add('todo', '技術文件與符合性聲明', inUse ? '須備妥' : boxChanged ? '改版後更新' : bomChanged ? '換料後更新'
+    : cartonChanged ? '外箱改版後更新' : '須備妥', '第 15、39 條');
+  return out;
+}
+
+/** Lowest total cost among schemes that pass the screen and have no failed check. */
+export const bestScheme = (evs) => evs.filter((e) => e.pass && !e.blocked && e.units)
+  .sort((a, b) => a.total - b.total)[0] ?? null;
+
+/**
+ * Split the saving per unit against the scheme in use into carton, sales box and packaging price.
+ * When the sales box changes, the carton part is what a carton fitted to the current box would save.
+ */
+export function savings(project, ev) {
+  const b = evaluate(project, baseline(project, ev.scheme.sku));
+  let carton = b.freight - ev.freight, box = 0;
+  if (dimLabel(ev.scheme.box) !== dimLabel(b.scheme.box) && b.units) {
+    const fitted = Math.floor((project.freight.m3 * 1000) / litres(fitCarton(b.scheme.box, b.units))) * b.units;
+    const freight = project.freight.container / fitted;
+    carton = b.freight - freight;
+    box = freight - ev.freight;
+  }
+  return { base: b, carton, box, price: b.packaging - ev.packaging, total: b.total - ev.total };
+}
+
+/** Container loading by regular stacking and units per pallet layer. */
+export function loading(project, ev) {
+  if (!ev.units) return null;
+  const stacked = stackedCartons(ev.carton.size) * ev.units;
+  return { stacked, total: ev.packaging + project.freight.container / stacked, pallet: palletLayer(ev.carton.size) * ev.units };
+}
+
+/** First-year result of switching to `ev`: annual saving, saving after first-year fees, break-even units. */
+export function firstYear(project, ev) {
+  const per = savings(project, ev).total, units = ev.sku.annual;
+  const fee = project.fees.subscription + project.fees.setup;
+  return { per, annual: per * units, fee, net: per * units - fee, breakEven: per > 0 ? Math.ceil(fee / per) : null };
+}
+
+// ------------------------------------------------------------------ change impact
+const bump = (v) => `v${(parseInt(String(v).replace(/\D/g, ''), 10) || 1) + 1}`;
+
+/** Apply a change to every BOM line with `item`; approved schemes go back to review. Returns scheme ids. */
+export function applyChange(project, item, change) {
+  const touched = [];
+  for (const s of project.schemes) {
+    let hit = false;
+    s.components = s.components.map((c) => {
+      if (c.item !== item) return c;
+      hit = true;
+      // A certificate belongs to the supplier and material it was issued for.
+      const report = 'supplier' in change || 'material' in change ? '' : c.report;
+      return { ...c, report, ...change, version: bump(c.version) };
+    });
+    if (!hit) continue;
+    touched.push(s.id);
+    if ('weight' in change || 'material' in change) retest(project, s);
+    if (s.status === 'approved') s.status = 'needs_review';
+  }
+  return touched;
+}
+
+export function previewChange(project, item, change) {
+  const after = structuredClone(project);
+  return applyChange(after, item, change).map((id) => ({
+    before: evaluate(project, find(project.schemes, 'id', id)), after: evaluate(after, find(after.schemes, 'id', id)),
+  }));
+}
+
+/** The drop test no longer covers this scheme: it and its report have to be renewed. */
+export function retest(project, scheme) {
+  scheme.dropTest = false;
+  if (project.docs?.[scheme.id]?.drop) delete project.docs[scheme.id].drop;
+}
+
+// ------------------------------------------------------------------ approvals and shipped batches
+const plain = (v) => (Array.isArray(v) ? v.map(plain) : v && typeof v === 'object'
+  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, plain(v[k])])) : v);
+export const same = (a, b) => JSON.stringify(plain(a)) === JSON.stringify(plain(b));
+export const isoDate = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+export const approvalsOf = (p, sku) => p.approvals.filter((a) => a.sku === sku);
+export const lastApproval = (p, id) => p.approvals.findLast((a) => a.scheme === id) ?? null;
+
+/** Reasons that keep a scheme from being approved; empty when it can be. */
+export function blockers(project, ev) {
+  const out = ev.checks.filter((c) => c.state === 'fail').map((c) => `${c.title}：${c.detail}`);
+  if (!ev.scheme.dropTest) out.push('尚未通過落摔測試');
+  if (ev.scheme.carton && !ev.units) out.push('彩盒放不進指定的外箱');
+  if (!ev.scheme.components.length || !ev.weight) out.push('包裝 BOM 沒有重量');
+  return out;
+}
+
+/** Earliest date a new approval of this item may take effect: only the first may lie in the past. */
+export const earliest = (project, sku, today = isoDate()) => (approvalsOf(project, sku).length ? today : '2000-01-01');
+
+/** Freeze the scheme as its next version. Earlier versions stay in `approvals` untouched. */
+export function approve(project, id, { effective, note = '', by = '', at = new Date().toISOString() }) {
+  const scheme = find(project.schemes, 'id', id);
+  for (const s of schemesFor(project, scheme.sku)) if (s !== scheme && s.status !== 'draft') s.status = 'draft';
+  scheme.status = 'approved';
+  const ev = evaluate(project, scheme), used = new Set(scheme.components.map((c) => c.material));
+  if (ev.carton) used.add(ev.carton.material);
+  const r = (v, d) => (v === null ? null : +v.toFixed(d));
+  const approval = {
+    sku: scheme.sku, scheme: id, version: 1 + project.approvals.filter((a) => a.scheme === id).length, effective, note, by, at,
+    snapshot: structuredClone({
+      scheme, sku: ev.sku, carton: ev.carton, materials: project.materials.filter((m) => used.has(m.code)), docs: project.docs[id] ?? {}, rules: rulesOf(project),
+      result: { weight: r(ev.weight, 2), share: r(ev.share, 4), void: r(ev.void, 4), units: ev.units, perContainer: ev.perContainer, packaging: r(ev.packaging, 2), freight: r(ev.freight, 2), total: r(ev.total, 2) },
+    }),
+  };
+  project.approvals.push(approval);
+  return approval;
+}
+
+/** The approved version of an item in force on a date (latest effective date, then latest approval). */
+export function versionAt(project, sku, date) {
+  let hit = null;
+  for (const a of approvalsOf(project, sku)) if (a.effective <= date && (!hit || a.effective >= hit.effective)) hit = a;
+  return hit;
+}
+
+/** A project that holds only one approved snapshot, so old versions are shown with their own data. */
+export const snapshotProject = (project, a) => ({
+  ...project, skus: [a.snapshot.sku], materials: a.snapshot.materials, cartons: a.snapshot.carton ? [a.snapshot.carton] : [],
+  schemes: [a.snapshot.scheme], docs: { [a.scheme]: a.snapshot.docs }, rules: a.snapshot.rules, approvals: [a],
+});
+
+// ------------------------------------------------------------------ supporting documents
+/** Documents a scheme needs, each with what is on file and whether it is missing or out of date. */
+export function documents(project, scheme, today = isoDate()) {
+  const ev = evaluate(project, scheme), held = project.docs[scheme.id] ?? {}, f = ev.layers.sales.families;
+  const list = scheme.components.map((c) => ({ key: `item:${c.item}`, title: '材質證明', scope: `${c.item} ${c.name} ${c.version}`, article: '', no: c.report, ...(held[`item:${c.item}`] ?? {}), ...(c.report ? { no: c.report } : { no: '' }) }));
+  const add = (key, title, article) => list.push({ key, title, scope: scheme.name, article, no: '', ...(held[key] ?? {}) });
+  add('drop', '落摔測試報告', '');
+  if (f.eps || f.plastic || f.composite) add('recycled', '塑膠再生料來源證明', '第 7 條');
+  if (ev.sku.food) add('pfas', 'PFAS 檢測報告', '第 5 條');
+  add('technical', '技術文件', '第 15 條');
+  add('declaration', '歐盟符合性聲明', '第 39 條');
+  return list.map((d) => ({ ...d, state: !d.no ? 'missing' : d.expires && d.expires < today ? 'expired' : 'ok' }));
+}
+
+// ------------------------------------------------------------------ project files
+/** Fill in what older or hand-made project files lack. Throws when the file is not a project. */
+export function migrate(p) {
+  if (!p || typeof p !== 'object' || !Array.isArray(p.skus) || !Array.isArray(p.schemes) || !Array.isArray(p.cartons) || !Array.isArray(p.materials)) throw new Error('not a project');
+  p.rules = rulesOf(p); p.docs ??= {}; p.approvals ??= []; p.batches ??= []; p.log ??= [];
+  p.freight ??= { container: 90000, m3: 65 }; p.fees ??= { subscription: 0, setup: 0 };
+  p.schemes.forEach((s) => { delete s.approvedAt; });
+  p.schemes.forEach((s) => evaluate(p, s));
+  // Schemes marked approved without a record get one, so every approved scheme has a version.
+  p.schemes.filter((s) => s.status === 'approved' && !same(lastApproval(p, s.id)?.snapshot.scheme, s))
+    .forEach((s) => approve(p, s.id, { effective: isoDate(), note: '載入時建立' }));
+  return p;
+}

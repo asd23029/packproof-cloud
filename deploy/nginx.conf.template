@@ -1,0 +1,29 @@
+# ${PORT}, ${SUPABASE_URL} and ${SUPABASE_ANON_KEY} are filled in when the container starts.
+server_tokens off;
+
+server {
+  listen ${PORT};
+  root /usr/share/nginx/html;
+  index index.html;
+  charset utf-8;
+  expires epoch;          # always revalidate, so a new release reaches everyone at once
+
+  gzip on;
+  gzip_vary on;
+  gzip_min_length 1000;
+  gzip_types text/css text/javascript application/javascript application/json;
+
+  add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ${SUPABASE_URL}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+  add_header Strict-Transport-Security "max-age=31536000" always;
+  add_header X-Content-Type-Options "nosniff" always;
+  add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+  add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+
+  # The path Render has checked since the first release.
+  location = /_stcore/health { access_log off; default_type text/plain; return 200 "ok"; }
+
+  # Public settings. The key is Supabase's publishable key; row level security protects the data.
+  location = /config.json { default_type application/json; return 200 '{"url":"${SUPABASE_URL}","key":"${SUPABASE_ANON_KEY}"}'; }
+
+  location / { try_files $uri $uri/ =404; }
+}

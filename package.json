@@ -1,0 +1,8 @@
+{
+  "name": "packfit",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "scripts": { "test": "node --test test/*.test.mjs", "start": "python3 -m http.server 8080 --directory web" },
+  "devDependencies": { "@electric-sql/pglite": "0.6.4" }
+}

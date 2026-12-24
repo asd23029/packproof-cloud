@@ -1,16 +1,30 @@
-# PackFit deployment
+# 部署 PackFit
 
-The production `Dockerfile` runs `compileall` and the full `pytest` suite
-before an image can deploy; GitHub Actions `verify.yml` builds the same image.
+推送到 `packfit` 分支後，GitHub Actions 會建置映像檔並執行全部測試，通過後 Render 自動換版。
 
-`render.yaml` defines a **new** service, `packfit-cloud`, so the existing
-PackProof service keeps running. Create it from the Blueprint, then set
-`SUPABASE_ANON_KEY` in the Render dashboard if sign-in is wanted. Without it,
-the app runs in guest mode with the scenario dataset.
+## 開啟公司帳號
 
-Signed-in projects are stored as JSON at `<user_id>/packfit/project.json` in the
-existing private bucket `packproof-private`, so the per-user Storage policy
-already in place applies unchanged.
+1. **建立資料表**：在 Supabase 的 SQL Editor 執行 `supabase/migrations/20261224_packfit_workspaces.sql`。可以重複執行，不影響其他資料表。
+2. **設定登入**（Authentication）
+   - URL Configuration：把網站網址加入 Redirect URLs。
+   - Email：開啟 Confirm email，密碼至少 10 個字元，並開啟外洩密碼檢查。
+   - SMTP：改用公司自己的寄信服務。Supabase 內建寄信有嚴格的數量限制，只適合測試。
+3. **設定 Render 環境變數**：`SUPABASE_URL` 與 `SUPABASE_ANON_KEY`（publishable 或 anon 金鑰，不可使用 `service_role`）。儲存後重新部署，首頁就會出現「登入公司帳號」。
 
-Smoke check: open the app → 立即體驗 → 新品包裝方案 → confirm the 3D view and
-that 方案 C is recommended.
+## 正式使用前
+
+- Render 免費方案閒置 15 分鐘會休眠，喚醒約需一分鐘。日常作業請改用 `starter` 以上方案。
+- Supabase 免費專案一週沒有使用會暫停，也沒有每日備份。正式資料請用付費方案，並定期測試還原。
+- 管理者可在「ERP 匯入匯出」下載全部資料，在「成員與權限」永久刪除公司資料。
+- 綁定公司網域後，記得更新 Supabase 的 Redirect URLs。
+
+## 上線後檢查
+
+1. 首頁顯示兩個 3D 外箱，空隙率為 58.9% 與 38.2%。
+2. 立即體驗 → 新品包裝方案：方案 C 每台合計 72.5 元，全年約省 600,818 元。
+3. 批號查詢 → 載入換料案例：B03 對應 V1，B04 對應 V2。
+4. 以兩個帳號登入同一家公司，編輯者看不到核准按鈕，主管可以核准。
+
+## 退回前一版
+
+在 Render 的 Events 選擇前一次部署並按 Rollback，或對分支執行 `git revert` 後推送。改版前的 Streamlit 版本在提交 `a369d7f`。

@@ -1,8 +1,8 @@
 services:
   - type: web
-    # A separate service, so the existing PackProof deployment is not replaced.
     name: packfit-cloud
     runtime: docker
+    # The free plan sleeps after 15 minutes without visitors. Use "starter" for daily work.
     plan: free
     region: singapore
     autoDeployTrigger: checksPass
@@ -10,7 +10,7 @@ services:
     dockerContext: .
     healthCheckPath: /_stcore/health
     envVars:
-      # Optional: without these two values the app runs in guest mode only.
+      # Company accounts appear once both values are set and the migration has been applied.
       - key: SUPABASE_URL
         value: https://lfengigwojlaexlsufhd.supabase.co
       - key: SUPABASE_ANON_KEY

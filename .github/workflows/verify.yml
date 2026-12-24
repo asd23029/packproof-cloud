@@ -18,10 +18,22 @@ jobs:
   verify:
     name: Docker build and regression tests
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 20
     steps:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Run the production Docker build and embedded pytest suite
-        run: docker build --pull --progress=plain --tag packfit-ci:${{ github.sha }} .
+      - name: Build the production image, which runs all tests
+        run: docker build --pull --progress=plain --tag packfit-ci .
+
+      - name: Start it the way Render does and check the answers
+        run: |
+          docker run -d --name packfit -p 10000:10000 -e PORT=10000 -e SUPABASE_URL=https://example.supabase.co -e SUPABASE_ANON_KEY=public-key packfit-ci
+          for i in $(seq 20); do curl -fs localhost:10000/_stcore/health && break; sleep 1; done
+          curl -fs localhost:10000/config.json | tee /dev/stderr | grep -q '"url":"https://example.supabase.co","key":"public-key"'
+          curl -fsI localhost:10000/ | tee /dev/stderr | grep -q "connect-src 'self' https://example.supabase.co"
+          curl -fsI localhost:10000/js/app.js | grep -qi 'content-type: .*javascript'
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:10000/missing)" = 404
+          docker rm -f packfit
+          docker run -d --name packfit -p 10000:8080 packfit-ci && sleep 3
+          curl -fs localhost:10000/config.json | grep -q '"url":"","key":""'
