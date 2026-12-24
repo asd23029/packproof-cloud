@@ -69,6 +69,8 @@ class Component:
 
 @dataclass
 class Carton:
+    """`inner` keeps its name for saved projects; it holds the carton's nominal
+    dimensions. Packing reserves CLEARANCE_CM on every axis (see packing.py)."""
     code: str
     name: str
     inner: Dims
@@ -105,6 +107,8 @@ class SKU:
     eu_annual_units: int = 0
     channel: str = '經銷商'
     food_contact: bool = False
+    upright: bool = False              # keep the sales box standing (e.g. fans)
+    top_clear: bool = False            # nothing may rest on top of this box
 
 
 @dataclass

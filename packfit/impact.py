@@ -14,14 +14,14 @@ class Impact:
     scheme_id: str
     scheme_name: str
     status: str
-    grade_before: str
-    grade_after: str
+    screen_before: str
+    screen_after: str
     share_before: float
     share_after: float
-
-    @property
-    def grade_changed(self) -> bool:
-        return self.grade_before != self.grade_after
+    weight_before: float
+    weight_after: float
+    cost_before: float
+    cost_after: float
 
 
 def usages(project: Project, item_code: str) -> list[tuple[str, str]]:
@@ -42,8 +42,9 @@ def preview(project: Project, item_code: str, **changes) -> list[Impact]:
     for sku, sid in usages(project, item_code):
         b = evaluate(project, project.scheme(sid))
         a = evaluate(after, after.scheme(sid))
-        out.append(Impact(sku, sid, b.scheme.name, b.scheme.status, b.grade, a.grade,
-                          b.recyclable_share, a.recyclable_share))
+        out.append(Impact(sku, sid, b.scheme.name, b.scheme.status, b.screen, a.screen,
+                          b.recyclable_share, a.recyclable_share, b.sales_weight_g,
+                          a.sales_weight_g, b.subtotal, a.subtotal))
     return out
 
 

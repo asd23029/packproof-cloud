@@ -4,9 +4,9 @@ from __future__ import annotations
 import plotly.graph_objects as go
 
 from .domain import Dims
-from .packing import Placement
+from .packing import CLEARANCE_CM, Placement
 
-PALETTE = ['#84CAFF', '#A6EF67', '#FDB022', '#F97066', '#B692F6', '#5FE9D0', '#FEA3B4']
+PALETTE = ['#257DE0', '#F47230', '#00B894', '#B692F6', '#FDB022', '#F97066', '#667085']
 
 
 def _cuboid(p: Placement, color: str, name: str, show: bool) -> go.Mesh3d:
@@ -39,22 +39,27 @@ def _edges(x1: float, y1: float, z1: float, color='#B54708') -> go.Scatter3d:
                         name='外箱', hoverinfo='skip')
 
 
-def packing_figure(carton: Dims, placements: list[Placement], height: int = 420) -> go.Figure:
+def packing_figure(carton: Dims, placements: list[Placement], names: dict[str, str] | None = None,
+                   height: int = 420) -> go.Figure:
+    """`names` maps SKU to display name; its order fixes the colour of each SKU."""
+    names = names or {}
+    gap = CLEARANCE_CM / 2
+    placements = [Placement(p.label, p.x + gap, p.y + gap, p.z, p.l, p.w, p.h) for p in placements]
     fig = go.Figure()
     fig.add_trace(_edges(carton.l, carton.w, carton.h))
-    colors: dict[str, str] = {}
+    order = list(names) + [p.label for p in placements if p.label not in names]
+    colors = {label: PALETTE[i % len(PALETTE)] for i, label in enumerate(dict.fromkeys(order))}
+    seen: set[str] = set()
     for p in placements:
-        first = p.label not in colors
-        if first:
-            colors[p.label] = PALETTE[len(colors) % len(PALETTE)]
-        fig.add_trace(_cuboid(p, colors[p.label], p.label or '彩盒', first))
+        fig.add_trace(_cuboid(p, colors[p.label], names.get(p.label, p.label) or '彩盒', p.label not in seen))
+        seen.add(p.label)
     if placements:
         xs, ys, zs = [], [], []
         for p in placements:
             a, b, c = _box_lines(p.x, p.y, p.z, p.x + p.l, p.y + p.w, p.z + p.h)
             xs += a; ys += b; zs += c
         fig.add_trace(go.Scatter3d(x=xs, y=ys, z=zs, mode='lines', showlegend=False,
-                                   line=dict(color='#1849A9', width=2), hoverinfo='skip'))
+                                   line=dict(color='#1D2939', width=2), hoverinfo='skip'))
     m = max(carton.l, carton.w, carton.h)
     fig.update_layout(
         height=height, margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation='h', y=1.02),

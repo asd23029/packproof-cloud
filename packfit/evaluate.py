@@ -4,8 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import regulation as reg
-from .domain import LAYER_LABELS, LAYERS, Project, Scheme
-from .packing import empty_space_ratio, grid_fit, grid_placements, Placement
+from .domain import LAYERS, Project, Scheme
+from .packing import (Placement, design_custom_carton, empty_space_ratio, grid_fit, grid_placements,
+                      pallet_layer, stacked_cartons, usable)
 
 
 @dataclass
@@ -34,7 +35,7 @@ class Evaluation:
     layers: dict[str, LayerRollup]
     sales_weight_g: float
     recyclable_share: float
-    grade: str
+    screen: str        # 通過 / 待改善, internal threshold on the recyclable share
     carton_label: str
     units_per_carton: int
     esr: float | None
@@ -77,7 +78,6 @@ def evaluate(project: Project, scheme: Scheme) -> Evaluation:
     sku = project.sku(scheme.sku)
     layers = rollup(project, scheme)
     sales = layers['sales']
-    grade = reg.grade_for(sales.share)
 
     # ---- transport carton -------------------------------------------------
     carton = project.carton(scheme.carton_code) if scheme.carton_code else None
@@ -85,11 +85,12 @@ def evaluate(project: Project, scheme: Scheme) -> Evaluation:
     carton_cost_per_unit = 0.0
     carton_epr_per_unit = 0.0
     if carton:
-        fit, _, _ = grid_fit(scheme.sales_box, carton.inner)
+        inner = usable(carton.inner)
+        fit, _, _ = grid_fit(scheme.sales_box, inner, sku.upright)
         units = min(scheme.units_per_carton or fit, fit)
         if units:
             esr = empty_space_ratio(carton.inner.volume_l, units * scheme.sales_box.volume_l)
-            placements = grid_placements(scheme.sales_box, carton.inner, units, scheme.sku)
+            placements = grid_placements(scheme.sales_box, inner, units, scheme.sku, sku.upright)
             per_container = int(project.freight.usable_m3 * 1000 // carton.inner.volume_l) * units
             carton_cost_per_unit = carton.unit_cost / units
             mat = project.material(carton.material)
@@ -111,51 +112,123 @@ def evaluate(project: Project, scheme: Scheme) -> Evaluation:
     freight = project.freight.container_cost / per_container if per_container else 0.0
     epr += carton_epr_per_unit
 
-    checks = run_checks(project, scheme, sales, grade, esr, units, sku.food_contact)
-    return Evaluation(scheme, layers, sales.weight_g, sales.share, grade,
+    checks = run_checks(project, scheme, sales, esr, units, sku.food_contact)
+    return Evaluation(scheme, layers, sales.weight_g, sales.share, reg.screen(sales.share),
                       carton.inner.label() if carton else '—', units, esr, per_container,
                       packaging_cost, freight, epr, checks, placements)
 
 
-def run_checks(project: Project, scheme: Scheme, sales: LayerRollup, grade: str,
-               esr: float | None, units: int, food_contact: bool) -> list[Check]:
+def baseline(project: Project, sku: str) -> Scheme:
+    """The scheme in use, which the other schemes of the SKU are compared with."""
+    schemes = project.schemes_for(sku)
+    return next((s for s in schemes if s.status in ('approved', 'needs_review')), schemes[0])
+
+
+def _sales_lines(scheme: Scheme) -> list[tuple]:
+    return sorted((c.item_code, c.material, c.weight_g, c.qty) for c in scheme.components
+                  if c.layer == 'sales')
+
+
+def run_checks(project: Project, scheme: Scheme, sales: LayerRollup, esr: float | None,
+               units: int, food_contact: bool) -> list[Check]:
     checks: list[Check] = []
-    # Art. 24 empty space ratio
+    base = baseline(project, scheme.sku)
+    in_use = scheme.scheme_id == base.scheme_id
+    box_changed = scheme.sales_box != base.sales_box
+    bom_changed = _sales_lines(scheme) != _sales_lines(base)
+    carton_changed = scheme.carton_code != base.carton_code
+
     if esr is None:
-        checks.append(Check('warn', '運輸包裝空隙率', '尚未指定外箱，無法計算。', 'Art. 24'))
+        detail = ('彩盒放不進指定外箱' if scheme.carton_code
+                  else '未指定外箱；混裝出貨的品項請到「混裝訂單裝箱」依訂單選箱')
+        checks.append(Check('warn', '運輸包裝空隙率', detail, '第 24 條'))
     else:
         ok = esr <= reg.MAX_EMPTY_SPACE_RATIO + 1e-9
         checks.append(Check('ok' if ok else 'fail', '運輸包裝空隙率',
-                            f'{esr:.1%}（上限 {reg.MAX_EMPTY_SPACE_RATIO:.0%}，每箱 {units} 件）', 'Art. 24'))
-    # Art. 6 recyclability grade
-    if grade == '未達 C':
-        checks.append(Check('fail', '可回收等級預評',
-                            f'可回收材質占比 {sales.share:.1%}，低於 70%，2030 年起不得上市', 'Art. 6'))
-    elif grade == 'C':
-        checks.append(Check('warn', '可回收等級預評',
-                            f'可回收材質占比 {sales.share:.1%}，預估等級 C；2038 年起須達 A 或 B', 'Art. 6'))
-    else:
-        checks.append(Check('ok', '可回收等級預評',
-                            f'可回收材質占比 {sales.share:.1%}，預估等級 {grade}', 'Art. 6'))
-    # Watch-list materials
-    watched = [f'{reg.WATCH_FAMILIES[f]}（{w:g} g）' for f, w in sales.families.items()
+                            f'{esr:.1%}，{"符合" if ok else "超過"}上限 {reg.MAX_EMPTY_SPACE_RATIO:.0%}',
+                            '第 24 條'))
+
+    result = reg.screen(sales.share)
+    checks.append(Check('ok' if result == '通過' else 'warn', '可回收材質重量占比',
+                        f'{sales.share:.1%}，{result}（內部門檻 {reg.RECYCLABLE_SCREEN:.0%}）'))
+    watched = [f'{reg.WATCH_FAMILIES[f]} {w:g} g' for f, w in sales.families.items()
                if f in reg.WATCH_FAMILIES]
-    if watched:
-        checks.append(Check('warn', '材質警示', '；'.join(watched), 'Art. 6'))
+    checks.append(Check('warn' if watched else 'ok', '材質警示',
+                        '含' + '、'.join(watched) if watched else '未使用 EPS 或覆膜複合材質'))
+
+    if sales.families.get('eps'):
+        checks.append(Check('warn', '塑膠再生料含量', 'EPS 須補再生料來源證明', '第 7 條'))
+    elif sales.families.get('plastic'):
+        checks.append(Check('warn', '塑膠再生料含量',
+                            f'確認其餘塑膠件（{sales.families["plastic"]:g} g）的再生料來源', '第 7 條'))
     else:
-        checks.append(Check('ok', '材質警示', '無 EPS、無覆膜複合材質', 'Art. 6'))
-    # Art. 5 PFAS
+        checks.append(Check('ok', '塑膠再生料含量', '沒有塑膠件', '第 7 條'))
+
+    base_weight = rollup(project, base)['sales'].weight_g
+    diff = sales.weight_g - base_weight
+    if in_use:
+        checks.append(Check('na', '銷售包裝減量', f'基準 {base_weight:g} g', '第 10 條'))
+    elif abs(diff) < 1e-9:
+        checks.append(Check('na', '銷售包裝減量', '重量不變', '第 10 條'))
+    else:
+        checks.append(Check('ok' if diff < 0 else 'warn', '銷售包裝減量',
+                            f'每台{"減少" if diff < 0 else "增加"} {abs(diff):g} g', '第 10 條'))
+
     if food_contact:
         has_report = any('PFAS' in c.test_report.upper() for c in scheme.components
                          if c.layer == 'sales')
-        checks.append(Check('ok' if has_report else 'fail', 'PFAS 限制',
-                            '已附 PFAS 檢測報告' if has_report else '食品接觸包裝須附 PFAS 檢測或宣告',
-                            'Art. 5'))
+        checks.append(Check('ok' if has_report else 'fail', 'PFAS 限值',
+                            '已附檢測報告' if has_report else '食品接觸包裝須附 PFAS 檢測報告',
+                            '第 5 條'))
+
+    # The drop test is a hard gate before approval.
+    if scheme.drop_test_passed:
+        checks.append(Check('ok', '落摔測試', '沿用既有報告' if in_use else '已通過'))
     else:
-        checks.append(Check('na', 'PFAS 限制', '非食品接觸包裝，不適用', 'Art. 5'))
-    # Art. 12 labelling – pending implementing acts
-    checks.append(Check('warn', '調和材質標示', '待歐盟實施細則公布後套用', 'Art. 12'))
-    # Drop test is a hard gate before approval
-    checks.append(Check('ok' if scheme.drop_test_passed else 'warn', '保護性驗證',
-                        '已通過落摔測試' if scheme.drop_test_passed else '需完成落摔測試後方可核准', ''))
+        checks.append(Check('warn', '落摔測試',
+                            '須打樣測試' if box_changed or bom_changed or in_use else '外箱須重測'))
+    checks.append(Check('warn', '統一材質標示', '待施行細則公布', '第 12 條'))
+    documents = ('須備妥' if in_use else '改版後更新' if box_changed else '換料後更新' if bom_changed
+                 else '外箱改版後更新' if carton_changed else '須備妥')
+    checks.append(Check('warn', '技術文件與符合性聲明', documents, '第 15、39 條'))
     return checks
+
+
+# ---------------------------------------------------------------- comparisons
+def savings(project: Project, scheme: Scheme) -> list[tuple[str, float]]:
+    """Split the saving per unit against the scheme in use into three sources.
+
+    When the sales box changes, the carton part is what a carton fitted to the
+    current sales box would save; the rest of the freight saving is due to the
+    smaller sales box.
+    """
+    base = baseline(project, scheme.sku)
+    b, e = evaluate(project, base), evaluate(project, scheme)
+    carton_part, box_part = b.freight_cost - e.freight_cost, 0.0
+    if scheme.sales_box != base.sales_box and b.units_per_carton:
+        fitted, _ = design_custom_carton(base.sales_box, b.units_per_carton)
+        per_container = int(project.freight.usable_m3 * 1000 // fitted.volume_l) * b.units_per_carton
+        fitted_freight = project.freight.container_cost / per_container
+        carton_part, box_part = b.freight_cost - fitted_freight, fitted_freight - e.freight_cost
+    return [('縮小外箱', carton_part), ('縮小彩盒，提高裝載量', box_part),
+            ('包材單價', b.packaging_cost - e.packaging_cost)]
+
+
+@dataclass
+class Loading:
+    units_volume: int          # by usable volume
+    total_volume: float
+    units_stacked: int         # upright cartons in regular layers
+    total_stacked: float
+    pallet_units: int          # sales units per layer on a EUR pallet
+
+
+def loading(project: Project, ev: Evaluation) -> Loading | None:
+    """Container loading by volume, by regular stacking, and per pallet layer."""
+    if not ev.units_per_carton:
+        return None
+    carton = project.carton(ev.scheme.carton_code).inner
+    stacked = stacked_cartons(carton) * ev.units_per_carton
+    return Loading(ev.units_per_container, ev.subtotal, stacked,
+                   ev.packaging_cost + (project.freight.container_cost / stacked if stacked else 0.0),
+                   pallet_layer(carton) * ev.units_per_carton)

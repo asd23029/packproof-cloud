@@ -12,16 +12,21 @@ import pandas as pd
 from .domain import (LAYER_FROM_LABEL, LAYER_LABELS, SKU, Carton, Component, Dims, Material,
                      Project, Scheme)
 from .evaluate import evaluate
+from .regulation import RECYCLABLE_SCREEN
 
 SHEET_SKU, SHEET_BOM, SHEET_CARTON, SHEET_MAT = '料號主檔', '包裝BOM', '外箱規格', '材質'
 
 SKU_COLS = ['料號', '品名', '產品長cm', '產品寬cm', '產品高cm', '產品重g', '易損等級',
-            '年出口歐盟量', '通路', '食品接觸']
+            '年出口歐盟量', '通路', '食品接觸', '須直立', '上方不壓貨']
+SKU_OPTIONAL = ('須直立', '上方不壓貨')     # absent in workbooks exported before 2026-12-24
 BOM_COLS = ['方案代碼', '料號', '方案名稱', '彩盒長cm', '彩盒寬cm', '彩盒高cm', '外箱代碼',
             '每箱件數', '狀態', '包材料號', '包材名稱', '材質代碼', '包裝層級', '單件重g', '用量',
             '單價', '版本', '供應商', '檢測報告']
 CARTON_COLS = ['外箱代碼', '名稱', '長cm', '寬cm', '高cm', '重量g', '單價', '訂製', '材質代碼']
 MAT_COLS = ['材質代碼', '名稱', '材質類別', '可回收', 'EPR費率元每kg', '備註']
+
+
+STATUS_LABELS = {'draft': '草稿', 'approved': '已核准', 'needs_review': '待重新確認'}
 
 
 class ImportError_(ValueError):
@@ -30,7 +35,7 @@ class ImportError_(ValueError):
 
 def _frames(project: Project) -> dict[str, pd.DataFrame]:
     skus = pd.DataFrame([[s.sku, s.name, s.product.l, s.product.w, s.product.h, s.product_weight_g,
-                          s.fragility, s.eu_annual_units, s.channel, s.food_contact]
+                          s.fragility, s.eu_annual_units, s.channel, s.food_contact, s.upright, s.top_clear]
                          for s in project.skus], columns=SKU_COLS)
     rows = []
     for sc in project.schemes:
@@ -99,7 +104,7 @@ def import_workbook(data: bytes, company: str) -> Project:
         raise ImportError_(f'缺少工作表：{"、".join(missing)}')
     for name, cols in ((SHEET_SKU, SKU_COLS), (SHEET_BOM, BOM_COLS),
                        (SHEET_CARTON, CARTON_COLS), (SHEET_MAT, MAT_COLS)):
-        lack = [c for c in cols if c not in sheets[name].columns]
+        lack = [c for c in cols if c not in sheets[name].columns and c not in SKU_OPTIONAL]
         if lack:
             raise ImportError_(f'工作表「{name}」缺少欄位：{"、".join(lack)}')
 
@@ -119,7 +124,7 @@ def import_workbook(data: bytes, company: str) -> Project:
                      _num(r['產品高cm'], '產品高cm', i + 2)),
                 _num(r['產品重g'], '產品重g', i + 2), _txt(r['易損等級']) or '中',
                 int(_num(r['年出口歐盟量'] if _txt(r['年出口歐盟量']) else 0, '年出口歐盟量', i + 2)),
-                _txt(r['通路']), _bool(r['食品接觸']))
+                _txt(r['通路']), _bool(r['食品接觸']), _bool(r.get('須直立')), _bool(r.get('上方不壓貨')))
             for i, r in sheets[SHEET_SKU].iterrows() if _txt(r['料號'])]
     sku_codes = {s.sku for s in skus}
     carton_codes = {c.code for c in cartons}
@@ -180,11 +185,11 @@ def customer_sheet(project: Project, scheme_id: str) -> bytes:
     detail = pd.DataFrame(rows, columns=['料號', '品名', '包裝層級', '包材料號', '包材名稱', '材質',
                                          '材質類別', '每台重量g', '可回收', '版本'])
     summary = pd.DataFrame([
-        ['方案', sc.name], ['核准狀態', sc.status], ['銷售包裝總重 g', round(ev.sales_weight_g, 1)],
-        ['可回收材質占比', f'{ev.recyclable_share:.1%}'], ['預估可回收等級', ev.grade],
+        ['方案', sc.name], ['核准狀態', STATUS_LABELS.get(sc.status, sc.status)], ['銷售包裝總重 g', round(ev.sales_weight_g, 1)],
+        ['可回收材質重量占比', f'{ev.recyclable_share:.1%}'],
+        [f'材質篩選（內部門檻 {RECYCLABLE_SCREEN:.0%}）', ev.screen],
         ['外箱尺寸 cm', ev.carton_label], ['每箱件數', ev.units_per_carton],
         ['運輸包裝空隙率', '—' if ev.esr is None else f'{ev.esr:.1%}'],
-        ['說明', '等級為依材質重量占比之預評，正式評級以歐盟委任法規公布之標準為準'],
     ], columns=['項目', '內容'])
     return _to_xlsx({'摘要': summary, '包材明細': detail})
 
