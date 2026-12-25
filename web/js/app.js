@@ -1,5 +1,6 @@
 // Start-up, routing and event handling.
 import * as E from './engine.js';
+import { shoot } from './camera.js';
 import * as cloud from './cloud.js';
 import { scenario, linerCase, ORDERS, FIXED_CARTON } from './data.js';
 import { mount3d, load, redrawAll, COLORS } from './draw.js';
@@ -13,43 +14,54 @@ const root = document.getElementById('app');
 const setTheme = (t) => { document.documentElement.dataset.theme = t; document.querySelector('meta[name=theme-color]').content = t === 'light' ? '#ffffff' : '#000000'; };
 try { if (localStorage.getItem('packfit-theme') === 'light') setTheme('light'); } catch { /* private window */ }
 const DEMO = 'admin';      // Account and password of the demonstration. Public by design: it opens local scenario data, never the database.
-const G = { ready: false, demo: false, start: 'home', step: 0, order: 0, box: FIXED_CARTON, auth: 'signin', orgs: null, opening: '', busy: false, error: '', info: '', remote: null };
+const G = { ready: false, demo: false, start: 'home', step: 0, order: 0, mine: null, box: FIXED_CARTON, auth: 'signin', orgs: null, opening: '', busy: false, error: '', info: '', remote: null };
 const scheme = (id) => E.find(S.project.schemes, 'id', id);
 const size = (d) => esc(E.dimLabel(d));
 
 // ------------------------------------------------------------------ start page
-const demo = scenario(), dots = Object.fromEntries(demo.skus.map((s, i) => [s.sku, COLORS[i]]));
+const demo = scenario(), dots = { ...Object.fromEntries(demo.skus.map((s, i) => [s.sku, COLORS[i]])), mine: COLORS[0] };
 let drawn = '';
 /** One question per screen: which order, which carton, then the answer. The drawing shows the real packing. */
 function startPage() {
-  const order = ORDERS[G.order], all = E.cartonCandidates(demo, E.orderLines(demo, order.lines)), cost = (c) => n0(c.freight);
-  const now = all.find((c) => c.carton.code === FIXED_CARTON), best = all.find((c) => c.fits), picked = all.find((c) => c.carton.code === G.box && c.fits) ?? now;
-  const inside = G.auth === 'password' || cloud.user() || G.start === 'login', step = inside ? 2 : G.step, shown = [now, picked, best][step];
-  const body = G.auth === 'password' ? passwordForm() : cloud.user() ? orgPicker() : G.start === 'login' ? authForm() : [askOrder, askCarton, answer][step]({ order, all, now, best, picked, cost });
+  const mine = G.order === 'mine' ? G.mine : null, order = mine ? { name: '我的貨', lines: [['mine', mine.qty]] } : ORDERS[G.order], cost = (c) => n0(c.freight);
+  const all = E.cartonCandidates(demo, mine ? [{ label: 'mine', box: mine.size, qty: mine.qty, upright: false, topClear: false }] : E.orderLines(demo, order.lines)), made = mine && !all.some((c) => c.fits) && custom(mine);
+  if (made) all.unshift(made);
+  const best = all.find((c) => c.fits), fixed = all.find((c) => c.carton.code === FIXED_CARTON), now = fixed.fits ? fixed : best ?? fixed, picked = all.find((c) => c.carton.code === G.box && c.fits) ?? (mine ? best : null) ?? now;
+  const inside = G.auth === 'password' || cloud.user() || G.start === 'login', step = inside ? 2 : best ? G.step : 0, shown = [mine ? best ?? now : now, picked, best][step];
+  const body = G.auth === 'password' ? passwordForm() : cloud.user() ? orgPicker() : G.start === 'login' ? authForm() : [askOrder, askCarton, answer][step]({ order, mine, all, now, best, picked, cost });
   document.title = 'PackFit｜打樣前，選對包裝';
   root.innerHTML = `<div class="start"><header class="bar"><p class="name">PackFit</p>
       ${inside ? '' : `<ol class="steps" aria-label="第 ${step + 1} 步，共 3 步">${[0, 1, 2].map((n) => `<li class="${n <= step ? 'on' : ''}"></li>`).join('')}</ol>`}
       ${inside ? '' : '<button class="btn quiet" data-do="toLogin">登入</button>'}</header>
-    <div class="stage"><canvas id="s0" tabindex="0" role="img" aria-label="${esc(order.name)}裝入 ${size(shown.carton.size)} 公分外箱，空隙率 ${pct(shown.void)}，可用方向鍵旋轉"></canvas></div>
+    <div class="stage"><canvas id="s0" tabindex="0" role="img" aria-label="${esc(order.name)}裝入 ${size(shown.carton.size)} 公分外箱，${shown.fits ? `空隙率 ${pct(shown.void)}` : '裝不下'}，可用方向鍵旋轉"></canvas></div>
     <main class="ask">${body}</main></div>`;
-  const view = mount3d(document.getElementById('s0'), { id: 's0', group: 'start', carton: shown.carton.size, placements: shown.placements, colors: dots, full: now.carton.size }), key = `${G.order}${shown.carton.code}`;
+  const view = mount3d(document.getElementById('s0'), { id: 's0', group: 'start', carton: shown.carton.size, placements: shown.placements ?? [], colors: dots, full: Object.fromEntries(['l', 'w', 'h'].map((k) => [k, Math.max(now.carton.size[k], shown.carton.size[k])])) }), key = `${G.order}${mine ? `${E.dimLabel(mine.size)}*${mine.qty}` : ''}${shown.carton.code}`;
   if (drawn !== key) load(view);
   drawn = key;
+}
+/** A carton made to measure, for goods that fit none of the stock sizes. */
+function custom({ size: box, qty }) {
+  const d = E.fitCarton(box, qty), placements = E.gridPlacements(box, E.usable(d), qty, 'mine');
+  if (placements.length < qty || Math.max(d.l, d.w) > 120 || Math.min(d.l, d.w) > 80 || d.h > 100) return null;
+  const carton = { code: 'MADE', name: '訂做外箱', size: d };
+  return { carton, placements, fits: true, void: E.voidRatio(E.litres(d), E.litres(box) * qty), freight: E.cartonFreight(demo, carton) };
 }
 const figure = (value, unit) => `<p class="count"><b>${value}</b> ${unit}</p>`;
 const pick = (name, label, list, value) => `<fieldset class="pick-box"><legend>${label}</legend>${list.map(([v, t, small = '', off = false]) => `<label><input type="radio" name="${name}" data-set="${name}" value="${esc(v)}"${String(v) === String(value) ? ' checked' : ''}${off ? ' disabled' : ''}><span>${t}</span>${small ? `<small>${small}</small>` : ''}</label>`).join('')}</fieldset>`;
 const enterDemo = (primary) => (lastWork() ? `<button class="btn${primary ? ' primary' : ''}" data-do="begin" data-id="kept">繼續上次</button>` : `<button class="btn${primary ? ' primary' : ''}" data-do="begin" data-id="demo">立即體驗</button>`);
-const askOrder = ({ order }) => `<div><h1>要出哪一筆貨？</h1>${figure(order.lines.reduce((t, x) => t + x[1], 0), '件')}</div>
-  <div class="controls">${pick('startOrder', '混裝訂單', ORDERS.map((o, i) => [i, o.name]), G.order)}
-    <ul class="legend">${order.lines.map(([c, q]) => `<li><i style="background:${dots[c]}"></i>${esc(E.skuOf(demo, c).name)} ${q}</li>`).join('')}</ul>
-    ${messages()}<div class="go"><button class="btn primary" data-do="step" data-id="1">下一步</button>${enterDemo(false)}</div></div>`;
-const askCarton = ({ all, now, best, picked, cost }) => `<div><h1>用哪個外箱？</h1>${figure(pct(picked.void), '空隙率')}</div>
-  <div class="controls">${pick('startBox', '外箱（公分）', [...all].sort((a, b) => E.litres(b.carton.size) - E.litres(a.carton.size)).map((c) => [c.carton.code, size(c.carton.size), !c.fits ? '裝不下' : c === best ? `建議　${cost(c)} 元` : c === now ? `目前　${cost(c)} 元` : `${cost(c)} 元`, !c.fits]), picked.carton.code)}
+const askOrder = ({ order, mine, best }) => `<div><h1>要出哪一筆貨？</h1>${figure(order.lines.reduce((t, x) => t + x[1], 0), '件')}</div>
+  <div class="controls">${pick('startOrder', '訂單', [...ORDERS.map((o, i) => [i, o.name]), ...(G.mine ? [['mine', '我的貨']] : [])], G.order)}
+    ${mine ? `<div class="mine"><p><i style="background:${dots.mine}"></i>${size(mine.size)} 公分</p><label class="field">一箱幾件<input type="number" min="1" max="200" step="1" inputmode="numeric" data-set="mineQty" data-key="mineQty" value="${mine.qty}"></label></div>${best ? '' : '<p class="notice">一箱裝不下，請減少件數。</p>'}`
+    : `<ul class="legend">${order.lines.map(([c, q]) => `<li><i style="background:${dots[c]}"></i>${esc(E.skuOf(demo, c).name)} ${q}</li>`).join('')}</ul>`}
+    <button class="btn camera" data-do="shootMine">${G.mine ? '重新拍照量尺寸' : '拍照量我的貨'}</button>
+    ${messages()}<div class="go"><button class="btn primary" data-do="step" data-id="1"${best ? '' : ' disabled'}>下一步</button>${enterDemo(false)}</div></div>`;
+const askCarton = ({ mine, all, now, best, picked, cost }) => `<div><h1>用哪個外箱？</h1>${figure(pct(picked.void), '空隙率')}</div>
+  <div class="controls">${pick('startBox', '外箱（公分）', [...all].sort((a, b) => E.litres(b.carton.size) - E.litres(a.carton.size)).map((c) => [c.carton.code, size(c.carton.size), !c.fits ? '裝不下' : c === best ? `${c.carton.code === 'MADE' ? '訂做' : '建議'}　${cost(c)} 元` : c === now && !mine ? `目前　${cost(c)} 元` : `${cost(c)} 元`, !c.fits]), picked.carton.code)}
     <div class="go"><button class="btn primary" data-do="step" data-id="2">下一步</button><button class="btn" data-do="step" data-id="0">上一步</button></div></div>`;
-const answer = ({ now, best }) => `<div><h1>選好了</h1>${figure(n0(Math.round(now.freight) - Math.round(best.freight)), '元　每箱省下的海運費')}</div>
-  <div class="controls"><dl class="pairs"><dt>外箱</dt><dd><span class="muted">${size(now.carton.size)} →</span> ${size(best.carton.size)}</dd><dt>空隙率</dt><dd><span class="muted">${pct(now.void)} →</span> ${pct(best.void)}</dd></dl>
-    <p class="muted">用 A 公司示範資料看完整功能，免註冊</p>
-    <div class="go">${enterDemo(true)}<button class="btn" data-do="step" data-id="1">上一步</button></div>${lastWork() ? '<button class="btn quiet" data-do="begin" data-id="demo">重新開始</button>' : ''}</div>`;
+const answer = ({ mine, now, best }) => { const saved = Math.round(now.freight) - Math.round(best.freight); return `<div><h1>${best.carton.code === 'MADE' ? '建議訂做' : '選好了'}</h1>${saved ? figure(n0(saved), '元　每箱省下的海運費') : figure(pct(best.void), '空隙率')}</div>
+  <div class="controls"><dl class="pairs"><dt>外箱</dt><dd>${saved ? `<span class="muted">${size(now.carton.size)} →</span> ` : ''}${size(best.carton.size)}</dd>${saved ? `<dt>空隙率</dt><dd><span class="muted">${pct(now.void)} →</span> ${pct(best.void)}</dd>` : `<dt>每箱海運費</dt><dd>${n0(best.freight)} 元</dd>`}</dl>
+    <p class="muted">${mine ? '帶入系統，和其他貨品一起試排' : '用 A 公司示範資料看完整功能，免註冊'}</p>
+    <div class="go">${mine ? '<button class="btn primary" data-do="begin" data-id="mine">帶入混裝選箱</button>' : enterDemo(true)}<button class="btn" data-do="step" data-id="1">上一步</button></div>${!mine && lastWork() ? '<button class="btn quiet" data-do="begin" data-id="demo">重新開始</button>' : ''}</div>`; };
 const messages = () => `${G.error ? `<p class="error" role="alert">${esc(G.error)}</p>` : ''}${G.info ? `<p class="notice" role="status">${esc(G.info)}</p>` : ''}`;
 const busy = () => (G.busy ? ' disabled' : '');
 
@@ -198,10 +210,16 @@ function pickFirstOrder() {
 const freeId = (sku) => { let i = 0; while (scheme(`${sku}-S${i}`) || S.project.approvals.some((a) => a.scheme === `${sku}-S${i}`)) i++; return `${sku}-S${i}`; };
 const freeCode = (list, prefix) => { let i = 1; while (E.find(list, 'code', `${prefix}${i}`)) i++; return `${prefix}${i}`; };
 const positive = (v) => Number.isFinite(+v) && +v > 0;
-const dimsField = (name, title, value = {}) => `<fieldset class="row"><legend>${title}（公分）</legend>${[['l', '長'], ['w', '寬'], ['h', '高']].map(([k, t]) => `<label class="field">${t}<input type="number" name="${name}_${k}" min="0.1" step="any" value="${value[k] ?? ''}" required></label>`).join('')}</fieldset>`;
+const dimsField = (name, title, value = {}) => `<fieldset class="row"><legend>${title}（公分）　<button type="button" class="btn quiet" data-do="shoot">拍照</button></legend>${[['l', '長'], ['w', '寬'], ['h', '高']].map(([k, t]) => `<label class="field">${t}<input type="number" name="${name}_${k}" min="0.1" step="any" value="${value[k] ?? ''}" required></label>`).join('')}</fieldset>`;
 const dims = (v, name) => ({ l: +v[`${name}_l`], w: +v[`${name}_w`], h: +v[`${name}_h`] });
 const newScheme = (sku, name, box, carton) => ({ id: freeId(sku), sku, name, box, carton, units: 0, status: 'draft', dropTest: false,
   components: [{ item: `PK-BX-${sku}`, name: '彩盒', material: S.project.materials[0].code, layer: 'sales', weight: 0, qty: 1, cost: 0, version: 'v1', supplier: '', report: '' }] });
+/** Goods measured with the camera become an item with a draft scheme, so every page can use them. */
+function addPhotographed({ sku, name, size: box, qty }, only = false) {
+  S.project.skus.push({ sku, name, size: { ...box }, weight: 0, annual: 0, channel: '', food: false, upright: false, topClear: false });
+  S.project.schemes.push(newScheme(sku, '現行方案', { ...box }, ''));
+  S.lines = { ...(only ? {} : S.lines), [sku]: qty }; S.orderName = 'custom'; commit(`拍照新增品項 ${sku} ${name}，${E.dimLabel(box)} 公分`);
+}
 const cartonField = () => `<label class="field">外箱<select name="carton"><option value="">依混裝訂單選箱</option>${opts(S.project.cartons.map((c) => [c.code, `${c.name} ${E.dimLabel(c.size)}`]))}</select></label>`;
 const report = (p, id, about) => customerSheet(p, E.find(p.schemes, 'id', id), about);
 const versionLines = (a, b) => [['核准版本', `V${a.version}`], ['生效日', a.effective], ...(b ? [['出貨批號', b.no], ['出貨日', b.date], ['數量', b.qty]] : [])];
@@ -212,7 +230,15 @@ const act = {
     const kept = lastWork(), again = el.dataset.id === 'demo';
     if (again && kept && !await ask({ title: '重新開始？', body: '<p>上次的修改會清除。</p>', ok: '重新開始', danger: true })) return;
     G.demo = false; openLocal(again || !kept ? scenario() : kept);
-    pickFirstOrder(); go('schemes');
+    pickFirstOrder();
+    if (el.dataset.id !== 'mine') return go('schemes');
+    const code = freeCode(S.project.skus.map((x) => ({ code: x.sku })), 'P-');
+    addPhotographed({ sku: code, name: '我的貨', size: G.mine.size, qty: G.mine.qty }, true); go('orders');
+  },
+  async shootMine() {
+    const r = await shoot();
+    if (r) { G.mine = { size: { l: r.l, w: r.w, h: r.h }, qty: G.mine?.qty ?? 4 }; G.order = 'mine'; G.box = ''; G.step = 0; render(); }
+    root.querySelector(r ? '.mine input' : '[data-do=shootMine]')?.focus({ preventScroll: true });
   },
   step(el) { G.step = +el.dataset.id; G.error = G.info = ''; render(); root.querySelector('.ask input:checked, .ask .btn.primary')?.focus({ preventScroll: true }); window.scrollTo(0, 0); },
   theme() { const light = document.documentElement.dataset.theme !== 'light'; setTheme(light ? 'light' : 'dark'); try { localStorage.setItem('packfit-theme', light ? 'light' : 'dark'); } catch { /* private window */ } render(); redrawAll(); },
@@ -244,6 +270,24 @@ const act = {
   async reset() { if (await ask({ title: '重設資料？', body: '<p>所有修改會清除，回到 A 公司示範資料。</p>', ok: '重設', danger: true })) { openLocal(scenario()); pickFirstOrder(); render(true); toast('已重設'); } },
   async linerCase() { if (await ask({ title: '載入換料案例？', body: '<p>方案 C 量產後，內襯改向供應商乙訂購，含批號 B01 至 B05。目前的資料會被取代。</p>', ok: '載入' })) { openLocal(linerCase()); commit('載入換料案例'); S.batch = 'B02'; pickFirstOrder(); render(); } },
   more() { S.shown += 50; render(); },
+  // camera
+  async shoot(el) {
+    const r = await shoot(), box = el.closest('fieldset');
+    if (r) for (const k of ['l', 'w', 'h']) box.querySelector(`[name$=_${k}]`).value = r[k];
+    el.focus();
+  },
+  async shootItem() {
+    const r = await shoot();
+    if (!r) return;
+    const v = await ask({ title: '加入這件貨', ok: '加入', body: `<div class="row"><label class="field">料號<input name="sku" value="${freeCode(S.project.skus.map((x) => ({ code: x.sku })), 'P-')}" maxlength="40" required></label><label class="field wide">品名<input name="name" maxlength="80" required autofocus></label></div>${dimsField('box', '外尺寸', r)}<label class="field">件數<input type="number" name="qty" min="1" max="200" step="1" value="1" required></label>`,
+      check: (x) => (E.skuOf(S.project, x.sku.trim()) ? `料號 ${x.sku.trim()} 已存在` : '') });
+    if (v) { addPhotographed({ sku: v.sku.trim(), name: v.name.trim(), size: dims(v, 'box'), qty: Math.round(+v.qty) }); render(); toast('已加入'); }
+  },
+  async shootBox() {
+    const r = await shoot();
+    if (!r) return;
+    const s = scheme(S.bom); s.box = { l: r.l, w: r.w, h: r.h }; review(s); update(`修改 ${s.name}（${s.id}）的包裝 BOM`); toast(`彩盒改為 ${E.dimLabel(s.box)} 公分`);
+  },
   // schemes
   view(el) { S.view = el.dataset.id; S.sku = scheme(S.view).sku; if (current() === 'schemes') render(); },
   editBom() { S.bom = S.view; go('bom'); },
@@ -376,7 +420,8 @@ const act = {
 
 const again = (name, v) => { render(); root.querySelector(`input[name=${name}][value="${v}"]`)?.focus({ preventScroll: true }); };
 const set = {
-  startOrder(v) { G.order = +v; G.box = FIXED_CARTON; again('startOrder', v); }, startBox(v) { G.box = v; again('startBox', v); },
+  startOrder(v) { G.order = v === 'mine' ? v : +v; G.box = v === 'mine' ? '' : FIXED_CARTON; again('startOrder', v); }, startBox(v) { G.box = v; again('startBox', v); },
+  mineQty(v) { G.mine.qty = Math.max(1, Math.min(200, Math.round(+v) || 1)); G.box = ''; render(); },
   sku(v) { S.sku = v; S.view = ''; render(); }, view(v) { S.view = v; render(); }, bom(v) { S.bom = v; render(); }, doc(v) { S.doc = v; render(); }, status(v) { S.status = v; S.shown = 50; render(); },
   rate(v) { if (!canEdit()) { render(); return toast('你的角色無法修改'); } S.project.freight.container = +v; update(`每 40 呎櫃海運費改為 ${n0(+v)} 元`); },
   order(v) { if (v === 'custom') S.orderName = v; else pickOrder(v); render(); },

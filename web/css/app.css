@@ -72,6 +72,7 @@ dialog h2{font-size:24px;font-weight:300}
 .dialog-body{display:grid;gap:14px}
 .dialog-body legend{font-size:13px;color:var(--muted);padding:0;margin-bottom:6px}
 .dialog-body .check{min-height:28px}
+.dialog-body legend .btn{min-height:28px;padding-block:0;font-size:13px;color:var(--ink);text-decoration:underline;text-underline-offset:4px}
 .dialog-buttons{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
 
 /* start: one question per screen */
@@ -97,6 +98,18 @@ dialog h2{font-size:24px;font-weight:300}
 .org{justify-content:space-between;min-height:58px;font-weight:400} .org span{color:var(--muted)}
 .stage{grid-area:2/2;position:relative;margin-left:-60px;min-height:320px}
 .stage canvas{position:absolute;inset:0;width:100%;height:100%}
+
+.pick-box:has(label:nth-of-type(4):last-of-type){grid-template-columns:repeat(4,minmax(0,1fr))}
+.camera{min-height:50px}
+.mine{display:flex;justify-content:space-between;align-items:flex-end;gap:20px} .mine p{font-size:17px;padding-bottom:8px} .mine i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;vertical-align:2px} .mine .field{flex:0 0 120px}
+
+/* photo screens */
+.shoot{width:100%;max-width:none;height:100dvh;max-height:none;margin:0;border:0;border-radius:0;overflow:hidden auto}
+.shoot .start{min-height:100%}
+.shoot .stage{margin:0 0 clamp(20px,4vh,40px)} .shoot canvas{cursor:default} .shoot canvas.mark{cursor:crosshair;touch-action:none}
+.go.even{grid-template-columns:1fr 1fr}
+.with-hint{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
+.hint{flex:none;width:76px;fill:none;stroke:var(--edge);stroke-width:1.6;stroke-linejoin:round;margin-top:4px} .hint circle{fill:#257de0;stroke:var(--ink)}
 
 /* frame */
 .frame{display:grid;grid-template-columns:200px minmax(0,1fr);min-height:100vh}
@@ -247,6 +260,12 @@ td .btn.quiet{min-height:26px;padding-block:0}
   .ask:has(>h1){display:flex;grid-row:2/5;grid-column:1;justify-content:flex-start;padding-top:28px;position:relative}
   .start:has(.ask>h1) .stage{display:none}
   .stage{grid-area:3/1;margin:-34px -20px -10px;min-height:0}
+  .shoot .start{height:100%;grid-template-rows:auto auto minmax(180px,1fr) auto} .shoot .stage{margin:14px -20px} .shoot .controls{padding-bottom:18px;gap:12px} .shoot .ask h1{font-size:30px} .shoot .count{font-size:15px;margin-top:4px} .shoot .count b{font-size:28px} .shoot .bar{min-height:56px}
+}
+@media (max-width:960px) and (max-height:520px) and (min-width:560px){
+  .shoot .start{grid-template:auto minmax(0,1fr)/minmax(250px,330px) minmax(0,1fr)}
+  .shoot .ask,.shoot .ask:has(>h1){display:flex;grid-area:2/1;padding:0;gap:8px} .shoot .ask h1{font-size:26px} .shoot .hint{width:58px}
+  .shoot .stage{grid-area:2/2;margin:0 0 14px} .shoot .go .btn{min-height:46px;font-size:15px;padding-inline:8px} .shoot .controls{gap:8px;padding-bottom:14px} .shoot .controls>.btn.quiet{min-height:28px}
 }
 @media (max-width:560px){
   h1{font-size:32px}

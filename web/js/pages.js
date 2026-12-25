@@ -136,7 +136,7 @@ page.bom = () => {
   const pick = (path, list, v, label) => `<select data-bom="${path}" data-key="${path}" aria-label="${label}"${off}>${opts(list, v)}</select>`;
   return `${head('包裝 BOM', '', `<label class="field wide">方案<select data-set="bom" data-key="bom">${opts(schemeOptions(p.schemes), s.id)}</select></label>`)}
   ${s.status === 'approved' && canEdit() ? `<p class="notice">已核准為 V${E.lastApproval(p, s.id)?.version ?? 1}。修改後須重新核准，原版本會保留。</p>` : ''}
-  <section class="block"><div class="row"><label class="field wide">方案名稱<input type="text" data-bom="name" data-key="name" value="${esc(s.name)}"${off}></label>${[['l', '長'], ['w', '寬'], ['h', '高']].map(([k, t]) => `<label class="field">彩盒${t}（公分）${num(`box.${k}`, s.box[k], 'any', `彩盒${t}`)}</label>`).join('')}
+  <section class="block"><div class="row"><label class="field wide">方案名稱<input type="text" data-bom="name" data-key="name" value="${esc(s.name)}"${off}></label>${[['l', '長'], ['w', '寬'], ['h', '高']].map(([k, t]) => `<label class="field">彩盒${t}（公分）${num(`box.${k}`, s.box[k], 'any', `彩盒${t}`)}</label>`).join('')}${canEdit() ? '<button class="btn" data-do="shootBox">拍照量彩盒</button>' : ''}
     <label class="field wide">外箱<select data-bom="carton" data-key="carton"${off}><option value="">依混裝訂單選箱</option>${opts(p.cartons.map((c) => [c.code, `${c.name} ${E.dimLabel(c.size)}`]), s.carton)}</select></label>
     <label class="field">每箱件數（0 為自動）${num('units', s.units, 1, '每箱件數')}</label></div></section>
   <section class="block"><h2>包材明細</h2>${table(['包材料號', '名稱', '材質', '用途', ['單重（公克）', 'num'], ['用量', 'num'], ['單價（元）', 'num'], '版本', '供應商', '材質證明', ''], s.components.map((c, i) => `<tr><td>${text(`c.${i}.item`, c.item, '包材料號', 122)}</td><td>${text(`c.${i}.name`, c.name, '名稱', 108)}</td>
@@ -162,6 +162,7 @@ page.orders = () => {
   const picker = `<section class="block">${pre.length ? seg('order', [...pre.map((o) => [o.name, o.name]), ['custom', '自訂訂單']], S.orderName, '訂單') : ''}
     <div class="row spaced">${shown.map((c) => `<label class="field">${esc(E.skuOf(p, c).name)}<input type="number" min="0" max="200" step="1" data-qty="${esc(c)}" data-key="q.${esc(c)}" value="${S.lines[c]}"></label>`).join('')}
     ${rest.length ? `<label class="field">新增品項<select data-set="addLineItem" data-key="addLineItem"><option value="">選擇品項</option>${opts(rest.map((s) => [s.sku, `${s.sku}　${s.name}`]))}</select></label>` : ''}
+    ${canEdit() ? '<button class="btn" data-do="shootItem">拍照加貨</button>' : ''}
     <label class="field wide">目前外箱<select data-set="fixed" data-key="fixed">${opts(p.cartons.map((c) => [c.code, `${c.name} ${E.dimLabel(c.size)}`]), fixed.code)}</select></label></div></section>`;
   if (!order.length) return `${head('混裝選箱', intro)}${picker}<div class="block empty">輸入數量，開始試排</div>`;
   const lines = E.orderLines(p, order), all = E.cartonCandidates(p, lines), best = all.find((c) => c.fits), content = E.orderContent(lines), placed = E.packCached(lines, fixed.size);
