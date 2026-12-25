@@ -11,8 +11,9 @@ const NAMES = { front: '點最靠近你的底角', left: '點左邊的底角', r
 const hint = (now) => { const p = HINT, path = (...k) => k.map((x) => p[x].join()).join(' ');
   return `<svg class="hint" viewBox="0 0 64 68" aria-hidden="true"><polygon points="${path('front', 'left', 'topLeft', 'top')}"/><polygon points="${path('front', 'right', 'topRight', 'top')}"/><polygon points="${path('top', 'topLeft')} 33,4 ${p.topRight.join()}"/><circle cx="${p[now][0]}" cy="${p[now][1]}" r="6"/></svg>`; };
 
-/** Marks for the sample picture, as shares of its width and height. */
-const sampleMarks = async () => (await (await fetch('img/sample.json')).json());
+/** The sample picture and its marks (as shares of width and height), fetched once. */
+const files = {};
+const fetched = (name) => (files[name] ??= fetch(name).then((r) => { if (!r.ok) throw new Error(name); return name.endsWith('.json') ? r.json() : r.blob(); }).catch((e) => { delete files[name]; throw e; }));
 
 /** Ask for a photo and return { l, w, h, error } in cm, or null when closed. */
 export function shoot({ title = '拍照量尺寸', use = '使用這個尺寸' } = {}) {
@@ -22,7 +23,7 @@ export function shoot({ title = '拍照量尺寸', use = '使用這個尺寸' } 
     d.innerHTML = '<div class="start"><header class="bar"><p class="name">PackFit</p><ol class="steps"></ol><button type="button" class="btn quiet" data-cam="close">關閉</button></header><div class="stage"><canvas tabindex="0"></canvas></div><div class="ask"></div><input type="file" accept="image/*" capture="environment" hidden data-take><input type="file" accept="image/*" hidden data-pick></div>';
     const q = (s) => d.querySelector(s), canvas = q('canvas'), pen = canvas.getContext('2d');
     let photo = null, width = 0, height = 0, pixels = null, focal = 0, sample = false;
-    let paper = [], vague = new Set(), box = {}, firm = new Set(), result = null, chosen = -1, cursor = null, moved = false, hold = null, wait = false, busy = false, error = '';
+    let paper = [], vague = new Set(), box = {}, firm = new Set(), result = null, chosen = -1, cursor = null, moved = false, hold = null, turn = 0, loading = false, busy = false, error = '';
 
     const phase = () => (!photo || sample === 'guide' ? 0 : paper.length < 4 ? 1 : NEXT() ? 2 : 3);
     const NEXT = () => CORNERS.slice(0, 4).find((k) => !box[k]);
@@ -75,7 +76,7 @@ export function shoot({ title = '拍照量尺寸', use = '使用這個尺寸' } 
       canvas.classList.toggle('mark', n > 0);
       const again = `<button type="button" class="btn" data-cam="again">${touch ? '重拍' : '換照片'}</button>`, undo = `<button type="button" class="btn" data-cam="undo"${points().length ? '' : ' disabled'}>復原</button>`;
       const text = [
-        () => `<div><h1>拍照量尺寸</h1><p class="count">A4 紙平放在貨品前，從斜上方拍</p></div><div class="controls"><p class="muted">紙的四個角、貨品的底角與頂角都要入鏡。適用方形的盒子，照片不會上傳。</p>${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
+        () => `<div><h1>拍照量尺寸</h1><p class="count">A4 紙平放在貨品前，從斜上方拍</p></div><div class="controls"><p class="muted" role="status">${loading ? '讀取照片中' : '紙的四個角、貨品的底角與頂角都要入鏡。適用方形的盒子，照片不會上傳。'}</p>${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
           <div class="go">${touch ? '<button type="button" class="btn primary" data-cam="take">拍照</button><button type="button" class="btn" data-cam="pick">選照片</button>' : '<button type="button" class="btn primary" data-cam="pick">選照片</button><button type="button" class="btn" data-cam="sample">用範例</button>'}</div>${touch ? '<button type="button" class="btn quiet" data-cam="sample">用範例試試看</button>' : ''}</div>`,
         () => `<div><h1>點 A4 紙的四個角</h1><p class="count"><b>${paper.length}</b> / 4</p></div><div class="controls"><p class="muted">按住可放大，放開就標記。</p><div class="go even">${undo}${again}</div></div>`,
         () => `<div class="with-hint"><div><h1>${NAMES[NEXT()]}</h1><p class="count"><b>${Object.keys(box).length}</b> / 4</p></div>${hint(NEXT())}</div><div class="controls"><p class="muted">按住可放大，放開就標記。</p><div class="go even">${undo}${again}</div></div>`,
@@ -145,35 +146,39 @@ export function shoot({ title = '拍照量尺寸', use = '使用這個尺寸' } 
 
     // ---------------------------------------------------------------- files
     const clear = () => { paper = []; vague = new Set(); box = {}; firm = new Set(); result = null; chosen = -1; moved = false; cursor = hold = null; };
-    async function open(blob, kind) {
-      const picture = await createImageBitmap(blob), k = Math.min(1, LONG / Math.max(picture.width, picture.height)), sheet = document.createElement('canvas');
-      sheet.width = width = Math.round(picture.width * k); sheet.height = height = Math.round(picture.height * k);
-      const c = sheet.getContext('2d', { willReadFrequently: true });
-      c.imageSmoothingQuality = 'high'; c.drawImage(picture, 0, 0, width, height); picture.close();
-      pixels = c.getImageData(0, 0, width, height).data; photo = sheet; sample = kind; clear();
-      focal = focalLength(new Uint8Array(await blob.slice(0, 131072).arrayBuffer()));
+    /** Everything is gathered first and shown in one step. A newer request always replaces an older one, so a slow download never swallows a tap. */
+    async function load(source, kind) {
+      const mine = ++turn;
+      if (kind !== 'guide') { error = ''; loading = true; show(); }
+      try {
+        const blob = await source, picture = await createImageBitmap(blob), start = new Uint8Array(await blob.slice(0, 131072).arrayBuffer()), given = kind === 'sample' ? await fetched('img/sample.json') : null;
+        if (mine !== turn || !d.isConnected) return picture.close();
+        const k = Math.min(1, LONG / Math.max(picture.width, picture.height)), sheet = document.createElement('canvas'), c = sheet.getContext('2d', { willReadFrequently: true });
+        sheet.width = width = Math.round(picture.width * k); sheet.height = height = Math.round(picture.height * k);
+        c.imageSmoothingQuality = 'high'; c.drawImage(picture, 0, 0, width, height); picture.close();
+        pixels = c.getImageData(0, 0, width, height).data; photo = sheet; sample = kind; focal = focalLength(start); clear();
+        if (given) { const at = ([x, y]) => [x * width, y * height]; paper = given.paper.map(at); box = Object.fromEntries(CORNERS.map((n) => [n, at(given.box[n])])); settle(16); }
+      } catch {
+        if (mine !== turn || !d.isConnected) return;
+        loading = false;
+        if (kind !== 'guide') { error = kind === 'photo' ? '這張照片打不開，請改用 JPG 或 PNG' : '範例載入失敗，請檢查網路'; return intro(); }
+      }
+      loading = false; show();
     }
-    async function load(blob, kind) {
-      if (wait) return;
-      wait = true; error = '';
-      try { await open(blob, kind); if (kind === 'sample') { const m = await sampleMarks(), at = ([x, y]) => [x * width, y * height]; paper = m.paper.map(at); box = Object.fromEntries(CORNERS.map((k) => [k, at(m.box[k])])); settle(16); } }
-      catch { error = '這張照片打不開，請改用 JPG 或 PNG'; if (kind !== 'guide') { wait = false; return guide(); } }
-      wait = false; if (d.isConnected) show();
-    }
-    const example = async (kind) => { try { await load(await (await fetch('img/sample.jpg')).blob(), kind); } catch { show(); } };
-    const guide = async () => { const kept = error; await example('guide'); error = kept; show(); };
+    /** Back to the first screen; the sample picture shows how to take the photo. */
+    const intro = () => { photo = null; clear(); show(); return load(fetched('img/sample.jpg'), 'guide'); };
     d.addEventListener('change', (e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) load(file, 'photo'); e.stopPropagation(); });
     d.addEventListener('click', (e) => {
       const el = e.target.closest('[data-cam]');
       if (!el || el.disabled) return;
       ({
-        close: () => d.close(), take: () => q('[data-take]').click(), pick: () => q('[data-pick]').click(), sample: () => example('sample'), again: () => { error = ''; guide(); },
+        close: () => d.close(), take: () => q('[data-take]').click(), pick: () => q('[data-pick]').click(), sample: () => load(fetched('img/sample.jpg'), 'sample'), again: () => { error = ''; intro(); },
         undo: () => { const last = CORNERS.findLast((k) => box[k]); if (last) delete box[last]; else paper.pop(); show(); },
         use: () => { d.answer = { l: result.l, w: result.w, h: result.h, error: result.error }; d.close(); },
       })[el.dataset.cam]();
     });
     const resized = new ResizeObserver(draw);
     d.addEventListener('close', () => { resized.disconnect(); d.remove(); resolve(d.answer ?? null); });
-    document.body.append(d); d.showModal(); resized.observe(canvas); show(); guide();
+    document.body.append(d); d.showModal(); resized.observe(canvas); intro();
   });
 }
