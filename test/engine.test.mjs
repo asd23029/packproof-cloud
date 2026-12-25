@@ -8,7 +8,7 @@ const round = (v, n = 0) => Number((v + 1e-9).toFixed(n));
 const ev = (p, id) => E.evaluate(p, E.find(p.schemes, 'id', id));
 const detail = (e, title) => e.checks.find((c) => c.title === title).detail;
 
-test('table 7: specification and unit cost of the four schemes', () => {
+test('table 8: specification and unit cost of the four schemes', () => {
   const p = scenario();
   const rows = {
     'DF-12-S0': [400, 63.8, false, 36.8, 1712, 50, 52.6, 102.6], 'DF-12-S1': [400, 63.8, false, 12.2, 2376, 50, 37.9, 87.9],
@@ -28,7 +28,7 @@ test('producer fees in the Netherlands, 2026 rates', () => {
   assert.deepEqual(p.schemes.slice(0, 4).map((s) => round(E.evaluate(p, s).epr / 35.4, 2)), [0.21, 0.21, 0.04, 0.04]);
 });
 
-test('table 8: three sources of the saving', () => {
+test('table 9: three sources of the saving', () => {
   const p = scenario(), s = E.savings(p, ev(p, 'DF-12-S3'));
   assert.deepEqual([s.carton, s.box, s.price, s.total].map((v) => round(v, 2)), [14.69, 7.35, 8, 30.04]);
   assert.deepEqual([s.carton, s.box, s.price, s.total].map((v) => round(v * 20000)), [293826, 146992, 160000, 600818]);
@@ -36,7 +36,7 @@ test('table 8: three sources of the saving', () => {
   assert.deepEqual([a.carton, a.box, a.price].map((v) => round(v, 2)), [14.69, 0, 0]);
 });
 
-test('table 9: stacking and pallet layers', () => {
+test('table 10: stacking and pallet layers', () => {
   const p = scenario();
   const rows = { 'DF-12-S0': [1800, 100, 8], 'DF-12-S1': [2304, 89.1, 8], 'DF-12-S2': [1800, 111, 8], 'DF-12-S3': [3024, 71.8, 16] };
   for (const [id, want] of Object.entries(rows)) {
@@ -45,7 +45,7 @@ test('table 9: stacking and pallet layers', () => {
   }
 });
 
-test('table 10: three mixed orders', () => {
+test('table 11: three mixed orders', () => {
   const p = scenario(), fixed = E.find(p.cartons, 'code', FIXED_CARTON);
   const want = [['60×40×42', 58.9, 38.2, 140, 4], ['40×40×42', 68.6, 29.1, 93, 6], ['60×40×42', 61.7, 42.4, 140, 4]];
   const before = [], after = [], money = [];
@@ -62,7 +62,7 @@ test('table 10: three mixed orders', () => {
   assert.deepEqual([round(mean(before) * 100, 1), round(mean(after) * 100, 1), round(mean(money))], [63.1, 36.5, 124]);
 });
 
-test('table 11: PPWR pre-assessment', () => {
+test('table 13: PPWR pre-assessment', () => {
   const p = scenario();
   const rows = {
     'DF-12-S0': ['基準 400 公克', '沿用既有報告', '待備妥', 'EPS 須附證明'], 'DF-12-S1': ['不變', '外箱待重測', '外箱改版後更新', 'EPS 須附證明'],
@@ -76,7 +76,7 @@ test('table 11: PPWR pre-assessment', () => {
   }
 });
 
-test('table 13: the liner changes supplier', () => {
+test('table 15: the liner changes supplier', () => {
   const p = scenario(), change = { supplier: '供應商乙', weight: 96, cost: 7.2 };
   const [hit, ...rest] = E.previewChange(p, 'PK-IN-DF12', change);
   assert.equal(rest.length, 0);
@@ -90,7 +90,7 @@ test('table 13: the liner changes supplier', () => {
   assert.deepEqual([s.status, s.dropTest, s.components[1].version, s.components[1].report], ['needs_review', false, 'v2', ''], 'the old certificate no longer applies');
 });
 
-test('tables 22 and 23: phased first year and the years after, under three freight rates', () => {
+test('tables 23 and 24: phased first year and the years after, under three freight rates', () => {
   const rows = [[78200, 27.15, 543022, -31411, 447022, 6483], [90000, 30.04, 600818, 11934, 504818, 5859], [161300, 47.5, 950045, 273843, 854045, 3706]];
   for (const [rate, per, annual, first, next, even] of rows) {
     const p = scenario();
