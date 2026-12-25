@@ -193,3 +193,26 @@ test('older project files are completed, broken ones refused', () => {
   p.schemes[0].components[0].material = 'NOPE';
   assert.throws(() => E.migrate(p));
 });
+
+test('large orders: legal placements, and quick even when nothing fits', () => {
+  const p = scenario(), start = performance.now();
+  for (const [fan, psu, plug] of [[2, 6, 24], [1, 30, 20], [0, 60, 0], [0, 0, 200], [3, 200, 200], [0, 30, 60], [1, 10, 120]]) {
+    const lines = E.orderLines(p, [['DF-12', fan], ['PS-220', psu], ['SP-02', plug]]);
+    for (const c of E.cartonCandidates(p, lines).filter((x) => x.fits)) {
+      const inner = E.usable(c.carton.size), b = c.placements, over = (a, z, k, d) => Math.min(a[k] + a[d], z[k] + z[d]) - Math.max(a[k], z[k]);
+      assert.equal(b.length, fan + psu + plug);
+      for (const x of b) {
+        assert.ok(x.x > -1e-6 && x.y > -1e-6 && x.z > -1e-6 && x.x + x.l < inner.l + 1e-6 && x.y + x.w < inner.w + 1e-6 && x.z + x.h < inner.h + 1e-6, '出界');
+        let carried = x.z < 1e-6 ? x.l * x.w : 0;
+        for (const y of b) {
+          if (x === y) continue;
+          const [l, w, h] = [over(x, y, 'x', 'l'), over(x, y, 'y', 'w'), over(x, y, 'z', 'h')];
+          assert.ok(l < 1e-6 || w < 1e-6 || h < 1e-6, '重疊');
+          if (l > 1e-6 && w > 1e-6 && Math.abs(y.z + y.h - x.z) < 1e-6) { assert.ok(!y.topClear, '壓在不可堆疊的貨上'); carried += l * w; }
+        }
+        assert.ok(carried > x.l * x.w - 1e-3, '懸空');
+      }
+    }
+  }
+  assert.ok(performance.now() - start < 6000, `${Math.round(performance.now() - start)} ms`);
+});

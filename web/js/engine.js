@@ -176,10 +176,55 @@ function place(sequence, inner, rnd) {
 }
 
 /**
+ * Many boxes at once: fill the carton with solid bricks of equal boxes and cut what is left into smaller
+ * spaces. Every brick is complete, so whatever stands on it is carried in full. `order` says which goods
+ * go first; `tall`, `deep` and `up` pick between equally valid ways to shape a brick and to cut.
+ */
+function bricks(order, inner, tall, deep, up) {
+  const left = new Map(order.map((ln) => [ln, ln.qty])), out = [], spaces = [{ x: 0, y: 0, z: 0, l: inner.l, w: inner.w, h: inner.h }];
+  let open = sum(order, (ln) => ln.qty);
+  while (open && spaces.length) {
+    const s = spaces.pop();
+    let best = null;
+    for (const ln of order) {
+      const n = left.get(ln);
+      if (!n) continue;
+      for (const o of orientations(ln.box, ln.upright)) {
+        let i = Math.floor((s.l + EPS) / o[0]), j = Math.floor((s.w + EPS) / o[1]), k = ln.topClear ? Math.min(1, Math.floor((s.h + EPS) / o[2])) : Math.floor((s.h + EPS) / o[2]);
+        if (!i || !j || !k) continue;
+        if (i * j * k > n) {                                        // not enough left for a full brick: a smaller one, high or flat
+          if (tall) { k = Math.min(k, n); j = Math.min(j, Math.max(1, Math.floor(n / k))); i = Math.min(i, Math.max(1, Math.floor(n / (k * j)))); }
+          else { i = Math.min(i, n); j = Math.min(j, Math.max(1, Math.floor(n / i))); k = Math.min(k, Math.max(1, Math.floor(n / (i * j)))); }
+        }
+        const full = i * j * k * o[0] * o[1] * o[2];
+        if (!best || full > best.full) best = { ln, o, i, j, k, full };
+      }
+      if (best) break;                                              // the goods named first come first
+    }
+    if (!best) continue;
+    const { ln, o, i, j, k } = best, l = i * o[0], w = j * o[1], h = k * o[2];
+    for (let c = 0; c < k; c++) for (let b = 0; b < j; b++) for (let a = 0; a < i; a++) out.push({ label: ln.label, x: s.x + a * o[0], y: s.y + b * o[1], z: s.z + c * o[2], l: o[0], w: o[1], h: o[2], topClear: ln.topClear });
+    left.set(ln, left.get(ln) - i * j * k); open -= i * j * k;
+    const side = { x: s.x + l, y: s.y, z: s.z, l: s.l - l, w: deep ? s.w : w, h: s.h }, front = { x: s.x, y: s.y + w, z: s.z, l: deep ? l : s.l, w: s.w - w, h: s.h };
+    const above = ln.topClear ? [] : [{ x: s.x, y: s.y, z: s.z + h, l, w, h: s.h - h }];
+    spaces.push(...(up ? [side, front, ...above] : [...above, side, front]).filter((q) => q.l > EPS && q.w > EPS && q.h > EPS));
+  }
+  return open ? null : out;
+}
+const MANY = 30;
+function packMany(lines, inner, rnd) {
+  const some = lines.filter((ln) => ln.qty), by = (f) => [...some].sort((a, b) => f(b) - f(a)), orders = [by((x) => litres(x.box)), by((x) => litres(x.box) * x.qty), by((x) => x.box.h), by((x) => (x.topClear ? 0 : 1) + litres(x.box) / 1e6)];
+  while (orders.length < 24) orders.push([...some].map((x) => [rnd(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]));
+  for (const order of orders) for (let v = 0; v < 8; v++) { const r = bricks(order, inner, v & 1, v & 2, v & 4); if (r) return r; }
+  return null;
+}
+/**
  * Trial packing of a mixed order (problem definition: Martello, Pisinger & Vigo, 2000).
  * Large boxes go first. Every box rests on the floor or is fully supported; `upright` boxes stay
  * standing and nothing rests on `topClear` boxes. When an order does not fit, the placing sequence
- * is varied and tried again. Returns placements in loading order, or null.
+ * is varied and tried again. Past 30 boxes solid bricks
+ * are tried first and the slow tries are cut down, so that no order holds up the page. Returns
+ * placements in loading order, or null.
  */
 export function packMixed(lines, carton, tries = 120, seed = 1) {
   const inner = usable(carton);
@@ -189,6 +234,11 @@ export function packMixed(lines, carton, tries = 120, seed = 1) {
     if (ln.qty && !orientations(ln.box, ln.upright)
       .some((o) => o[0] <= inner.l + EPS && o[1] <= inner.w + EPS && o[2] <= inner.h + EPS)) return null;
   const rnd = random(seed);
+  if (items.length > MANY) {
+    const r = packMany(lines, inner, rnd);
+    if (r) return r;
+    tries = Math.min(tries, Math.floor(20000 / items.length ** 2));
+  }
   for (let t = 0; t < tries; t++) {
     const seq = items.map((i) => [-litres(i.box) * (t === 0 ? 1 : 0.3 + 1.4 * rnd()), i])
       .sort((a, b) => a[0] - b[0]).map((x) => x[1]);

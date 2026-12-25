@@ -14,7 +14,7 @@ const root = document.getElementById('app');
 const setTheme = (t) => { document.documentElement.dataset.theme = t; document.querySelector('meta[name=theme-color]').content = t === 'light' ? '#ffffff' : '#000000'; };
 try { if (localStorage.getItem('packfit-theme') === 'light') setTheme('light'); } catch { /* private window */ }
 const DEMO = 'admin';      // Account and password of the demonstration. Public by design: it opens local scenario data, never the database.
-const G = { ready: false, demo: false, start: 'home', step: 0, order: 0, mine: null, box: FIXED_CARTON, auth: 'signin', orgs: null, opening: '', busy: false, error: '', info: '', remote: null };
+const G = { ready: false, demo: false, start: 'home', step: 0, order: 0, lines: {}, mine: null, box: FIXED_CARTON, auth: 'signin', orgs: null, opening: '', busy: false, error: '', info: '', remote: null };
 const scheme = (id) => E.find(S.project.schemes, 'id', id);
 const size = (d) => esc(E.dimLabel(d));
 
@@ -22,20 +22,25 @@ const size = (d) => esc(E.dimLabel(d));
 const demo = scenario(), dots = { ...Object.fromEntries(demo.skus.map((s, i) => [s.sku, COLORS[i]])), mine: COLORS[0] };
 let drawn = '';
 /** One question per screen: which order, which carton, then the answer. The drawing shows the real packing. */
-function startPage() {
-  const mine = G.order === 'mine' ? G.mine : null, order = mine ? { name: '我的貨', lines: [['mine', mine.qty]] } : ORDERS[G.order], cost = (c) => n0(c.freight);
+function startPage(typing = false) {
+  const mine = G.order === 'mine' ? G.mine : null, order = mine ? { name: '我的貨', lines: [['mine', mine.qty]] } : { ...ORDERS[G.order], lines: linesOf(G.order) }, cost = (c) => n0(c.freight), total = order.lines.reduce((t, x) => t + x[1], 0);
   const all = E.cartonCandidates(demo, mine ? [{ label: 'mine', box: mine.size, qty: mine.qty, upright: false, topClear: false }] : E.orderLines(demo, order.lines)), made = mine && !all.some((c) => c.fits) && custom(mine);
   if (made) all.unshift(made);
-  const best = all.find((c) => c.fits), fixed = all.find((c) => c.carton.code === FIXED_CARTON), now = fixed.fits ? fixed : best ?? fixed, picked = all.find((c) => c.carton.code === G.box && c.fits) ?? (mine ? best : null) ?? now;
+  const best = total ? all.find((c) => c.fits) : undefined, fixed = all.find((c) => c.carton.code === FIXED_CARTON), now = fixed.fits ? fixed : best ?? fixed, picked = all.find((c) => c.carton.code === G.box && c.fits) ?? (mine ? best : null) ?? now;
   const inside = G.auth === 'password' || cloud.user() || G.start === 'login', step = inside ? 2 : best ? G.step : 0, shown = [mine ? best ?? now : now, picked, best][step];
-  const body = G.auth === 'password' ? passwordForm() : cloud.user() ? orgPicker() : G.start === 'login' ? authForm() : [askOrder, askCarton, answer][step]({ order, mine, all, now, best, picked, cost });
+  const body = G.auth === 'password' ? passwordForm() : cloud.user() ? orgPicker() : G.start === 'login' ? authForm() : [askOrder, askCarton, answer][step]({ order, mine, all, now, best, picked, cost, total });
   document.title = 'PackFit｜打樣前，選對包裝';
-  root.innerHTML = `<div class="start"><header class="bar"><p class="name">PackFit</p>
+  const html = `<div class="start"><header class="bar"><p class="name">PackFit</p>
       ${inside ? '' : `<ol class="steps" aria-label="第 ${step + 1} 步，共 3 步">${[0, 1, 2].map((n) => `<li class="${n <= step ? 'on' : ''}"></li>`).join('')}</ol>`}
       ${inside ? '' : '<button class="btn quiet" data-do="toLogin">登入</button>'}</header>
-    <div class="stage"><canvas id="s0" tabindex="0" role="img" aria-label="${esc(order.name)}裝入 ${size(shown.carton.size)} 公分外箱，${shown.fits ? `空隙率 ${pct(shown.void)}` : '裝不下'}，可用方向鍵旋轉"></canvas></div>
+    <section class="stage" aria-label="裝箱示意"><canvas id="s0" tabindex="0" role="img" aria-label="${esc(order.name)}裝入 ${size(shown.carton.size)} 公分外箱，${shown.fits ? `空隙率 ${pct(shown.void)}` : '裝不下'}，可用方向鍵旋轉"></canvas></section>
     <main class="ask">${body}</main></div>`;
-  const view = mount3d(document.getElementById('s0'), { id: 's0', group: 'start', carton: shown.carton.size, placements: shown.placements ?? [], colors: dots, full: Object.fromEntries(['l', 'w', 'h'].map((k) => [k, Math.max(now.carton.size[k], shown.carton.size[k])])) }), key = `${G.order}${mine ? `${E.dimLabel(mine.size)}*${mine.qty}` : ''}${shown.carton.code}`;
+  if (typing) {                                                     // the field being typed in stays, everything that depends on it is replaced
+    const fresh = Object.assign(document.createElement('template'), { innerHTML: html }).content;
+    for (const s of ['.stage', '.count', '.after', '.reset']) { const old = root.querySelector(s), next = fresh.querySelector(s); if (old.outerHTML !== next.outerHTML) old.replaceWith(next); }
+    root.querySelector('.go .primary').disabled = !best;             // the button itself stays, or a tap that ends the typing would be lost
+  } else root.innerHTML = html;
+  const view = mount3d(document.getElementById('s0'), { id: 's0', group: 'start', carton: shown.carton.size, placements: shown.placements ?? [], colors: dots, full: Object.fromEntries(['l', 'w', 'h'].map((k) => [k, Math.max(now.carton.size[k], shown.carton.size[k])])) }), key = `${G.order}${mine ? E.dimLabel(mine.size) : ''}*${order.lines.map((x) => x[1])}${shown.carton.code}`;
   if (drawn !== key) load(view);
   drawn = key;
 }
@@ -46,13 +51,18 @@ function custom({ size: box, qty }) {
   const carton = { code: 'MADE', name: '訂做外箱', size: d };
   return { carton, placements, fits: true, void: E.voidRatio(E.litres(d), E.litres(box) * qty), freight: E.cartonFreight(demo, carton) };
 }
+/** The goods of a sample order, with the numbers the person has typed over them. */
+const linesOf = (i) => G.lines[i] ?? ORDERS[i].lines;
+const amount = (v) => Math.max(0, Math.min(200, Math.round(+v) || 0));
 const figure = (value, unit) => `<p class="count"><b>${value}</b> ${unit}</p>`;
 const pick = (name, label, list, value) => `<fieldset class="pick-box"><legend>${label}</legend>${list.map(([v, t, small = '', off = false]) => `<label><input type="radio" name="${name}" data-set="${name}" value="${esc(v)}"${String(v) === String(value) ? ' checked' : ''}${off ? ' disabled' : ''}><span>${t}</span>${small ? `<small>${small}</small>` : ''}</label>`).join('')}</fieldset>`;
 const enterDemo = (primary) => (lastWork() ? `<button class="btn${primary ? ' primary' : ''}" data-do="begin" data-id="kept">繼續上次</button>` : `<button class="btn${primary ? ' primary' : ''}" data-do="begin" data-id="demo">立即體驗</button>`);
-const askOrder = ({ order, mine, best }) => `<div><h1>要出哪一筆貨？</h1>${figure(order.lines.reduce((t, x) => t + x[1], 0), '件')}</div>
+const askOrder = ({ order, mine, best, total }) => `<div><h1>要出哪一筆貨？</h1>${figure(total, '件')}</div>
   <div class="controls">${pick('startOrder', '訂單', [...ORDERS.map((o, i) => [i, o.name]), ...(G.mine ? [['mine', '我的貨']] : [])], G.order)}
-    ${mine ? `<div class="mine"><p><i style="background:${dots.mine}"></i>${size(mine.size)} 公分</p><label class="field">一箱幾件<input type="number" min="1" max="200" step="1" inputmode="numeric" data-set="mineQty" data-key="mineQty" value="${mine.qty}"></label></div>${best ? '' : '<p class="notice">一箱裝不下，請減少件數。</p>'}`
-    : `<ul class="legend">${order.lines.map(([c, q]) => `<li><i style="background:${dots[c]}"></i>${esc(E.skuOf(demo, c).name)} ${q}</li>`).join('')}</ul>`}
+    ${mine ? `<div class="mine"><p><i style="background:${dots.mine}"></i>${size(mine.size)} 公分</p><label class="field">一箱幾件<input type="number" min="1" max="200" step="1" inputmode="numeric" data-set="mineQty" data-key="mineQty" value="${mine.qty}"></label></div>`
+    : `<div class="amounts">${order.lines.map(([c, q]) => `<label class="field"><span><i style="background:${dots[c]}"></i>${esc(E.skuOf(demo, c).name)}</span><input type="number" min="0" max="200" step="1" inputmode="numeric" data-line="${esc(c)}" value="${q}"></label>`).join('')}</div>`}
+    <div class="after">${best ? '' : `<p class="notice" role="status">${total ? '一箱裝不下，請減少件數。' : '請至少填一件。'}</p>`}</div>
+    <div class="reset">${G.lines[G.order] ? '<button class="btn quiet" data-do="resetLines">恢復原本件數</button>' : ''}</div>
     <button class="btn camera" data-do="shootMine">${G.mine ? '重新拍照量尺寸' : '拍照量我的貨'}</button>
     ${messages()}<div class="go"><button class="btn primary" data-do="step" data-id="1"${best ? '' : ' disabled'}>下一步</button>${enterDemo(false)}</div></div>`;
 const askCarton = ({ mine, all, now, best, picked, cost }) => `<div><h1>用哪個外箱？</h1>${figure(pct(picked.void), '空隙率')}</div>
@@ -207,6 +217,12 @@ function review(s, tested = true) {
   if (tested) E.retest(S.project, s);
   if (s.status === 'approved') { s.status = 'needs_review'; toast('方案須重新核准'); }
 }
+/** The order chosen on the start page goes along into the trial. */
+const carryOrder = () => {
+  const o = ORDERS[G.order];
+  if (!o || !presets().includes(o)) return;
+  S.orderName = G.lines[G.order] ? 'custom' : o.name; S.lines = Object.fromEntries(linesOf(G.order));
+};
 const pickOrder = (name) => { S.orderName = name; S.lines = Object.fromEntries(ORDERS.find((o) => o.name === name).lines); };
 function pickFirstOrder() {
   const pre = presets()[0], first = S.project.skus.find((s) => E.baseline(S.project, s.sku));
@@ -237,7 +253,7 @@ const act = {
     if (again && kept && !await ask({ title: '重新開始？', body: '<p>上次的修改會清除。</p>', ok: '重新開始', danger: true })) return;
     G.demo = false; openLocal(again || !kept ? scenario() : kept);
     pickFirstOrder();
-    if (el.dataset.id !== 'mine') return go('schemes');
+    if (el.dataset.id !== 'mine') { carryOrder(); return go('schemes'); }
     const code = freeCode(S.project.skus.map((x) => ({ code: x.sku })), 'P-');
     addPhotographed({ sku: code, name: '我的貨', size: G.mine.size, qty: G.mine.qty }, true); go('orders');
   },
@@ -246,6 +262,7 @@ const act = {
     if (r) { G.mine = { size: { l: r.l, w: r.w, h: r.h }, qty: G.mine?.qty ?? 4 }; G.order = 'mine'; G.box = ''; G.step = 0; render(); }
     root.querySelector(r ? '.mine input' : '[data-do=shootMine]')?.focus({ preventScroll: true });
   },
+  resetLines() { delete G.lines[G.order]; render(); root.querySelector('[data-set="startOrder"]:checked').focus({ preventScroll: true }); },
   step(el) { G.step = +el.dataset.id; G.error = G.info = ''; render(); root.querySelector('.ask input:checked, .ask .btn.primary')?.focus({ preventScroll: true }); window.scrollTo(0, 0); },
   menu(el) { menu(el.getAttribute('aria-expanded') !== 'true'); },
   clearFilter() { S.find = ''; S.status = ''; S.shown = 50; render(); root.querySelector('[data-find]')?.focus(); },
@@ -429,7 +446,7 @@ const act = {
 const again = (name, v) => { render(); root.querySelector(`input[name=${name}][value="${v}"]`)?.focus({ preventScroll: true }); };
 const set = {
   startOrder(v) { G.order = v === 'mine' ? v : +v; G.box = v === 'mine' ? '' : FIXED_CARTON; again('startOrder', v); }, startBox(v) { G.box = v; again('startBox', v); },
-  mineQty(v) { G.mine.qty = Math.max(1, Math.min(200, Math.round(+v) || 1)); G.box = ''; render(); },
+  mineQty(v) { G.mine.qty = Math.max(1, amount(v)); G.box = ''; render(); },
   sku(v) { S.sku = v; S.view = ''; render(); }, view(v) { S.view = v; render(); }, bom(v) { S.bom = v; render(); }, doc(v) { S.doc = v; render(); }, status(v) { S.status = v; S.shown = 50; render(); },
   rate(v) { if (!canEdit()) { render(); return toast('你的角色無法修改'); } S.project.freight.container = +v; update(`每 40 呎櫃海運費改為 ${n0(+v)} 元`); },
   order(v) { if (v === 'custom') S.orderName = v; else pickOrder(v); render(); },
@@ -528,13 +545,26 @@ document.addEventListener('pointercancel', () => document.querySelectorAll('.rip
 document.addEventListener('click', (e) => { const el = e.target.closest('[data-do]'); if (el && !el.disabled) act[el.dataset.do](el); });
 document.addEventListener('change', (e) => {
   const el = e.target, d = el.dataset;
+  if (d.line) { count(el); el.value = amount(el.value); return; }
   if (d.set) return set[d.set](el.value, el);
   for (const k of ['qty', 'bom', 'cfg', 'rule', 'impact', 'doc', 'role', 'file']) if (d[k] !== undefined) return change[k](el, d[k]);
 });
+/** Typed quantities on the start page: recount shortly after the last key, tidy the number when the person leaves the field. */
+let counting;
+const count = (el) => {
+  clearTimeout(counting);
+  const now = linesOf(G.order), next = now.map(([c, q]) => [c, c === el.dataset.line ? amount(el.value) : q]);
+  if (next.every((x, i) => x[1] === now[i][1])) return;
+  const same = next.every((x, i) => x[1] === ORDERS[G.order].lines[i][1]);
+  if (same) delete G.lines[G.order]; else G.lines[G.order] = next;
+  G.box = FIXED_CARTON; startPage(true);
+};
+const countSoon = (el) => { clearTimeout(counting); counting = setTimeout(() => { if (el.isConnected) count(el); }, 250); };
 let typing;
 const search = (el) => { clearTimeout(typing); typing = setTimeout(() => { S.find = el.value; S.shown = 50; render(); }, 180); };
 document.addEventListener('input', (e) => {
   if (e.target.matches('[data-load]')) { document.getElementById('shown').textContent = e.target.value; mounted.forEach((m) => { m.view.show = +e.target.value; m.draw(); }); }
+  if (e.target.matches('[data-line]')) countSoon(e.target);
   if (e.target.matches('[data-find]') && !e.isComposing) search(e.target);          // wait for the input method to finish
 });
 document.addEventListener('compositionend', (e) => { if (e.target.matches?.('[data-find]')) search(e.target); });
@@ -549,7 +579,7 @@ document.addEventListener('submit', async (e) => {
   try { await forms[form.dataset.form](v); G.busy = false; if (!S.project) render(); }
   catch (err) { if (!(err instanceof cloud.CloudError)) console.error(err); G.busy = false; G.error = err instanceof cloud.CloudError ? err.message : '未完成，請再試一次'; render(); const mail = root.querySelector('.auth [name=email]'); if (mail && v.email) { mail.value = v.email; const pass = root.querySelector('.auth [name=password]'); if (pass) pass.value = ''; } }
 });
-document.addEventListener('focusin', (e) => { if (e.target.matches?.('.auth input') && e.target.value === DEMO) e.target.select(); });     // typing replaces the demonstration account
+document.addEventListener('focusin', (e) => { if ((e.target.matches?.('.auth input') && e.target.value === DEMO) || e.target.matches?.('[data-line]')) e.target.select(); });     // typing replaces the sample value
 window.addEventListener('hashchange', () => { S.error = ''; S.find = ''; S.status = ''; S.shown = 50; if (S.project && location.hash.startsWith('#/')) render(true); });
 
 render();

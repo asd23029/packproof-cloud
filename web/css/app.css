@@ -108,6 +108,9 @@ dialog h2{font-size:var(--f5);font-weight:300}
 
 .pick-box:has(label:nth-of-type(4):last-of-type){grid-template-columns:repeat(4,minmax(0,1fr))}
 .camera{min-height:50px}
+.amounts{display:grid;grid-template-columns:repeat(3,minmax(0,auto));gap:10px;align-items:end} .amounts .field>input{min-height:50px;font-size:var(--f3)}
+.amounts i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px}
+.after:empty,.reset:empty{display:none} .ask .controls{position:relative} .reset{position:absolute;right:0;top:-18px} .reset .btn{font-size:var(--f1);min-height:44px}
 .mine{display:flex;justify-content:space-between;align-items:flex-end;gap:20px} .mine p{font-size:var(--f3);padding-bottom:8px} .mine i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;vertical-align:2px} .mine .field{flex:0 0 120px}
 
 /* photo screens */
