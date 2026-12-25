@@ -590,7 +590,7 @@ if (G.ready) {
   else if (link === 'error') { G.start = 'login'; G.error = '連結已失效，請重新登入或再寄一次'; }
   if (cloud.user()) G.start = 'login';
   if (!S.project && cloud.user() && G.auth !== 'password') await loadOrgs();
-  else if (!S.project) {                                    // keep what was typed while the settings were loading
+  else if (!S.project && G.start !== 'home') {              // the start page does not depend on the settings, so it is left alone; the sign-in page keeps what was typed
     const typed = [...root.querySelectorAll('.auth input')].map((x) => x.value), at = document.activeElement?.name;
     render();
     root.querySelectorAll('.auth input').forEach((x, i) => { if (typed[i] !== undefined) x.value = typed[i]; if (x.name === at) x.focus(); });
