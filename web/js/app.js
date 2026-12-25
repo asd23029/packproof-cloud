@@ -8,6 +8,7 @@ import { GROUPS, ROLES, TITLES, colors, page, presets, resetViews, views } from 
 import { S, canApprove, canEdit, close, commit, flush, isAdmin, listen, localProject, openLocal, openProject, openTeam, reload, settle, unsaved } from './store.js';
 import { ask, beam, download, esc, n0, opts, pct, ripple, skeleton, toast, zhTime } from './ui.js';
 
+if (window.top !== window.self) throw new Error('PackFit does not run inside another page');     // a static host cannot send frame-ancestors
 const root = document.getElementById('app');
 const setTheme = (t) => { document.documentElement.dataset.theme = t; document.querySelector('meta[name=theme-color]').content = t === 'light' ? '#ffffff' : '#000000'; };
 try { if (localStorage.getItem('packfit-theme') === 'light') setTheme('light'); } catch { /* private window */ }

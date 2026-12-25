@@ -1,6 +1,13 @@
 # 部署 PackFit
 
-推送到 `packfit` 分支後，GitHub Actions 會建置映像檔並執行全部測試，通過後 Render 自動換版。
+推送到 `packfit` 分支後，Render 會重新建置兩個網站，測試沒有全部通過就不會換版。
+
+| 網站 | 類型 | 用途 |
+|---|---|---|
+| `packfit` | 靜態站 | 正式網址。不休眠，由 `deploy/static.mjs` 產生 `dist/` |
+| `packfit-cloud` | Docker 網頁服務 | 備用。免費方案閒置 15 分鐘會休眠，喚醒時可能出現 502 |
+
+靜態站的建置指令是 `npm ci && npm test && node deploy/static.mjs`，發布目錄是 `dist`。
 
 ## 開啟公司帳號
 
@@ -9,11 +16,11 @@
    - URL Configuration：把網站網址加入 Redirect URLs。
    - Email：開啟 Confirm email，密碼至少 10 個字元，並開啟外洩密碼檢查。
    - SMTP：同事開始註冊前，先設定公司自己的寄信服務。Supabase 內建寄信只寄給專案團隊成員的信箱，其他人收不到確認信，會看到「Email address not authorized」。每小時的寄信數量也有限制。
-3. **設定 Render 環境變數**：`SUPABASE_URL` 與 `SUPABASE_ANON_KEY`（publishable 或 anon 金鑰，不可使用 `service_role`）。儲存後重新部署，登入頁就會出現「建立帳號」。
+3. **設定 Render 環境變數**：`SUPABASE_URL` 與 `SUPABASE_ANON_KEY`（publishable 或 anon 金鑰，不可使用 `service_role`）。兩個網站都要設定。儲存後重新部署，登入頁就會出現「建立帳號」。
 
 ## 正式使用前
 
-- Render 免費方案閒置 15 分鐘會休眠，喚醒約需一分鐘。日常作業請改用 `starter` 以上方案。
+- 對外一律使用靜態站的網址。
 - Supabase 免費專案一週沒有使用會暫停，也沒有每日備份。正式資料請用付費方案，並定期測試還原。
 - 管理者可在「匯入匯出」下載全部資料，在「成員」永久刪除公司資料。
 - 綁定公司網域後，記得更新 Supabase 的 Redirect URLs。
