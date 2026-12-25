@@ -192,13 +192,25 @@ export function findEdge(grey, a, b, reach, inside = null) {
   }
   const floor = Math.max(0.6, 2.5 * [...all].sort((p, q) => p - q)[all.length >> 1]), strong = [...cuts.map((c) => c[1][0]?.[1] ?? 0)].sort((p, q) => p - q)[count >> 1] || 1;
   for (const c of cuts) c[1] = c[1].filter((p) => p[1] > floor).map(([o, g]) => [o, 0.35 + 0.65 * Math.min(1, g / strong)]);
-  let best = null, top = 0;
-  for (let p = -reach; p <= reach; p += 1.5) for (let q = -reach; q <= reach; q += 1.5) {
+  // Try every line. One that cannot reach the best score any more is dropped half way, which leaves the answer the same.
+  const spots = [], n1 = cuts.length, rest = new Float64Array(n1 + 1);
+  for (let p = -reach; p <= reach; p += 1.5) spots.push(p);
+  for (let i = n1 - 1; i >= 0; i--) rest[i] = rest[i + 1] + cuts[i][1].reduce((m, z) => Math.max(m, z[1]), 0);
+  const rate = (p, q, least) => {
+    const near = Math.exp(-0.7 * ((p / reach) ** 2 + (q / reach) ** 2)), need = least / near - 1e-9;
     let score = 0;
-    for (const [s, peaks] of cuts) { let hit = 0; const o = p + (q - p) * s; for (const [z, w] of peaks) { const r = (z - o) / 2.6; if (r * r < 1) hit = Math.max(hit, w * (1 - r * r)); } score += hit; }
-    score *= Math.exp(-0.7 * ((p / reach) ** 2 + (q / reach) ** 2));
-    if (score > top) { top = score; best = [p, q]; }
-  }
+    for (let i = 0; i < n1; i++) {
+      if (score + rest[i] < need) return 0;
+      const [s, peaks] = cuts[i], o = p + (q - p) * s;
+      let hit = 0;
+      for (const [z, w] of peaks) { const r = (z - o) / 2.6; if (r * r < 1) hit = Math.max(hit, w * (1 - r * r)); }
+      score += hit;
+    }
+    return score * near;
+  };
+  let best = null, top = 0, least = 0;
+  for (let i = 0; i < spots.length; i += 3) for (let j = 0; j < spots.length; j += 3) least = Math.max(least, rate(spots[i], spots[j], least));
+  for (const p of spots) for (const q of spots) { const score = rate(p, q, Math.max(least, top)); if (score > top) { top = score; best = [p, q]; } }
   if (!best) return null;
   let [p, q] = best, hits = 0;
   for (let round = 0; round < 4; round++) {                         // straight line through the cuts that agree
