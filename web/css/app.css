@@ -292,6 +292,7 @@ td .btn.quiet{min-height:26px;padding-block:0}
   .compare{min-width:560px} .compare th[scope=row]{width:92px} .compare td,.compare thead td{padding-inline:10px} .compare .title{font-size:var(--f2)}
   .dims>.btn,.row>.wide{flex:1 0 100%}
   .pair{grid-template-columns:1fr;gap:32px} canvas{height:300px}
+  .amounts{grid-template-columns:repeat(3,auto)} .amounts .field>input{width:0;min-width:100%} .amounts .field>span{text-wrap:balance}
   .pick-box{gap:8px} .pick-box label{min-height:54px} .pick-box small{font-size:var(--f1)} .controls{gap:16px}
   .go .btn{min-height:54px}
   .verdict{padding:16px;gap:4px 28px} .verdict p:first-child{flex-basis:100%} .verdict b{font-size:var(--f6)}
