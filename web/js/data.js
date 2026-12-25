@@ -1,6 +1,6 @@
 import { approve, applyChange, migrate } from './engine.js';
 
-// Scenario data of A 公司. Same figures as the submission (tables 6 to 13); change both together.
+// Scenario data of A 公司. Same figures as the submission (tables 6 to 14); change both together.
 const c = (item, name, material, weight, cost, supplier = '甲包材') =>
   ({ item, name, material, layer: 'sales', weight, qty: 1, cost, version: 'v1', supplier, report: '' });
 const d = (l, w, h) => ({ l, w, h });
