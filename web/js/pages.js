@@ -114,8 +114,8 @@ function savingsBlock(ev) {
   cols.push(bar(0, ev.total, '', n1(ev.total), esc(ev.scheme.name.split(' ').slice(0, 2).join(' '))));
   return `<section class="block"><h2>節省來源</h2><p>每台費用（元）</p><div class="falls">${cols.join('')}</div>
     <table class="spaced"><tbody><tr><td>全年${f.annual < 0 ? '增加' : '節省'}（${n0(ev.sku.annual)} 台）</td><td class="num">${n0(Math.abs(f.annual))} 元</td></tr>
-      <tr><td>扣除首年系統費 ${n0(f.fee)} 元</td><td class="num">${n0(f.net)} 元</td></tr>
-      <tr><td>損益平衡</td><td class="num">${f.breakEven ? `${n0(f.breakEven)} 台` : '無法回收'}</td></tr></tbody></table></section>`;
+      <tr><td>扣除年度訂閱費 ${n0(p.fees.subscription)} 元</td><td class="num">${n0(f.next)} 元</td></tr>
+      <tr><td>系統費 ${n0(f.fee)} 元回本</td><td class="num">${f.breakEven ? `${n0(f.breakEven)} 台` : '無法回收'}</td></tr></tbody></table></section>`;
 }
 function loadingBlock(evs) {
   return `<section class="block"><h2>裝載檢驗</h2><div class="scroll"><table class="snug"><thead>

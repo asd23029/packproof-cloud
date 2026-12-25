@@ -418,11 +418,11 @@ export function loading(project, ev) {
   return { stacked, total: ev.packaging + project.freight.container / stacked, pallet: palletLayer(ev.carton.size) * ev.units };
 }
 
-/** First-year result of switching to `ev`: annual saving, saving after first-year fees, break-even units. */
+/** Result of switching to `ev`: annual saving, yearly saving once only the subscription is left to pay, units that pay back the system fees. */
 export function firstYear(project, ev) {
   const per = savings(project, ev).total, units = ev.sku.annual;
   const fee = project.fees.subscription + project.fees.setup;
-  return { per, annual: per * units, fee, net: per * units - fee, breakEven: per > 0 ? Math.ceil(fee / per) : null };
+  return { per, annual: per * units, fee, next: per * units - project.fees.subscription, breakEven: per > 0 ? Math.ceil(fee / per) : null };
 }
 
 // ------------------------------------------------------------------ change impact

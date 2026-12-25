@@ -90,13 +90,14 @@ test('table 13: the liner changes supplier', () => {
   assert.deepEqual([s.status, s.dropTest, s.components[1].version, s.components[1].report], ['needs_review', false, 'v2', ''], 'the old certificate no longer applies');
 });
 
-test('tables 21 and 22: first-year result under three freight rates', () => {
-  const rows = [[78200, 27.15, 543022, 367022, 6483], [90000, 30.04, 600818, 424818, 5859], [161300, 47.5, 950045, 774045, 3706]];
-  for (const [rate, per, annual, net, even] of rows) {
+test('tables 22 and 23: phased first year and the years after, under three freight rates', () => {
+  const rows = [[78200, 27.15, 543022, -31411, 447022, 6483], [90000, 30.04, 600818, 11934, 504818, 5859], [161300, 47.5, 950045, 273843, 854045, 3706]];
+  for (const [rate, per, annual, first, next, even] of rows) {
     const p = scenario();
     p.freight.container = rate;
-    const f = E.firstYear(p, ev(p, 'DF-12-S3'));
-    assert.deepEqual([round(f.per, 2), round(f.annual), round(f.net), f.breakEven], [per, annual, net, even]);
+    const f = E.firstYear(p, ev(p, 'DF-12-S3')), a = E.firstYear(p, ev(p, 'DF-12-S1')), oneOff = 76000 + 160000;   // samples, dies and plates; two drop tests
+    assert.deepEqual([round(f.per, 2), round(f.annual), round(f.next), f.breakEven], [per, annual, next, even]);
+    assert.equal(Math.round(a.annual * 3 / 12 + f.annual * 7 / 12 - f.fee - oneOff), first, 'scheme A in months 3 to 5, scheme C from month 6');
   }
 });
 
