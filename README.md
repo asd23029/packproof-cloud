@@ -27,6 +27,7 @@
 
 - `web/`：網頁介面，原生 JavaScript，沒有建置步驟。計算都在瀏覽器執行。
   - `engine.js` 計算與檢核、`data.js` 情境資料、`erp.js` 與 `xlsx.js` 資料交換
+  - 介面規則見 [DESIGN.md](DESIGN.md)
   - `camera.js` 拍照與標記畫面、`measure.js` 由照片計算尺寸
   - `cloud.js` 登入與資料存取、`store.js` 儲存與衝突處理、`pages.js`、`ui.js`、`draw.js`、`app.js` 介面
 - `supabase/migrations/`：資料表、存取規則與寫入函式。瀏覽器只能讀取自己公司的資料，所有寫入都經過函式檢查角色、版本衝突與核准紀錄。

@@ -123,8 +123,8 @@ function render(top = false) {
   resetViews(); settle();
   const html = page[now](G.remote);
   if (!root.querySelector('.frame')) {
-    root.innerHTML = `<a class="skip" href="#main">跳到內容</a><div class="frame"><header class="side"><div class="name">PackFit<small id="company"></small></div><nav aria-label="功能">${GROUPS.map(([g, list]) => `${g ? `<p>${g}</p>` : ''}${list.filter(([k]) => k !== 'members' || G.ready).map(([k, t]) => `<a href="#/${k}">${t}</a>`).join('')}`).join('')}</nav>
-      <div class="tools"><p id="status" role="status"></p><p id="who"></p><button class="btn quiet" data-do="saveFile">下載備份</button><label class="btn quiet" id="load">載入備份<input class="sr" type="file" accept=".json" data-file="project"></label><button class="btn quiet" data-do="reset" id="reset">重設資料</button><button class="btn quiet" data-do="theme" id="theme"></button><button class="btn quiet" data-do="leave" id="leave"></button></div></header><main id="main" tabindex="-1"></main></div>`;
+    root.innerHTML = `<a class="skip" href="#main">跳到內容</a><div class="frame"><header class="side"><div class="name">PackFit<small id="company"></small></div><p id="status" class="status" role="status"></p><button class="btn menu" data-do="menu" aria-expanded="false" aria-controls="sheet">選單</button><div class="sheet" id="sheet"><nav aria-label="功能">${GROUPS.map(([g, list]) => `${g ? `<p>${g}</p>` : ''}${list.filter(([k]) => k !== 'members' || G.ready).map(([k, t]) => `<a href="#/${k}">${t}</a>`).join('')}`).join('')}</nav>
+      <div class="tools"><p id="who"></p><button class="btn quiet" data-do="saveFile">下載備份</button><label class="btn quiet" id="load">載入備份<input class="sr" type="file" accept=".json" data-file="project"></label><button class="btn quiet" data-do="reset" id="reset">重設資料</button><button class="btn quiet" data-do="theme" id="theme"></button><button class="btn quiet" data-do="leave" id="leave"></button></div></div></header><main id="main" tabindex="-1"></main></div>`;
   }
   const q = (s) => root.querySelector(s);
   q('#company').textContent = S.project.company;
@@ -135,15 +135,15 @@ function render(top = false) {
   root.querySelectorAll('nav a').forEach((a) => {
     if (a.hash !== `#/${now}`) return a.removeAttribute('aria-current');
     a.setAttribute('aria-current', 'page');
-    const bar = a.parentElement;
-    if (bar.scrollWidth > bar.clientWidth) bar.scrollLeft = a.offsetLeft - 40;
   });
+  if (top) menu(false);
   showStatus();
   const main = q('#main');
   main.innerHTML = html;
   document.title = `${TITLES[now]}｜PackFit`;
   mounted = views.map((v) => mount3d(document.getElementById(v.id), v));
-  main.querySelectorAll('.scroll').forEach((x) => { if (x.scrollWidth > x.clientWidth) { x.tabIndex = 0; x.setAttribute('role', 'region'); x.setAttribute('aria-label', '可左右捲動的表格'); } });
+  const used = {}, name = (x) => { const t = `${(x.closest('.block')?.querySelector('h2') ?? main.querySelector('h1')).textContent}表格`, n = (used[t] = (used[t] ?? 0) + 1); return `${t}${n > 1 ? ` ${n}` : ''}，可左右捲動`; };
+  main.querySelectorAll('.scroll').forEach((x) => { if (x.scrollWidth > x.clientWidth) { x.tabIndex = 0; x.setAttribute('role', 'region'); x.setAttribute('aria-label', name(x)); } });
   const verdict = main.querySelector('.verdict'), text = verdict?.textContent;
   if (verdict && told.sku === S.sku && told.text !== text) beam(verdict);
   if (now === 'schemes') told = { sku: S.sku, text };
@@ -151,6 +151,12 @@ function render(top = false) {
   if (again) { again.focus({ preventScroll: true }); if (caret !== null) again.setSelectionRange(caret, caret); }
   else if (top) { main.focus({ preventScroll: true }); window.scrollTo(0, 0); }
   if (top && (now === 'history' || now === 'members') && S.team) loadRemote(now);
+}
+/** The sheet with pages and tools on small screens. */
+function menu(open) {
+  const side = root.querySelector('.side'), button = side?.querySelector('.menu');
+  if (!button) return;
+  side.classList.toggle('open', open); button.setAttribute('aria-expanded', open); button.textContent = open ? '關閉' : '選單';
 }
 const update = (note) => { commit(note); render(); };
 async function loadRemote(kind) {
@@ -210,7 +216,7 @@ function pickFirstOrder() {
 const freeId = (sku) => { let i = 0; while (scheme(`${sku}-S${i}`) || S.project.approvals.some((a) => a.scheme === `${sku}-S${i}`)) i++; return `${sku}-S${i}`; };
 const freeCode = (list, prefix) => { let i = 1; while (E.find(list, 'code', `${prefix}${i}`)) i++; return `${prefix}${i}`; };
 const positive = (v) => Number.isFinite(+v) && +v > 0;
-const dimsField = (name, title, value = {}) => `<fieldset class="row"><legend>${title}（公分）　<button type="button" class="btn quiet" data-do="shoot">拍照</button></legend>${[['l', '長'], ['w', '寬'], ['h', '高']].map(([k, t]) => `<label class="field">${t}<input type="number" name="${name}_${k}" min="0.1" step="any" value="${value[k] ?? ''}" required></label>`).join('')}</fieldset>`;
+const dimsField = (name, title, value = {}) => `<fieldset class="row dims"><legend>${title}（公分）　<button type="button" class="btn quiet" data-do="shoot">拍照</button></legend>${[['l', '長'], ['w', '寬'], ['h', '高']].map(([k, t]) => `<label class="field">${t}<input type="number" name="${name}_${k}" min="0.1" step="any" value="${value[k] ?? ''}" required></label>`).join('')}</fieldset>`;
 const dims = (v, name) => ({ l: +v[`${name}_l`], w: +v[`${name}_w`], h: +v[`${name}_h`] });
 const newScheme = (sku, name, box, carton) => ({ id: freeId(sku), sku, name, box, carton, units: 0, status: 'draft', dropTest: false,
   components: [{ item: `PK-BX-${sku}`, name: '彩盒', material: S.project.materials[0].code, layer: 'sales', weight: 0, qty: 1, cost: 0, version: 'v1', supplier: '', report: '' }] });
@@ -241,6 +247,8 @@ const act = {
     root.querySelector(r ? '.mine input' : '[data-do=shootMine]')?.focus({ preventScroll: true });
   },
   step(el) { G.step = +el.dataset.id; G.error = G.info = ''; render(); root.querySelector('.ask input:checked, .ask .btn.primary')?.focus({ preventScroll: true }); window.scrollTo(0, 0); },
+  menu(el) { menu(el.getAttribute('aria-expanded') !== 'true'); },
+  clearFilter() { S.find = ''; S.status = ''; S.shown = 50; render(); root.querySelector('[data-find]')?.focus(); },
   theme() { const light = document.documentElement.dataset.theme !== 'light'; setTheme(light ? 'light' : 'dark'); try { localStorage.setItem('packfit-theme', light ? 'light' : 'dark'); } catch { /* private window */ } render(); redrawAll(); },
   toLogin() { G.start = 'login'; G.auth = 'signin'; G.error = G.info = ''; render(); root.querySelector('.auth button.primary')?.focus(); },
   home() { G.start = 'home'; G.error = G.info = ''; render(); },
@@ -280,7 +288,7 @@ const act = {
     const r = await shoot();
     if (!r) return;
     const v = await ask({ title: '加入這件貨', ok: '加入', body: `<div class="row"><label class="field">料號<input name="sku" value="${freeCode(S.project.skus.map((x) => ({ code: x.sku })), 'P-')}" maxlength="40" required></label><label class="field wide">品名<input name="name" maxlength="80" required autofocus></label></div>${dimsField('box', '外尺寸', r)}<label class="field">件數<input type="number" name="qty" min="1" max="200" step="1" value="1" required></label>`,
-      check: (x) => (E.skuOf(S.project, x.sku.trim()) ? `料號 ${x.sku.trim()} 已存在` : '') });
+      check: (x) => (E.skuOf(S.project, x.sku.trim()) ? { name: 'sku', text: `料號 ${x.sku.trim()} 已存在` } : '') });
     if (v) { addPhotographed({ sku: v.sku.trim(), name: v.name.trim(), size: dims(v, 'box'), qty: Math.round(+v.qty) }); render(); toast('已加入'); }
   },
   async shootBox() {
@@ -296,9 +304,9 @@ const act = {
       <div class="row"><label class="field">產品重（公克）<input type="number" name="weight" min="0" step="any" value="0" required></label><label class="field">每年輸歐（台）<input type="number" name="annual" min="0" step="1" value="0" required></label></div>${dimsField('box', '彩盒外尺寸')}${cartonField()}
       <label class="check"><input type="checkbox" name="upright">須直立</label><label class="check"><input type="checkbox" name="topClear">上方不壓貨</label><label class="check"><input type="checkbox" name="food">接觸食品</label>`,
       check(x) {
-        if (E.skuOf(S.project, x.sku.trim())) return `料號 ${x.sku.trim()} 已存在`;
+        if (E.skuOf(S.project, x.sku.trim())) return { name: 'sku', text: `料號 ${x.sku.trim()} 已存在` };
         const a = [x.size_l, x.size_w, x.size_h].map(Number).sort((m, n) => m - n), b = [x.box_l, x.box_w, x.box_h].map(Number).sort((m, n) => m - n);
-        return a.some((m, i) => m > b[i]) ? '彩盒須大於產品尺寸' : '';
+        return a.some((m, i) => m > b[i]) ? { name: 'box_l', text: '彩盒須大於產品尺寸' } : '';
       } });
     if (!v) return;
     const sku = v.sku.trim();
@@ -382,7 +390,7 @@ const act = {
   batch(el) { S.batch = el.dataset.id; render(); document.querySelector('#main > .block:last-child')?.scrollIntoView({ block: 'nearest' }); },
   async addBatch() {
     const v = await ask({ title: '登錄批號', ok: '登錄', body: `<div class="row"><label class="field">批號<input name="no" maxlength="40" required></label><label class="field">出貨日<input type="date" name="date" value="${E.isoDate()}" required></label></div><label class="field">品項<select name="sku">${opts(S.project.skus.map((s) => [s.sku, `${s.sku}　${s.name}`]), S.sku)}</select></label>
-      <div class="row"><label class="field">數量<input type="number" name="qty" min="1" step="1" required></label><label class="field wide">客戶<input name="customer" maxlength="80"></label></div>`, check: (x) => (S.project.batches.some((b) => b.no === x.no.trim()) ? `批號 ${x.no.trim()} 已存在` : '') });
+      <div class="row"><label class="field">數量<input type="number" name="qty" min="1" step="1" required></label><label class="field wide">客戶<input name="customer" maxlength="80"></label></div>`, check: (x) => (S.project.batches.some((b) => b.no === x.no.trim()) ? { name: 'no', text: `批號 ${x.no.trim()} 已存在` } : '') });
     if (!v) return;
     S.project.batches.push({ no: v.no.trim(), sku: v.sku, date: v.date, qty: Math.round(+v.qty), customer: v.customer.trim() }); S.batch = v.no.trim(); S.find = ''; update(`登錄出貨批號 ${S.batch}`);
   },
@@ -514,6 +522,8 @@ const change = {
 };
 
 document.addEventListener('pointerdown', (e) => { const el = e.target.closest?.('.btn:not(.quiet)'); if (el && !el.disabled && e.button === 0) ripple(el, e.clientX, e.clientY); });
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.side')) menu(false); });
+document.addEventListener('keydown', (e) => { const b = root.querySelector('.side.open .menu'); if (e.key === 'Escape' && b && !document.querySelector('dialog[open]')) { menu(false); b.focus(); } });
 document.addEventListener('pointercancel', () => document.querySelectorAll('.ripple').forEach((x) => x.remove()));   // the finger was scrolling
 document.addEventListener('click', (e) => { const el = e.target.closest('[data-do]'); if (el && !el.disabled) act[el.dataset.do](el); });
 document.addEventListener('change', (e) => {

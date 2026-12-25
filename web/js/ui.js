@@ -14,6 +14,9 @@ export const opts = (list, value) => list.map(([v, t]) => `<option value="${esc(
 export const seg = (name, list, value, label) => `<fieldset class="seg"><legend class="sr">${label}</legend>${list.map(([v, t, small]) =>
   `<label><input type="radio" name="${name}" data-set="${name}" value="${esc(v)}"${String(v) === String(value) ? ' checked' : ''}>${esc(t)}${small ? `<small>${esc(small)}</small>` : ''}</label>`).join('')}</fieldset>`;
 export const tag = (state, text) => `<span class="tag ${state}">${text}</span>`;
+const GLYPH = { ok: 'M3.5 8.6l3 3 6-7', todo: 'M8 3v6.2M8 12.6v.1', fail: 'M4 4l8 8M12 4l-8 8', info: 'M4 8h8' };
+/** A drawn sign, the same on every system. It always stands beside text that says the same. */
+export const icon = (name) => `<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="${GLYPH[name]}"/></svg>`;
 export const passTag = (ok) => tag(ok ? 'ok' : 'todo', ok ? '通過' : '待改善');
 export const table = (head, rows, cls = '') => `<div class="scroll"><table class="${cls}"><thead><tr>${head.map((h) => (Array.isArray(h) ? `<th class="${h[1]}">${h[0]}</th>` : `<th>${h}</th>`)).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
 
@@ -46,7 +49,7 @@ export function toast(text) {
 
 /**
  * Ask in a dialog. `body` may hold named controls; `check(values)` returns a message to keep the
- * dialog open. Resolves with the values, or null when cancelled.
+ * dialog open, or { name, text } to show it under that control. Resolves with the values, or null when cancelled.
  */
 export function ask({ title, body = '', ok = '確定', cancel = '取消', danger = false, check = () => '' }) {
   return new Promise((resolve) => {
@@ -56,6 +59,16 @@ export function ask({ title, body = '', ok = '確定', cancel = '取消', danger
       <div class="dialog-buttons">${cancel ? `<button type="button" class="btn" value="no">${esc(cancel)}</button>` : ''}<button class="btn ${danger ? 'danger' : 'primary'}" value="yes">${esc(ok)}</button></div></form>`;
     const form = d.querySelector('form'), error = d.querySelector('.error');
     let answer = null;
+    /** The message goes under the control it is about, and leaves as soon as that control is changed. */
+    const complain = (problem) => {
+      const control = form.elements[problem.name], field = control?.closest('.field');
+      error.textContent = problem.text ?? problem; error.hidden = false; error.id = 'problem';
+      if (!field) return;
+      field.after(error);
+      if (field.parentElement.classList.contains('row')) field.parentElement.append(error);
+      control.setAttribute('aria-invalid', 'true'); control.setAttribute('aria-describedby', 'problem'); control.focus();
+      control.addEventListener('input', () => { control.removeAttribute('aria-invalid'); control.removeAttribute('aria-describedby'); error.hidden = true; }, { once: true });
+    };
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const values = Object.fromEntries(new FormData(form));
@@ -64,7 +77,7 @@ export function ask({ title, body = '', ok = '確定', cancel = '取消', danger
       button.disabled = true;
       const problem = await check(values);
       button.disabled = false;
-      if (problem) { error.textContent = problem; error.hidden = false; return; }
+      if (problem) return complain(problem);
       answer = values; d.close();
     });
     d.querySelector('[value=no]')?.addEventListener('click', () => d.close());

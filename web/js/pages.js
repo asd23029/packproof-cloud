@@ -3,7 +3,7 @@ import * as E from './engine.js';
 import { FREIGHT_CASES, ORDERS, SOURCES } from './data.js';
 import { topView, COLORS } from './draw.js';
 import { S, canEdit, canApprove, isAdmin } from './store.js';
-import { esc, n0, n1, n2, opts, passTag, pct, seg, signed, skeleton, table, tag, zhDate, zhTime } from './ui.js';
+import { icon, esc, n0, n1, n2, opts, passTag, pct, seg, signed, skeleton, table, tag, zhDate, zhTime } from './ui.js';
 import { user } from './cloud.js';
 
 export const ROLES = { admin: '管理者', manager: '主管', editor: '編輯', viewer: '檢視' };
@@ -51,7 +51,7 @@ page.dashboard = () => {
     <label class="field">狀態<select data-set="status" data-key="status">${opts([['', '全部'], ...Object.entries(E.STATUS), ['todo', '材質或空隙率未達標']], S.status)}</select></label></div></div>
   ${rows.length ? table(['料號', '品名', '方案', '狀態', ['可回收占比', 'num'], '材質', ['空隙率', 'num'], ['每台合計', 'num']], rows.slice(0, S.shown).map((e) => `<tr><td>${esc(e.sku.sku)}</td><td>${esc(e.sku.name)}</td>
     <td><a href="#/schemes" data-do="view" data-id="${esc(e.scheme.id)}">${esc(e.scheme.name)}</a></td><td>${E.STATUS[e.scheme.status]}</td><td class="num">${pct(e.share)}</td><td>${passTag(e.pass)}</td>
-    <td class="num">${e.void === null ? '依訂單' : pct(e.void)}</td><td class="num">${e.units ? `${n1(e.total)} 元` : '依訂單'}</td></tr>`)) : '<p class="empty">沒有符合的方案</p>'}
+    <td class="num">${e.void === null ? '依訂單' : pct(e.void)}</td><td class="num">${e.units ? `${n1(e.total)} 元` : '依訂單'}</td></tr>`)) : '<p class="empty">沒有符合的方案<button class="btn quiet" data-do="clearFilter">清除條件</button></p>'}
   ${rows.length > S.shown ? `<p class="under"><button class="btn" data-do="more">顯示更多（共 ${n0(rows.length)} 筆）</button></p>` : ''}</section>
   <section class="block"><h2>PPWR 時程</h2><p>部分日期會隨配套法規順延。</p>
     <ol class="time">${dates.map((d) => `<li class="${d <= today ? 'past' : ''}"><h3>${zhDate(d)}${d <= today ? '　已適用' : ''}</h3><ul>${
@@ -89,9 +89,9 @@ page.schemes = () => {
       ${canEdit() ? `<div class="actions"><div class="row"><label class="field narrow">每箱件數<input type="number" min="1" max="200" step="1" id="units" value="${ev.units || 4}"></label>
         <button class="btn" data-do="design">設計外箱</button></div>
         <div class="row"><button class="btn" data-do="editBom">編輯 BOM</button><button class="btn" data-do="duplicate">複製</button>${s.status === 'draft' && list.length > 1 && !E.lastApproval(p, s.id) ? '<button class="btn quiet" data-do="remove">刪除</button>' : ''}</div></div>` : ''}</section>`;
-  const word = { ok: ['✓', '符合'], todo: ['!', '待處理'], fail: ['✕', '不符'], info: ['–', '參考'] };
+  const word = { ok: '符合', todo: '待處理', fail: '不符', info: '參考' };
   const stop = E.blockers(p, ev), past = p.approvals.filter((a) => a.scheme === s.id).reverse();
-  const right = `<section class="block"><h2>PPWR 預評</h2><ul class="checks">${ev.checks.map((c) => `<li><span class="mark ${c.state}" aria-hidden="true">${word[c.state][0]}</span><b>${c.title}<span class="sr">，${word[c.state][1]}</span></b><span class="small muted">${c.article}</span><p>${esc(c.detail)}</p></li>`).join('')}</ul>
+  const right = `<section class="block"><h2>PPWR 預評</h2><ul class="checks">${ev.checks.map((c) => `<li><span class="mark ${c.state}">${icon(c.state)}</span><b>${c.title}<span class="sr">，${word[c.state]}</span></b><span class="small muted">${c.article}</span><p>${esc(c.detail)}</p></li>`).join('')}</ul>
       <div class="actions"><label class="check"><input type="checkbox" data-set="dropTest" data-key="dropTest"${s.dropTest ? ' checked' : ''}${s.status === 'approved' || !canEdit() ? ' disabled' : ''}>已通過落摔測試</label>
       ${s.status === 'approved' ? `<p>已核准，修改後須重新核准。<a href="#/erp">匯出 ERP 寫回檔</a></p>`
     : canApprove() ? `<button class="btn primary" data-do="approve"${stop.length ? ' disabled' : ''}>核准</button>${stop.length ? `<p class="small muted">待完成：${esc(stop.join('；'))}</p>` : ''}` : '<p class="small muted">由主管或管理者核准</p>'}</div></section>`;
@@ -132,14 +132,15 @@ page.bom = () => {
   if (!s) return head('包裝 BOM') + nothing();
   const ev = E.evaluate(p, s), mats = p.materials.map((m) => [m.code, m.name]), off = edit();
   const num = (path, v, step, label) => `<input type="number" min="0" step="${step}" data-bom="${path}" data-key="${path}" value="${v}" aria-label="${label}"${off}>`;
-  const text = (path, v, label, w) => `<input type="text" style="--w:${w}px" data-bom="${path}" data-key="${path}" value="${esc(v)}" aria-label="${label}"${off}>`;
+  const text = (path, v, label, w) => `<input type="text" style="--w:${w / 15}em" data-bom="${path}" data-key="${path}" value="${esc(v)}" aria-label="${label}"${off}>`;
   const pick = (path, list, v, label) => `<select data-bom="${path}" data-key="${path}" aria-label="${label}"${off}>${opts(list, v)}</select>`;
   return `${head('包裝 BOM', '', `<label class="field wide">方案<select data-set="bom" data-key="bom">${opts(schemeOptions(p.schemes), s.id)}</select></label>`)}
   ${s.status === 'approved' && canEdit() ? `<p class="notice">已核准為 V${E.lastApproval(p, s.id)?.version ?? 1}。修改後須重新核准，原版本會保留。</p>` : ''}
-  <section class="block"><div class="row"><label class="field wide">方案名稱<input type="text" data-bom="name" data-key="name" value="${esc(s.name)}"${off}></label>${[['l', '長'], ['w', '寬'], ['h', '高']].map(([k, t]) => `<label class="field">彩盒${t}（公分）${num(`box.${k}`, s.box[k], 'any', `彩盒${t}`)}</label>`).join('')}${canEdit() ? '<button class="btn" data-do="shootBox">拍照量彩盒</button>' : ''}
+  <section class="block"><div class="row"><label class="field wide">方案名稱<input type="text" data-bom="name" data-key="name" value="${esc(s.name)}"${off}></label>
     <label class="field wide">外箱<select data-bom="carton" data-key="carton"${off}><option value="">依混裝訂單選箱</option>${opts(p.cartons.map((c) => [c.code, `${c.name} ${E.dimLabel(c.size)}`]), s.carton)}</select></label>
-    <label class="field">每箱件數（0 為自動）${num('units', s.units, 1, '每箱件數')}</label></div></section>
-  <section class="block"><h2>包材明細</h2>${table(['包材料號', '名稱', '材質', '用途', ['單重（公克）', 'num'], ['用量', 'num'], ['單價（元）', 'num'], '版本', '供應商', '材質證明', ''], s.components.map((c, i) => `<tr><td>${text(`c.${i}.item`, c.item, '包材料號', 122)}</td><td>${text(`c.${i}.name`, c.name, '名稱', 108)}</td>
+    <label class="field">每箱件數（0 為自動）${num('units', s.units, 1, '每箱件數')}</label></div>
+    <fieldset class="row dims"><legend>彩盒（公分）</legend>${[['l', '長'], ['w', '寬'], ['h', '高']].map(([k, t]) => `<label class="field">${t}${num(`box.${k}`, s.box[k], 'any', `彩盒${t}`)}</label>`).join('')}${canEdit() ? '<button class="btn" data-do="shootBox">拍照量彩盒</button>' : ''}</fieldset></section>
+  <section class="block"><h2>包材明細</h2>${table(['包材料號', '名稱', '材質', '用途', ['單重（公克）', 'num'], ['用量', 'num'], ['單價（元）', 'num'], '版本', '供應商', '材質證明', ''], s.components.map((c, i) => `<tr><td>${text(`c.${i}.item`, c.item, '包材料號', 130)}</td><td>${text(`c.${i}.name`, c.name, '名稱', 108)}</td>
       <td>${pick(`c.${i}.material`, mats, c.material, '材質')}</td><td>${pick(`c.${i}.layer`, Object.entries(E.LAYERS), c.layer, '用途')}</td>
       <td>${num(`c.${i}.weight`, c.weight, 'any', '單件重')}</td><td>${num(`c.${i}.qty`, c.qty, 'any', '用量')}</td><td>${num(`c.${i}.cost`, c.cost, 'any', '單價')}</td>
       <td>${text(`c.${i}.version`, c.version, '版本', 46)}</td><td>${text(`c.${i}.supplier`, c.supplier, '供應商', 84)}</td><td>${text(`c.${i}.report`, c.report, '材質證明編號', 84)}</td>
@@ -220,7 +221,7 @@ page.batches = () => {
   const hit = rows.find(({ b }) => b.no === S.batch) ?? (rows.length === 1 ? rows[0] : null);
   return `${top}<section class="block"><label class="field search">搜尋<input type="search" data-find data-key="find" value="${esc(S.find)}" placeholder="批號、料號、品名或客戶"></label>
   ${rows.length ? table(['批號', '出貨日', '品項', ['數量', 'num'], '客戶', '包裝版本', ''], rows.slice(0, S.shown).map(({ b, a }) => `<tr class="${hit?.b === b ? 'picked' : ''}"><td>${esc(b.no)}</td><td>${b.date}</td><td>${esc(E.skuOf(p, b.sku)?.name ?? b.sku)}</td><td class="num">${n0(b.qty)}</td><td>${esc(b.customer)}</td>
-    <td>${a ? `${esc(a.snapshot.scheme.name)} V${a.version}` : tag('fail', '無核准版本')}</td><td><button class="btn quiet" data-do="batch" data-id="${esc(b.no)}">查看</button></td></tr>`)) : '<p class="empty">找不到批號</p>'}
+    <td>${a ? `${esc(a.snapshot.scheme.name)} V${a.version}` : tag('fail', '無核准版本')}</td><td><button class="btn quiet" data-do="batch" data-id="${esc(b.no)}">查看</button></td></tr>`)) : `<p class="empty">${q ? '找不到批號<button class="btn quiet" data-do="clearFilter">清除條件</button>' : '還沒有出貨批號，登錄後可查當時的包裝版本。'}</p>`}
   ${rows.length > S.shown ? `<p class="under"><button class="btn" data-do="more">顯示更多（共 ${n0(rows.length)} 筆）</button></p>` : ''}</section>${hit ? batchDetail(hit) : ''}`;
 };
 function batchDetail({ b, a, i }) {
@@ -238,7 +239,7 @@ function batchDetail({ b, a, i }) {
 page.documents = () => {
   const p = S.project, s = E.find(p.schemes, 'id', S.doc);
   if (!s) return head('合規文件') + nothing();
-  const list = E.documents(p, s), off = edit(), field = (d, k, type = 'text', w = 120) => `<input type="${type}" style="--w:${w}px" data-doc="${esc(d.key)}" data-field="${k}" data-key="d.${esc(d.key)}.${k}" value="${esc(d[k] ?? '')}" aria-label="${d.title}${{ no: '編號', date: '日期', expires: '到期日', link: '連結' }[k]}"${off}>`;
+  const list = E.documents(p, s), off = edit(), field = (d, k, type = 'text', w = 120) => `<input type="${type}" style="--w:${w / 15}em" data-doc="${esc(d.key)}" data-field="${k}" data-key="d.${esc(d.key)}.${k}" value="${esc(d[k] ?? '')}" aria-label="${d.title}${{ no: '編號', date: '日期', expires: '到期日', link: '連結' }[k]}"${off}>`;
   const open = list.filter((d) => d.state !== 'ok').length;
   const use = p.skus.map((x) => E.baseline(p, x.sku)).filter((x) => x && x.status !== 'draft').map((x) => ({ x, n: E.documents(p, x).filter((d) => d.state !== 'ok').length })).filter((r) => r.n);
   return `${head('合規文件', '登錄編號與存放位置，追蹤缺件與到期。', `<label class="field wide">方案<select data-set="doc" data-key="doc">${opts(schemeOptions(p.schemes), s.id)}</select></label>`)}
@@ -261,8 +262,8 @@ page.erp = () => {
 page.settings = () => {
   const p = S.project, off = edit(), rules = E.rulesOf(p), label = (t) => (t ? ` aria-label="${esc(t)}"` : '');
   const num = (path, v, t) => `<input type="number" min="0" step="any" data-cfg="${path}" data-key="${path}" value="${v}"${label(t)}${off}>`;
-  const text = (path, v, t) => `<input type="text" style="--w:130px" data-cfg="${path}" data-key="${path}" value="${esc(v)}"${label(t)}${off}>`;
-  const box = (path, v, t) => `<input type="checkbox" data-cfg="${path}" data-key="${path}"${v ? ' checked' : ''}${label(t)}${off}>`;
+  const text = (path, v, t) => `<input type="text" style="--w:9.8em" data-cfg="${path}" data-key="${path}" value="${esc(v)}"${label(t)}${off}>`;
+  const box = (path, v, t) => `<label class="tick"><input type="checkbox" data-cfg="${path}" data-key="${path}"${v ? ' checked' : ''}${label(t)}${off}></label>`;
   const rule = (k, t) => `<label class="field">${t}（%）<input type="number" min="1" max="100" step="any" data-rule="${k}" data-key="rule.${k}" value="${+(rules[k] * 100).toFixed(2)}"${off}></label>`;
   const drop = (what, i, name) => (canEdit() ? `<button class="btn quiet" data-do="${what}" data-i="${i}" aria-label="刪除 ${esc(name)}">刪除</button>` : '');
   return `${head('參數設定', '修改後立即重算，已核准的版本不受影響。')}
@@ -282,7 +283,7 @@ page.settings = () => {
 page.history = (remote) => {
   if (!S.team) {
     const log = S.project.log;
-    return `${head('操作紀錄')}<section class="block first">${log.length ? table(['時間', '內容'], log.slice(0, 200).map((x) => `<tr><td>${zhTime(x.time)}</td><td class="wrap">${esc(x.text)}</td></tr>`)) : '<p class="empty">還沒有紀錄</p>'}</section>`;
+    return `${head('操作紀錄')}<section class="block first">${log.length ? table(['時間', '內容'], log.slice(0, 200).map((x) => `<tr><td>${zhTime(x.time)}</td><td class="wrap">${esc(x.text)}</td></tr>`)) : '<p class="empty">還沒有紀錄。修改資料後會列在這裡。</p>'}</section>`;
   }
   if (!remote) return `${head('操作紀錄')}<div class="block">${skeleton('正在讀取操作紀錄')}</div>`;
   return `${head('操作紀錄', '由伺服器記錄，無法修改或刪除。')}<section class="block first"><h2>紀錄</h2>${table(['時間', '帳號', '內容'], remote.audit.map((x) => `<tr><td>${zhTime(x.at)}</td><td>${esc(x.email)}</td><td class="wrap">${esc(x.text)}</td></tr>`))}</section>
@@ -297,6 +298,6 @@ page.members = (remote) => {
   <section class="block first">${table(['帳號', '角色', '加入時間', ''], remote.members.map((m) => `<tr><td>${esc(m.email)}${m.user_id === me ? '（你）' : ''}</td><td>${isAdmin() ? `<select data-role="${m.user_id}" aria-label="${esc(m.email)} 的角色">${opts(roles, m.role)}</select>` : ROLES[m.role]}</td><td>${zhTime(m.joined_at)}</td>
     <td>${isAdmin() || m.user_id === me ? `<button class="btn quiet" data-do="removeMember" data-id="${m.user_id}" data-email="${esc(m.email)}">${m.user_id === me ? '離開' : '移除'}</button>` : ''}</td></tr>`))}</section>
   ${isAdmin() && remote.invites.length ? `<section class="block"><h2>等待加入</h2><p>請對方用受邀信箱建立帳號，登入後自動加入。</p>${table(['信箱', '角色', '邀請時間', ''], remote.invites.map((i) => `<tr><td>${esc(i.email)}</td><td>${ROLES[i.role]}</td><td>${zhTime(i.created_at)}</td><td><button class="btn quiet" data-do="cancelInvite" data-id="${esc(i.email)}">取消邀請</button></td></tr>`))}</section>` : ''}
-  <section class="block"><h2>角色權限</h2>${table(['', ...roles.map((r) => r[1])], [['檢視與匯出', 1, 1, 1, 1], ['編輯與匯入', 1, 1, 1, 0], ['核准', 1, 1, 0, 0], ['管理成員', 1, 0, 0, 0]].map((r) => `<tr><td>${r[0]}</td>${r.slice(1).map((v) => `<td>${v ? '✓<span class="sr">可以</span>' : '<span class="muted">–</span><span class="sr">不行</span>'}</td>`).join('')}</tr>`))}</section>
+  <section class="block"><h2>角色權限</h2>${table(['', ...roles.map((r) => r[1])], [['檢視與匯出', 1, 1, 1, 1], ['編輯與匯入', 1, 1, 1, 0], ['核准', 1, 1, 0, 0], ['管理成員', 1, 0, 0, 0]].map((r) => `<tr><td>${r[0]}</td>${r.slice(1).map((v) => `<td>${v ? `${icon('ok')}<span class="sr">可以</span>` : `<span class="muted">${icon('info')}</span><span class="sr">不行</span>`}</td>`).join('')}</tr>`))}</section>
   ${isAdmin() ? '<section class="block"><h2>刪除公司</h2><p>刪除後無法復原。請先<a href="#/erp">下載全部資料</a>。</p><p class="under"><button class="btn danger" data-do="deleteOrg">刪除公司</button></p></section>' : ''}`;
 };
