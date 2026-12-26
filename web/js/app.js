@@ -29,19 +29,24 @@ function startPage(typing = false) {
   const best = total ? all.find((c) => c.fits) : undefined, fixed = all.find((c) => c.carton.code === FIXED_CARTON), now = fixed.fits ? fixed : best ?? fixed, picked = all.find((c) => c.carton.code === G.box && c.fits) ?? (mine ? best : null) ?? now;
   const inside = G.auth === 'password' || cloud.user() || G.start === 'login', step = inside ? 2 : best ? G.step : 0, shown = [mine ? best ?? now : now, picked, best][step];
   const body = G.auth === 'password' ? passwordForm() : cloud.user() ? orgPicker() : G.start === 'login' ? authForm() : [askOrder, askCarton, answer][step]({ order, mine, all, now, best, picked, cost, total });
-  document.title = 'PackFit｜打樣前，選對包裝';
+  document.title = 'PackFit｜選對紙箱，少付海運費';
+  const boxed = (c, id, name) => `<figure><canvas id="${id}" tabindex="0" role="img" aria-label="${esc(order.name)}裝入${name} ${size(c.carton.size)} 公分，${c.fits ? `空隙率 ${pct(c.void)}` : '裝不下'}，可用方向鍵旋轉"></canvas>
+      <figcaption><b>${name}</b> ${size(c.carton.size)} 公分<br>${!total ? '還沒有貨' : c.fits ? `<span>空隙 ${pct(c.void)}</span>　<span>海運費 ${cost(c)} 元</span>` : '裝不下'}</figcaption></figure>`;
+  const called = (c) => (c.carton.code === 'MADE' ? '訂做外箱' : c === now && !mine ? '目前外箱' : c === best ? '建議外箱' : '外箱'), both = !inside && step === 2 && best !== now, views = both ? [now, best] : [shown];
   const html = `<div class="start"><header class="bar"><p class="name">PackFit</p>
       ${inside ? '' : `<ol class="steps" aria-label="第 ${step + 1} 步，共 3 步">${[0, 1, 2].map((n) => `<li class="${n <= step ? 'on' : ''}"></li>`).join('')}</ol>`}
       ${inside ? '' : '<button class="btn quiet" data-do="toLogin">登入</button>'}</header>
-    <section class="stage" aria-label="裝箱示意"><canvas id="s0" tabindex="0" role="img" aria-label="${esc(order.name)}裝入 ${size(shown.carton.size)} 公分外箱，${shown.fits ? `空隙率 ${pct(shown.void)}` : '裝不下'}，可用方向鍵旋轉"></canvas></section>
+    <section class="stage${both ? ' both' : ''}" aria-label="裝箱示意">${views.map((c, i) => boxed(c, `s${i}`, called(c))).join('')}</section>
     <main class="ask">${body}</main></div>`;
   if (typing) {                                                     // the field being typed in stays, everything that depends on it is replaced
     const fresh = Object.assign(document.createElement('template'), { innerHTML: html }).content;
-    for (const s of ['.stage', '.count', '.after', '.reset']) { const old = root.querySelector(s), next = fresh.querySelector(s); if (old.outerHTML !== next.outerHTML) old.replaceWith(next); }
+    for (const s of ['.stage', '.after', '.reset']) { const old = root.querySelector(s), next = fresh.querySelector(s); if (old.outerHTML !== next.outerHTML) old.replaceWith(next); }
     root.querySelector('.go .primary').disabled = !best;             // the button itself stays, or a tap that ends the typing would be lost
   } else root.innerHTML = html;
-  const view = mount3d(document.getElementById('s0'), { id: 's0', group: 'start', carton: shown.carton.size, placements: shown.placements ?? [], colors: dots, full: Object.fromEntries(['l', 'w', 'h'].map((k) => [k, Math.max(now.carton.size[k], shown.carton.size[k])])) }), key = `${G.order}${mine ? E.dimLabel(mine.size) : ''}*${order.lines.map((x) => x[1])}${shown.carton.code}`;
-  if (drawn !== key) load(view);
+  const full = Object.fromEntries(['l', 'w', 'h'].map((k) => [k, Math.max(now.carton.size[k], shown.carton.size[k])]));
+  const drawings = views.map((c, i) => mount3d(document.getElementById(`s${i}`), { id: `s${i}`, group: 'start', carton: c.carton.size, placements: c.placements ?? [], colors: dots, full }));
+  const key = `${G.order}${mine ? E.dimLabel(mine.size) : ''}*${order.lines.map((x) => x[1])}${shown.carton.code}`;
+  if (drawn !== key) load(drawings.at(-1));
   drawn = key;
 }
 /** A carton made to measure, for goods that fit none of the stock sizes. */
@@ -57,8 +62,8 @@ const amount = (v) => Math.max(0, Math.min(200, Math.round(+v) || 0));
 const figure = (value, unit) => `<p class="count"><b>${value}</b> ${unit}</p>`;
 const pick = (name, label, list, value) => `<fieldset class="pick-box"><legend>${label}</legend>${list.map(([v, t, small = '', off = false]) => `<label><input type="radio" name="${name}" data-set="${name}" value="${esc(v)}"${String(v) === String(value) ? ' checked' : ''}${off ? ' disabled' : ''}><span>${t}</span>${small ? `<small>${small}</small>` : ''}</label>`).join('')}</fieldset>`;
 const enterDemo = (primary) => (lastWork() ? `<button class="btn${primary ? ' primary' : ''}" data-do="begin" data-id="kept">繼續上次</button>` : `<button class="btn${primary ? ' primary' : ''}" data-do="begin" data-id="demo">立即體驗</button>`);
-const askOrder = ({ order, mine, best, total }) => `<div><h1>要出哪一筆貨？</h1>${figure(total, '件')}</div>
-  <div class="controls">${pick('startOrder', '訂單', [...ORDERS.map((o, i) => [i, o.name]), ...(G.mine ? [['mine', '我的貨']] : [])], G.order)}
+const askOrder = ({ order, mine, best, total }) => `<div><h1><span>選對紙箱，</span><span>少付海運費</span></h1><p class="lead">填入要出口的貨，PackFit 會挑出最省運費的紙箱，並備妥歐盟要求的包裝資料。</p></div>
+  <div class="controls">${pick('startOrder', '這次要出哪一筆？', [...ORDERS.map((o, i) => [i, o.name]), ...(G.mine ? [['mine', '我的貨']] : [])], G.order)}
     ${mine ? `<div class="mine"><p><i style="background:${dots.mine}"></i>${size(mine.size)} 公分</p><label class="field">一箱幾件<input type="number" min="1" max="200" step="1" inputmode="numeric" data-set="mineQty" data-key="mineQty" value="${mine.qty}"></label></div>`
     : `<div class="amounts">${order.lines.map(([c, q]) => `<label class="field"><span><i style="background:${dots[c]}"></i>${esc(E.skuOf(demo, c).name)}</span><input type="number" min="0" max="200" step="1" inputmode="numeric" data-line="${esc(c)}" value="${q}"></label>`).join('')}</div>`}
     <div class="after">${best ? '' : `<p class="notice" role="status">${total ? '一箱裝不下，請減少件數。' : '請至少填一件。'}</p>`}</div>
@@ -69,8 +74,8 @@ const askCarton = ({ mine, all, now, best, picked, cost }) => `<div><h1>用哪�
   <div class="controls">${pick('startBox', '外箱（公分）', [...all].sort((a, b) => E.litres(b.carton.size) - E.litres(a.carton.size)).map((c) => [c.carton.code, size(c.carton.size), !c.fits ? '裝不下' : c === best ? `${c.carton.code === 'MADE' ? '訂做' : '建議'}　${cost(c)} 元` : c === now && !mine ? `目前　${cost(c)} 元` : `${cost(c)} 元`, !c.fits]), picked.carton.code)}
     <div class="go"><button class="btn primary" data-do="step" data-id="2">下一步</button><button class="btn" data-do="step" data-id="0">上一步</button></div></div>`;
 const answer = ({ mine, now, best }) => { const saved = Math.round(now.freight) - Math.round(best.freight); return `<div><h1>${best.carton.code === 'MADE' ? '建議訂做' : '選好了'}</h1>${saved ? figure(n0(saved), '元　每箱省下的海運費') : figure(pct(best.void), '空隙率')}</div>
-  <div class="controls"><dl class="pairs"><dt>外箱</dt><dd>${saved ? `<span class="muted">${size(now.carton.size)} →</span> ` : ''}${size(best.carton.size)}</dd>${saved ? `<dt>空隙率</dt><dd><span class="muted">${pct(now.void)} →</span> ${pct(best.void)}</dd>` : `<dt>每箱海運費</dt><dd>${n0(best.freight)} 元</dd>`}</dl>
-    <p class="muted">${mine ? '帶入系統，和其他貨品一起試排' : '用 A 公司示範資料看完整功能，免註冊'}</p>
+  <div class="controls">
+    <p class="muted">${mine ? '帶入系統，和其他貨品一起試排' : '進到系統還能比較包材方案、檢查歐盟包裝規定、查每批貨用了哪一版包材。先用 A 公司的資料試，免註冊。'}</p>
     <div class="go">${mine ? '<button class="btn primary" data-do="begin" data-id="mine">帶入混裝選箱</button>' : enterDemo(true)}<button class="btn" data-do="step" data-id="1">上一步</button></div>${!mine && lastWork() ? '<button class="btn quiet" data-do="begin" data-id="demo">重新開始</button>' : ''}</div>`; };
 const messages = () => `${G.error ? `<p class="error" role="alert">${esc(G.error)}</p>` : ''}${G.info ? `<p class="notice" role="status">${esc(G.info)}</p>` : ''}`;
 const busy = () => (G.busy ? ' disabled' : '');

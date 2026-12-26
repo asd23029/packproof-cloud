@@ -1,10 +1,10 @@
 // Drawings: top view of a carton (SVG) and a rotatable 3D view (canvas, no WebGL needed).
 export const COLORS = ['#257de0', '#f47230', '#00a884', '#8b6fd6', '#d9a406', '#c2496b', '#5b6b73'];
 let printing = false;
-/** Lines on black by default; the light theme and paper get a filled drawing. */
+/** The carton is drawn in cardboard with its flaps open, so it reads as a box; lighter fills for the light theme and paper. */
 const look = () => (printing || document.documentElement.dataset.theme === 'light'
-  ? { wall: '#f4f4f4', floor: '#e6e6e6', edge: '#6b6b6b', dot: '#b5b5b5', faces: [-0.12, -0.32, 0.28], line: () => 'rgba(255,255,255,.9)' }
-  : { wall: null, floor: '#0c0c0c', edge: '#8c8c8c', dot: '#4d4d4d', faces: [-0.74, -0.84, -0.6], line: (hex) => shade(hex, 0.22) });
+  ? { wall: '#efe4d3', floor: '#e2d3bd', flap: '#e9dac4', edge: '#85684a', dot: '#b09a7d', faces: [-0.12, -0.32, 0.28], line: () => 'rgba(255,255,255,.9)' }
+  : { wall: '#16120d', floor: '#1f1912', flap: '#2a2219', edge: '#b0987a', dot: '#5b4e3e', faces: [-0.74, -0.84, -0.6], line: (hex) => shade(hex, 0.22) });
 
 /** Top view to scale. `full` holds the largest length and width in the comparison, so drawings share one scale. */
 export function topView(carton, placements, full, color) {
@@ -45,6 +45,7 @@ export function paintOrder(boxes, v) {
   return out;
 }
 
+const FLAP = 0.34;                          // flap length as a share of the shorter side
 const angles = new Map();                    // keeps the chosen view while the page re-renders
 
 /**
@@ -63,10 +64,11 @@ export function mount3d(canvas, view) {
     const ink = look();
     const [cy, sy, cp, sp] = [Math.cos(at.yaw), Math.sin(at.yaw), Math.cos(at.pitch), Math.sin(at.pitch)];
     const v = [cp * cy, cp * sy, sp];
-    const scale = Math.min(width / Math.hypot(f.l, f.w), height / (Math.hypot(f.l, f.w) * 0.56 + f.h)) * 0.97;
+    const lid = Math.min(f.l, f.w) * FLAP, wide = Math.hypot(f.l, f.w) + lid * 1.3, tall = Math.hypot(f.l, f.w) * 0.52 + f.h * 0.86 + lid * 0.9;
+    const scale = Math.min(width / wide, height / tall) * 0.97, cx = width / 2, mid = height / 2 + lid * 0.32 * scale;
     const pt = (x, y, z) => {
       const [a, b, d] = [x - l / 2, y - w / 2, z - h / 2];
-      return [width / 2 + (-sy * a + cy * b) * scale, height / 2 - (-sp * cy * a - sp * sy * b + cp * d) * scale];
+      return [cx + (-sy * a + cy * b) * scale, mid - (-sp * cy * a - sp * sy * b + cp * d) * scale];
     };
     const poly = (ps, fill, stroke, lw = 1, dash = []) => {
       c.beginPath(); ps.forEach((p, i) => (i ? c.lineTo(...p) : c.moveTo(...p))); c.closePath();
@@ -81,7 +83,12 @@ export function mount3d(canvas, view) {
     };
     c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, width, height); c.lineJoin = 'round';
     const outer = { x: 0, y: 0, z: 0, l, w, h };
+    const flap = (a, max) => {                                      // one top flap, folded outwards
+      const k = Math.min(l, w) * FLAP, [o, up, s] = [k * 0.86, k * 0.5, k * 0.3], q = max ? 1 : 0, d = max ? o : -o;
+      return a === 0 ? [pt(q * l, 0, h), pt(q * l, w, h), pt(q * l + d, w - s, h + up), pt(q * l + d, s, h + up)] : [pt(0, q * w, h), pt(l, q * w, h), pt(l - s, q * w + d, h + up), pt(s, q * w + d, h + up)];
+    };
     [2, 0, 1].forEach((a) => poly(face(outer, a, v[a] < 0), a === 2 ? ink.floor : ink.wall, ink.edge, 1.1));
+    [0, 1].forEach((a) => poly(flap(a, v[a] < 0), ink.flap, ink.edge, 1.1));
     c.fillStyle = ink.dot;
     if (v[2] > 0) for (let x = 5; x < l; x += 5) for (let y = 5; y < w; y += 5) { const [a, b] = pt(x, y, 0); c.beginPath(); c.arc(a, b, 0.9, 0, 7); c.fill(); }
     const boxes = view.placements.slice(0, view.show ?? view.placements.length).map((b) => ({ ...b, x: b.x + 1, y: b.y + 1 }));
@@ -90,6 +97,7 @@ export function mount3d(canvas, view) {
       ink.faces.forEach((k, a) => poly(face(b, a, v[a] > 0), shade(color, k), ink.line(color), 1.1));
     }
     [0, 1, 2].forEach((a) => poly(face(outer, a, v[a] > 0), null, ink.edge, 1.1, [4, 5]));
+    [0, 1].forEach((a) => poly(flap(a, v[a] > 0), null, ink.edge, 1.1));
   };
   let from = null;
   canvas.onpointerdown = (e) => { from = [e.clientX, e.clientY, at.yaw, at.pitch]; canvas.setPointerCapture(e.pointerId); };
