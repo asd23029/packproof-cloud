@@ -276,13 +276,13 @@ td .btn.quiet{min-height:26px;padding-block:0}
   main{padding-top:32px}
   .kpis{grid-template-columns:1fr 1fr;gap:24px} 
   .time{grid-template-columns:1fr} .time>li{border-top:0;border-left:1px solid var(--edge);padding:0 0 24px 22px} .time>li::before{left:-5px;top:8px}
-  .start{grid-template:auto auto minmax(250px,1fr) auto/minmax(0,1fr)}
+  .start{grid-template:auto auto minmax(224px,1fr) auto/minmax(0,1fr)}
   .bar{min-height:68px}
   .ask{display:contents}
   .ask>div:first-child{grid-row:2} .ask .controls{grid-row:4;padding-bottom:28px;position:relative}
   .ask:has(>h1){display:flex;grid-row:2/5;grid-column:1;justify-content:flex-start;padding-top:28px;position:relative}
   .start:has(.ask>h1) .stage{display:none}
-  .start:not(.shoot *)>.stage{grid-area:3/1;margin:0 0 18px;min-height:0} .stage.both figure{height:min(100%,300px)} .stage figure canvas{height:calc(100% - 50px)} .stage.both canvas{height:calc(100% - 72px)} .stage figcaption{font-size:var(--f1)} .lead{margin-top:10px;font-size:var(--f2)}
+  .stage{grid-area:3/1;min-height:0} .start:not(.shoot *)>.stage{margin:0 0 18px} .stage.both figure{height:min(100%,300px)} .stage figure canvas{height:calc(100% - 50px)} .stage.both canvas{height:calc(100% - 72px)} .stage figcaption{font-size:var(--f1)} .lead{margin-top:10px;font-size:var(--f2)}
   .shoot .start{height:100%;grid-template-rows:auto auto minmax(180px,1fr) auto} .shoot .stage{margin:14px -20px} .shoot .controls{padding-bottom:18px;gap:12px} .shoot .ask h1{font-size:var(--f5)} .shoot .count{font-size:var(--f2);margin-top:4px} .shoot .count b{font-size:var(--f5)} .shoot .bar{min-height:56px}
 }
 @media (max-width:960px) and (max-height:520px) and (min-width:560px){
