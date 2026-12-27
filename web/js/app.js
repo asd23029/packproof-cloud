@@ -454,6 +454,12 @@ const set = {
   startOrder(v) { G.order = v === 'mine' ? v : +v; G.box = v === 'mine' ? '' : FIXED_CARTON; again('startOrder', v); }, startBox(v) { G.box = v; again('startBox', v); },
   mineQty(v) { G.mine.qty = Math.max(1, amount(v)); G.box = ''; render(); },
   sku(v) { S.sku = v; S.view = ''; render(); }, view(v) { S.view = v; render(); }, bom(v) { S.bom = v; render(); }, doc(v) { S.doc = v; render(); }, status(v) { S.status = v; S.shown = 50; render(); },
+  plan(v) {
+    if (!canEdit()) { render(); return toast('你的角色無法修改'); }
+    const sku = E.skuOf(S.project, S.sku);
+    if (v === 'lot' && !sku.lot) sku.lot = E.evaluate(S.project, E.baseline(S.project, S.sku)).perContainer;
+    S.project.freight.plan = v; update(v === 'lot' ? '海運費改依現在的批量計算' : '海運費改依每批裝滿計算');
+  },
   rate(v) { if (!canEdit()) { render(); return toast('你的角色無法修改'); } S.project.freight.container = +v; update(`每 40 呎櫃海運費改為 ${n0(+v)} 元`); },
   order(v) { if (v === 'custom') S.orderName = v; else pickOrder(v); render(); },
   addLineItem(v) { if (v) { S.lines = { ...S.lines, [v]: 1 }; S.orderName = 'custom'; } render(); },

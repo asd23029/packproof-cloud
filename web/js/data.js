@@ -47,7 +47,7 @@ export function scenario() {
   const inUse = { status: 'approved', dropTest: true };
   const p = {
     company: 'A 公司（情境個案）', sample: true,
-    freight: { container: 90000, m3: 65 },
+    freight: { container: 90000, m3: 65, plan: 'full' },
     fees: { subscription: 96000, setup: 80000 },
     skus: [
       { sku: 'DF-12', name: '12 吋桌上型風扇', size: d(27, 17, 36), weight: 2100, annual: 20000, channel: '經銷商', food: false, upright: true, topClear: true, lot: 1712 },

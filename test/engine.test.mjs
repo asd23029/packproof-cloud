@@ -66,8 +66,8 @@ test('table 14: PPWR pre-assessment', () => {
   const p = scenario();
   const rows = {
     'DF-12-S0': ['基準 400 公克', '沿用既有報告', '待備妥', '彩盒覆膜、EPS 緩衝須附證明'], 'DF-12-S1': ['不變', '外箱待重測', '外箱改版後更新', '彩盒覆膜、EPS 緩衝須附證明'],
-    'DF-12-S2': ['每台多 10 公克', '待打樣測試', '換料後更新', '塑膠件各占 5% 以下，免適用'],
-    'DF-12-S3': ['每台少 60 公克', '待打樣測試', '改版後更新', '塑膠件各占 5% 以下，免適用'],
+    'DF-12-S2': ['每台多 10 公克', '待打樣測試', '換料後更新', '塑膠件各未滿總重 5%，免適用'],
+    'DF-12-S3': ['每台少 60 公克', '待打樣測試', '改版後更新', '塑膠件各未滿總重 5%，免適用'],
   };
   for (const [id, want] of Object.entries(rows)) {
     const e = ev(p, id);
@@ -77,14 +77,24 @@ test('table 14: PPWR pre-assessment', () => {
 });
 
 test('table 24: only filled lots save freight', () => {
-  const p = scenario(), of = (id) => { const x = E.shipping(p, ev(p, id)); return [x.was, x.kept, x.full, x.keptSaving, x.fullSaving]; };
-  assert.deepEqual(of('DF-12-S1'), [12, 12, 9, 0, 270000]);
-  assert.deepEqual(of('DF-12-S2'), [12, 12, 12, 0, 0]);
-  assert.deepEqual(of('DF-12-S3'), [12, 12, 7, 0, 450000]);           // a smaller carton alone changes nothing
-  p.skus[0].lot = 5000;
-  assert.deepEqual(of('DF-12-S3'), [12, 8, 7, 360000, 450000]);
-  assert.equal(E.containersFor(20000, 0, 1712), 0);
-  assert.equal(E.containersFor(3424, 1712, 1712), 2);
+  const p = scenario(), of = (id) => { const x = E.shipping(p, ev(p, id)); return [round(x.from, 1), round(x.to, 1), Math.round(x.pack), Math.round(x.schedule)]; };
+  const plan = (name, lot) => { p.freight.plan = name; p.skus[0].lot = lot; };
+  assert.deepEqual([of('DF-12-S1'), of('DF-12-S2'), of('DF-12-S3')], [[11.7, 8.4, 293826, 0], [11.7, 11.7, 0, 0], [11.7, 6.8, 440818, 0]]);
+  plan('lot', 1712);
+  assert.deepEqual(of('DF-12-S3'), [11.7, 11.7, 0, 0]);                 // a smaller carton alone changes nothing
+  plan('lot', 5000);
+  assert.deepEqual([of('DF-12-S1'), of('DF-12-S3')], [[12, 12, 0, 28598], [12, 8, 360000, 28598]]);
+  plan('lot', 1000);
+  assert.deepEqual(of('DF-12-S3'), [20, 20, 0, 748598]);                // better scheduling is not a packaging saving
+  plan('full', 1000);
+  assert.deepEqual(of('DF-12-S3'), [11.7, 6.8, 440818, 748598]);
+  for (const [name, lot] of [['full', 1712], ['lot', 1712], ['lot', 1000], ['lot', 1800], ['lot', 5000]]) {
+    plan(name, lot);
+    for (const id of ['DF-12-S1', 'DF-12-S2', 'DF-12-S3']) {            // the saving per unit, the yearly total and the containers agree
+      const e = ev(p, id), x = E.shipping(p, e);
+      assert.ok(Math.abs(E.firstYear(p, e).annual - x.pack - x.material) < 0.01, `${id} ${name} ${lot}`);
+    }
+  }
 });
 
 test('plastic parts under 5% of the packaging need no recycled content', () => {
@@ -208,7 +218,7 @@ test('thresholds are project data', () => {
   const p = scenario();
   p.rules = { ...p.rules, version: 'PPWR-2027.01', maxVoid: 0.3, recyclableScreen: 0.6 };
   const e = ev(p, 'DF-12-S0');
-  assert.deepEqual([detail(e, '空隙率'), detail(e, '可回收占比'), e.blocked], ['36.8%，超過上限 30%', '63.8%，門檻 60%', true]);
+  assert.deepEqual([detail(e, '空隙率'), detail(e, '可回收占比'), e.blocked], ['36.8%，超過上限 30%', '63.8%，內部門檻 60%', true]);
 });
 
 test('supporting documents: missing, expired and on file', () => {

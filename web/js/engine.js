@@ -360,7 +360,7 @@ export function evaluate(project, scheme) {
     packaging += (c.cost * c.qty) / per;
     epr += ((c.weight * c.qty) / 1000) * find(project.materials, 'code', c.material).epr / per;
   }
-  const freight = perContainer ? project.freight.container / perContainer : 0;
+  const freight = unitFreight(project, sku, perContainer);
   const ev = {
     scheme, sku, carton, layers, weight: sales.weight, share,
     pass: share >= rulesOf(project).recyclableScreen - 1e-9, units, void: ratio, perContainer, placements,
@@ -393,13 +393,13 @@ function runChecks(project, ev) {
     const ok = ev.void <= rules.maxVoid + 1e-9;
     add(ok ? 'ok' : 'fail', '空隙率', `${pct(ev.void)}，${ok ? '' : '超過'}上限 ${cap}`, '第 24 條，2030 年起');
   }
-  add(ev.pass ? 'ok' : 'todo', '可回收占比', `${pct(ev.share)}，${ev.pass ? '' : '未達'}門檻 ${floor}`);
+  add(ev.pass ? 'ok' : 'todo', '可回收占比', `${pct(ev.share)}，${ev.pass ? '' : '未達'}內部門檻 ${floor}`);
   const watch = [['eps', 'EPS'], ['composite', '覆膜']].filter(([f]) => sales.families[f])
     .map(([f, name]) => `${name} ${g(sales.families[f])}`);
   add(watch.length ? 'todo' : 'ok', 'EPS 與覆膜', watch.length ? watch.join('、') : '無');
   const plastic = plasticParts(project, scheme), due = plastic.filter((x) => x.due), limit = `${+(rules.plasticPart * 100).toFixed(1)}%`;
   if (due.length) add('todo', '再生料來源', `${due.map((x) => x.name).join('、')}須附證明`, '第 7 條，2030 年起');
-  else add('ok', '再生料來源', plastic.length ? `塑膠件各占 ${limit} 以下，免適用` : '無塑膠件', '第 7 條，2030 年起');
+  else add('ok', '再生料來源', plastic.length ? `塑膠件各未滿總重 ${limit}，免適用` : '無塑膠件', '第 7 條，2030 年起');
 
   const baseWeight = rollup(project, base).sales.weight, diff = sales.weight - baseWeight;
   if (inUse) add('info', '包裝減量', `基準 ${g(baseWeight)}`, '第 10 條，2030 年起');
@@ -438,28 +438,40 @@ export function savings(project, ev) {
   let carton = b.freight - ev.freight, box = 0;
   if (dimLabel(ev.scheme.box) !== dimLabel(b.scheme.box) && b.units) {
     const fitted = Math.floor((project.freight.m3 * 1000) / litres(fitCarton(b.scheme.box, b.units))) * b.units;
-    const freight = project.freight.container / fitted;
+    const freight = unitFreight(project, ev.sku, fitted);
     carton = b.freight - freight;
     box = freight - ev.freight;
   }
   return { base: b, carton, box, price: b.packaging - ev.packaging, total: b.total - ev.total };
 }
 
-/** Whole containers a year when `annual` units leave in lots of `lot`, the last lot taking the rest. */
-export const containersFor = (annual, lot, per) => (per > 0 && lot > 0 ? Math.floor(annual / lot) * Math.ceil(lot / per - EPS) + Math.ceil((annual % lot) / per - EPS) : 0);
+/**
+ * Sea freight for one unit. Containers are paid for whole. With the plan 'lot' every shipment is the item's own
+ * lot, however empty the last container leaves; otherwise lots fill a container and the rest goes with the next.
+ */
+export function unitFreight(project, sku, per) {
+  const lot = project.freight.plan === 'lot' ? sku.lot : 0;
+  return per > 0 ? project.freight.container * (lot > 0 ? Math.ceil(lot / per - EPS) / lot : 1 / per) : 0;
+}
 
-/** Containers and freight a year for one scheme: with the lots kept as they are, and with every lot filling a container. */
+/**
+ * Containers a year on average, with the saving split by cause. `from` and `to` are the scheme in use and `ev` under
+ * the chosen plan, so `pack` is what the packaging alone saves. `schedule` is what filling the containers saves with
+ * the packaging of today.
+ */
 export function shipping(project, ev) {
-  const base = evaluate(project, baseline(project, ev.scheme.sku)), annual = ev.sku.annual, lot = ev.sku.lot || base.perContainer, rate = project.freight.container;
-  const kept = containersFor(annual, lot, ev.perContainer), full = containersFor(annual, ev.perContainer, ev.perContainer), was = containersFor(annual, lot, base.perContainer);
-  return { lot, was, kept, full, keptSaving: (was - kept) * rate, fullSaving: (was - full) * rate };
+  const base = evaluate(project, baseline(project, ev.scheme.sku)), { annual } = ev.sku, lot = ev.sku.lot || base.perContainer, rate = project.freight.container;
+  const keep = (per) => (annual / lot) * Math.ceil(lot / per - EPS), fill = (per) => annual / per;
+  const plan = project.freight.plan === 'lot' && ev.sku.lot ? 'lot' : 'full', count = plan === 'lot' ? keep : fill, from = count(base.perContainer), to = count(ev.perContainer);
+  return { lot, plan, kept: keep(ev.perContainer), full: fill(ev.perContainer), from, to, pack: (from - to) * rate, material: (base.packaging - ev.packaging) * annual,
+    was: keep(base.perContainer), filled: fill(base.perContainer), schedule: (keep(base.perContainer) - fill(base.perContainer)) * rate };
 }
 
 /** Container loading by regular stacking and units per pallet layer. */
 export function loading(project, ev) {
   if (!ev.units) return null;
   const stacked = stackedCartons(ev.carton.size) * ev.units;
-  return { stacked, total: ev.packaging + project.freight.container / stacked, pallet: palletLayer(ev.carton.size) * ev.units };
+  return { stacked, total: ev.packaging + unitFreight(project, ev.sku, stacked), pallet: palletLayer(ev.carton.size) * ev.units };
 }
 
 /** Result of switching to `ev`: annual saving, yearly saving once only the subscription is left to pay, units that pay back the system fees. */
@@ -588,7 +600,7 @@ export function documents(project, scheme, today = isoDate()) {
 export function migrate(p) {
   if (!p || typeof p !== 'object' || !Array.isArray(p.skus) || !Array.isArray(p.schemes) || !Array.isArray(p.cartons) || !Array.isArray(p.materials)) throw new Error('not a project');
   p.rules = rulesOf(p); p.docs ??= {}; p.approvals ??= []; p.batches ??= []; p.log ??= [];
-  p.freight ??= { container: 90000, m3: 65 }; p.fees ??= { subscription: 0, setup: 0 };
+  p.freight ??= { container: 90000, m3: 65 }; p.freight.plan ??= 'full'; p.fees ??= { subscription: 0, setup: 0 };
   p.schemes.forEach((s) => { delete s.approvedAt; });
   p.schemes.forEach((s) => evaluate(p, s));
   // Schemes marked approved without a record get one, so every approved scheme has a version.
