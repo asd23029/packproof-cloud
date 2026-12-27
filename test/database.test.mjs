@@ -41,7 +41,7 @@ async function company() {
     await t.as('boss', 'select packfit_invite($1, $2, $3)', [org, ` ${role.toUpperCase()}@a.example `, role]);
     assert.equal((await t.as(role, 'select packfit_accept_invites() as n'))[0].n, 1);
   }
-  const save = async (who, base, data, note = null) => (await t.as(who, 'select packfit_save($1, $2, $3, $4) as r', [org, base, data, note]))[0].r;
+  const save = async (who, base, data, note = null, key = null) => (await t.as(who, 'select packfit_save($1, $2, $3, $4, $5) as r', [org, base, data, note, key]))[0].r;
   return { ...t, org, save };
 }
 
@@ -139,4 +139,38 @@ test('deleting a company needs its exact name', async () => {
   await denied('boss', 'select packfit_delete_org($1, $2)', [org, '乙公司'], /name_mismatch/);
   await as('boss', 'select packfit_delete_org($1, $2)', [org, '甲公司']);
   assert.equal((await as('viewer', 'select * from packfit_revisions')).length, 0);
+});
+
+test('a request that arrives twice is carried out once', async () => {
+  const { as, denied, save, org } = await company(), key = (n) => `10000000-0000-4000-8000-00000000000${n}`;
+  const count = async (t) => (await as('boss', `select count(*)::int as n from packfit_${t}`))[0].n;
+  // a company
+  const make = async (who, k) => (await as(who, 'select packfit_create_org($1, $2, $3) as org', ['乙公司', doc(), k]))[0].org;
+  const made = await make('boss', key(1));
+  assert.equal(await make('boss', key(1)), made);
+  assert.equal(await count('orgs'), 2);
+  assert.notEqual(await make('stranger', key(1)), made);                     // a key belongs to the person who sent it
+  // an approval
+  const s = scheme({ status: 'approved' }), one = doc({ schemes: [s], approvals: [approval(s)] });
+  const first = await save('manager', 1, one, '核准', key(2)), logged = await count('audit');
+  assert.deepEqual(await save('manager', 1, one, '核准', key(2)), first);
+  assert.equal(await count('audit'), logged);
+  // still answered after a colleague has saved, with the approvals of that moment
+  const next = scheme({ name: '改版', status: 'approved' });
+  await save('boss', 2, doc({ schemes: [next], approvals: [...first.approvals, approval(next, { version: 2 })] }));
+  assert.deepEqual(await save('manager', 1, one, '核准', key(2)), first);
+  assert.equal((await as('viewer', 'select revision from packfit_documents'))[0].revision, 3);
+  await assert.rejects(save('manager', 1, doc(), '核准', key(2)), /invalid/);  // same key, other content
+  await assert.rejects(save('manager', 1, one, '核准', key(3)), /conflict/);   // same content, new request
+  await denied('boss', 'select * from packfit_requests', [], /permission denied/);
+  // members
+  for (let i = 0; i < 2; i++) {
+    await as('boss', 'select packfit_invite($1, $2, $3)', [org, 'new@a.example', 'viewer']);
+    await as('boss', 'select packfit_set_role($1, $2, $3)', [org, id(USERS.editor), 'viewer']);
+  }
+  for (let i = 0; i < 2; i++) await as('boss', 'select packfit_cancel_invite($1, $2)', [org, 'new@a.example']);
+  for (let i = 0; i < 2; i++) await as('boss', 'select packfit_remove_member($1, $2)', [org, id(USERS.editor)]);
+  assert.deepEqual((await as('boss', 'select text from packfit_audit where org_id = $1 order by id desc limit 4', [org])).map((x) => x.text),
+    ['移除成員 editor@a.example', '取消邀請 new@a.example', '將 editor@a.example 的角色改為 viewer', '邀請 new@a.example']);
+  for (let i = 0; i < 2; i++) await as('boss', 'select packfit_delete_org($1, $2)', [made, '乙公司']);
 });

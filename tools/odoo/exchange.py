@@ -131,7 +131,7 @@ def push(o, path):
 
 def check(o, path, sku, qty):
     """比對用量、重量與成本，再以製令展開 `qty` 台的用料。"""
-    rows = next(r for (s, v), r in reversed(approved(path).items()) if r[0]['料號'] == sku)
+    scheme, version, rows = next((s, v, r) for (s, v), r in reversed(approved(path).items()) if r[0]['料號'] == sku)
     tmpl = o.rows('product.product', [['default_code', '=', sku]], ['product_tmpl_id'])[0]
     boms = o.rows('mrp.bom', [['product_tmpl_id', '=', tmpl['product_tmpl_id'][0]]], ['code', 'product_qty'], order='sequence,id')
     b = boms[0]
@@ -139,8 +139,11 @@ def check(o, path, sku, qty):
     info = {r['id']: r for r in o.rows('product.product', [['id', 'in', [x['product_id'][0] for x in lines]]], ['default_code', 'weight', 'standard_price', 'x_layer'])}
     got = {info[x['product_id'][0]]['default_code']: (x['product_qty'] / b['product_qty'], round(info[x['product_id'][0]]['weight'] * 1000, 2), info[x['product_id'][0]]['standard_price']) for x in lines}
     want = {r['包材料號']: (float(r['用量']), float(r['單件重g']), float(r['單價'])) for r in rows}
-    mo = o('mrp.production', 'create', {'product_id': tmpl['id'], 'product_qty': qty})
-    o('mrp.production', 'action_confirm', [mo])
+    origin = f'PackFit {scheme} {version}'                             # 同一版本、同一數量只開一張製令，重跑時沿用
+    found = o('mrp.production', 'search', [['origin', '=', origin], ['product_qty', '=', qty], ['bom_id', '=', b['id']], ['state', '!=', 'cancel']], limit=1)
+    mo = found[0] if found else o('mrp.production', 'create', {'product_id': tmpl['id'], 'product_qty': qty, 'bom_id': b['id'], 'origin': origin})
+    if o.rows('mrp.production', [['id', '=', mo]], ['state'])[0]['state'] == 'draft':
+        o('mrp.production', 'action_confirm', [mo])
     need = {x['product_id'][1]: x['product_uom_qty'] for x in o.rows('stock.move', [['raw_material_production_id', '=', mo]], ['product_id', 'product_uom_qty'])}
     m = o.rows('mrp.production', [['id', '=', mo]], ['name', 'bom_id', 'state'])[0]
     return {'BOM 版本（由新到舊）': [x['code'] for x in boms], '逐項一致': got == want, '品項數': len(got),

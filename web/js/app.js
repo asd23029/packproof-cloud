@@ -482,7 +482,11 @@ const forms = {
   async signup(v) { if (await cloud.signUp(v.email.trim(), v.password)) { G.busy = false; return loadOrgs(); } G.auth = 'signin'; G.info = '驗證信已寄出，點選連結後即可登入。'; },
   async recover(v) { await cloud.recover(v.email.trim()); G.auth = 'signin'; G.info = '若帳號存在，將收到重設信。'; },
   async password(v) { await cloud.setPassword(v.password); G.auth = 'signin'; G.busy = false; await loadOrgs(); toast('密碼已更新'); },
-  async createOrg(v) { const data = v.seed === 'demo' ? scenario() : blank(); delete data.log; const id = await cloud.createOrg(v.name.trim(), { ...data, company: v.name.trim() }); G.busy = false; await enter({ id, name: v.name.trim(), role: 'admin' }); },
+  async createOrg(v) {
+    const data = v.seed === 'demo' ? scenario() : blank(), what = `${v.name.trim()} ${v.seed}`; delete data.log;
+    if (G.create?.what !== what) G.create = { what, key: crypto.randomUUID() };      // pressing the button again after a lost answer is the same request
+    const id = await cloud.createOrg(v.name.trim(), { ...data, company: v.name.trim() }, G.create.key); G.create = null; G.busy = false; await enter({ id, name: v.name.trim(), role: 'admin' });
+  },
 };
 
 // ------------------------------------------------------------------ events

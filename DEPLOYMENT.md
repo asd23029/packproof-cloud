@@ -11,7 +11,7 @@
 
 ## 開啟公司帳號
 
-1. **建立資料表**：在 Supabase 的 SQL Editor 執行 `supabase/migrations/20261224_packfit_workspaces.sql`。可以重複執行，不影響其他資料表。
+1. **建立資料表**：在 Supabase 的 SQL Editor 依檔名順序執行 `supabase/migrations/` 的兩個檔案。可以重複執行，不影響其他資料表。
 2. **設定登入**（Authentication）
    - URL Configuration：把網站網址加入 Redirect URLs。
    - Email：開啟 Confirm email，密碼至少 10 個字元，並開啟外洩密碼檢查。

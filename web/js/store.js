@@ -22,6 +22,7 @@ let on = { status() {}, reloaded() {}, conflict() {}, rejected() {} };
 export const listen = (handlers) => { on = { ...on, ...handlers }; };
 
 let notes = [], timer = null, running = false, dirty = false, wait = 0;
+let sent = null;                      // { key, base, data, notes }: a save without an answer yet. It is repeated unchanged, so the server can tell it from a new one.
 const status = (state) => { if (S.team) { S.team.state = state; on.status(); } };
 const payload = (p) => { const { log, ...data } = p; return data; };
 
@@ -35,45 +36,46 @@ export function commit(note = '') {
   }
   if (!S.team) return put(LOCAL, S.project);
   dirty = true;
-  put(draftKey(S.team.id), { base: S.team.revision, data: payload(S.project), notes });
+  keepDraft();
   status('dirty');
   schedule(900);
 }
+const keepDraft = () => put(draftKey(S.team.id), { base: S.team.revision, data: payload(S.project), notes, sent: sent && { ...sent, data: dirty ? sent.data : null } });
 const schedule = (ms) => { clearTimeout(timer); timer = setTimeout(flush, ms); };
 
 export async function flush() {
   clearTimeout(timer);
-  if (!S.team || !dirty || running) return;
-  running = true; dirty = false;
-  const team = S.team, sent = notes; notes = [];
+  if (!S.team || !(dirty || sent) || running) return;
+  running = true;
+  const team = S.team;
+  if (!sent) { sent = { key: crypto.randomUUID(), base: team.revision, data: structuredClone(payload(S.project)), notes }; dirty = false; notes = []; keepDraft(); }
   status('saving');
   try {
-    const r = await cloud.saveOrg(team.id, team.revision, payload(S.project), sent.join('\n'));
+    const r = await cloud.saveOrg(team.id, sent.base, sent.data, sent.notes.join('\n'), sent.key);
     if (S.team !== team) return;
-    team.revision = r.revision; wait = 0;
+    sent = null; team.revision = r.revision; wait = 0;
     // The server stamps who approved and when; later local approvals are kept behind them.
     S.project.approvals = [...r.approvals, ...S.project.approvals.slice(r.approvals.length)];
-    if (dirty) put(draftKey(team.id), { base: team.revision, data: payload(S.project), notes });
+    if (dirty) keepDraft();
     else { put(draftKey(team.id), null); team.at = Date.now(); status('saved'); }
   } catch (e) {
     if (S.team !== team) return;
-    notes = [...sent, ...notes];
-    if (e.code === 'offline') { dirty = true; wait = Math.min(60000, (wait || 2000) * 2); status('offline'); schedule(wait); }
-    else if (e.code === 'expired') { dirty = true; status('expired'); on.rejected(e); }
-    else if (e.code === 'conflict') { status('conflict'); await on.conflict(e.detail, structuredClone(payload(S.project))); }
-    else { notes = []; await on.rejected(e, structuredClone(payload(S.project))); }
+    if (e.code === 'offline') { wait = Math.min(60000, (wait || 2000) * 2); status('offline'); schedule(wait); }
+    else if (e.code === 'expired') { status('expired'); on.rejected(e); }
+    else if (e.code === 'conflict') { sent = null; status('conflict'); await on.conflict(e.detail, structuredClone(payload(S.project))); }
+    else { sent = null; notes = []; await on.rejected(e, structuredClone(payload(S.project))); }
   } finally {
     running = false;
     if (dirty && S.team?.state !== 'offline' && S.team?.state !== 'expired') schedule(300);
   }
 }
-export const unsaved = () => !!S.team && (dirty || running);
+export const unsaved = () => !!S.team && (dirty || running || !!sent);
 
 /** Replace what is on screen with the latest saved data. */
 export async function reload() {
   const doc = await cloud.loadOrg(S.team.id);
   if (!doc) throw new cloud.CloudError('forbidden');
-  dirty = false; notes = [];
+  dirty = false; notes = []; sent = null;
   put(draftKey(S.team.id), null);
   S.project = E.migrate({ ...doc.data, company: S.team.name });
   Object.assign(S.team, { revision: doc.revision, at: Date.parse(doc.saved_at) });
@@ -82,10 +84,10 @@ export async function reload() {
 
 /** Pick up colleagues' changes when nothing here is waiting to be saved. */
 export async function poll() {
-  if (!S.team || dirty || running || document.hidden || document.querySelector('dialog[open]')) return;
+  if (!S.team || unsaved() || document.hidden || document.querySelector('dialog[open]')) return;
   try {
     const h = await cloud.head(S.team.id);
-    if (h && S.team && h.revision > S.team.revision && !dirty && !running) { await reload(); on.reloaded(h.saved_email); }
+    if (h && S.team && h.revision > S.team.revision && !unsaved()) { await reload(); on.reloaded(h.saved_email); }
     else if (S.team?.state === 'offline') status('saved');
   } catch (e) { if (e.code === 'offline') status('offline'); else if (e.code === 'expired') { status('expired'); on.rejected(e); } }
 }
@@ -96,7 +98,14 @@ export async function openTeam(org) {
   if (!doc) throw new cloud.CloudError('forbidden');
   const draft = take(draftKey(org.id));
   S.team = { ...org, revision: doc.revision, state: 'saved', at: Date.parse(doc.saved_at) };
-  dirty = false; notes = [];
+  dirty = false; notes = []; sent = null;
+  if (draft?.sent) {                  // the page closed before the answer came: ask again, the server knows whether it was saved
+    sent = { ...draft.sent, data: structuredClone(draft.sent.data ?? draft.data) };       // a copy: it has to stay as it was sent
+    openProject(E.migrate({ ...draft.data, company: org.name }));
+    dirty = !!draft.sent.data; notes = draft.notes ?? [];
+    S.team.revision = sent.base; schedule(300);
+    return null;
+  }
   if (draft && draft.base === doc.revision) {
     openProject(E.migrate({ ...draft.data, company: org.name }));
     notes = draft.notes ?? []; dirty = true; schedule(300);
@@ -107,7 +116,7 @@ export async function openTeam(org) {
   return draft?.data ?? null;
 }
 export function openLocal(project) { S.team = null; openProject(project); put(LOCAL, project); }
-export function close() { clearTimeout(timer); S.project = null; S.team = null; dirty = false; notes = []; }
+export function close() { clearTimeout(timer); S.project = null; S.team = null; dirty = false; notes = []; sent = null; }
 
 export function openProject(project) {
   S.project = project;
@@ -123,7 +132,7 @@ export function settle() {
   S.lines = Object.fromEntries(Object.entries(S.lines).filter(([c]) => E.skuOf(p, c) && E.baseline(p, c)));
 }
 if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => { if (dirty) flush(); else poll(); });
+  window.addEventListener('online', () => { if (unsaved()) flush(); else poll(); });
   window.addEventListener('focus', poll);
   setInterval(poll, 45000);
   window.addEventListener('beforeunload', (e) => { if (unsaved()) { flush(); e.preventDefault(); } });

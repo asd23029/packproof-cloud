@@ -151,10 +151,11 @@ export async function myOrgs() {
   const rows = await get(`packfit_members?select=role,org_id,packfit_orgs(name)&user_id=eq.${session.user.id}`);
   return rows.map((r) => ({ id: r.org_id, role: r.role, name: r.packfit_orgs.name })).sort((a, b) => a.name.localeCompare(b.name, 'zh-TW'));
 }
-export const createOrg = (name, data) => rpc('create_org', { p_name: name, p_data: data });
+/** `key` names the request: sent again with the same key it is answered, not carried out twice. */
+export const createOrg = (name, data, key) => rpc('create_org', { p_name: name, p_data: data, p_request: key });
 export const loadOrg = async (id) => (await get(`packfit_documents?select=revision,data,saved_at,saved_email&org_id=eq.${id}`))[0] ?? null;
 export const head = async (id) => (await get(`packfit_documents?select=revision,saved_email&org_id=eq.${id}`))[0] ?? null;
-export const saveOrg = (id, base, data, note) => rpc('save', { p_org: id, p_base: base, p_data: data, p_note: note });
+export const saveOrg = (id, base, data, note, key) => rpc('save', { p_org: id, p_base: base, p_data: data, p_note: note, p_request: key });
 export const members = (id) => get(`packfit_members?select=user_id,email,role,joined_at&org_id=eq.${id}&order=joined_at`);
 export const invites = (id) => get(`packfit_invites?select=email,role,created_at&org_id=eq.${id}&order=created_at`);
 export const invite = (id, email, role) => rpc('invite', { p_org: id, p_email: email, p_role: role });
