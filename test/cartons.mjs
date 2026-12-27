@@ -14,7 +14,7 @@ while (orders.length < 1000) {
   if (q[0] + q[1] + q[2] < 2) continue;
   const lines = E.orderLines(p, [['DF-12', q[0]], ['PS-220', q[1]], ['SP-02', q[2]]]).filter((x) => x.qty);
   const fits = new Map(E.cartonCandidates(p, lines).map((c) => [name(c.carton.size), !!c.fits]));
-  const row = { goods: lines.reduce((t, x) => t + litres(x.box) * x.qty, 0), fits: cartons.map((c) => fits.get(name(c))) };
+  const row = { goods: lines.reduce((t, x) => t + litres(x.box) * x.qty, 0), fits: cartons.map((c) => fits.get(name(c))), lines, fan: q[0] > 0 };
   if (row.fits[fixed]) orders.push(row);
 }
 /** `fill`: the share of a carton the person expects to fill; without it the smallest carton that really fits is used. */
@@ -38,6 +38,16 @@ console.log('六種外箱，系統試排', run(all).text);
 for (let k = 1; k <= cartons.length; k++) {
   const sets = [...Array(2 ** cartons.length).keys()].map((m) => all.filter((i) => (m >> i) & 1)).filter((x) => x.length === k && x.includes(fixed)).map((x) => ({ x, r: run(x) })).sort((a, b) => a.r.cost - b.r.cost);
   console.log(`備 ${k} 種`, sets[0].x.map((i) => name(cartons[i])).join('、'), sets[0].r.text);
+}
+
+// Small orders leave these cartons half empty: every one of them is tall enough for a standing fan. Three lower cartons fix most of it.
+{
+  const more = [{ l: 30, w: 20, h: 32 }, { l: 40, w: 30, h: 22 }, { l: 40, w: 40, h: 22 }], can = (o, c) => E.tryCarton(p, o.lines, { code: name(c), size: c, weight: 0, cost: 0 }).fits;
+  const best = (o, extra) => [...cartons.map((c, i) => [c, o.fits[i]]), ...extra.map((c) => [c, can(o, c)])].filter((x) => x[1]).map((x) => x[0]).sort((a, b) => litres(a) - litres(b))[0];
+  const over = orders.filter((o) => o.goods / litres(best(o, [])) < 0.5);
+  console.log(`超過 50% 的 ${over.length} 筆中，${over.filter((o) => !o.fan).length} 筆沒有風扇`);
+  const picked = orders.map((o) => [o, best(o, more)]), mean = (f) => picked.reduce((t, x) => t + f(...x), 0) / picked.length;
+  console.log(`加備 ${more.map(name).join('、')}：${mean((o, c) => freight(c)).toFixed(1)} 元，空隙率 ${(mean((o, c) => 1 - o.goods / litres(c)) * 100).toFixed(1)}%，超過 50% ${(mean((o, c) => (o.goods / litres(c) < 0.5 ? 1 : 0)) * 100).toFixed(1)}%`);
 }
 
 // Is the recommended carton really the cheapest that works? Every order of 0-2 fans, 0-12 power supplies and 0-18 plugs.
