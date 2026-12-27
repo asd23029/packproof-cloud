@@ -76,7 +76,7 @@ test('table 14: PPWR pre-assessment', () => {
   }
 });
 
-test('whole containers: only filled lots save freight', () => {
+test('table 24: only filled lots save freight', () => {
   const p = scenario(), of = (id) => { const x = E.shipping(p, ev(p, id)); return [x.was, x.kept, x.full, x.keptSaving, x.fullSaving]; };
   assert.deepEqual(of('DF-12-S1'), [12, 12, 9, 0, 270000]);
   assert.deepEqual(of('DF-12-S2'), [12, 12, 12, 0, 0]);
@@ -109,7 +109,7 @@ test('table 16: the liner changes supplier', () => {
   assert.deepEqual([s.status, s.dropTest, s.components[1].version, s.components[1].report], ['needs_review', false, 'v2', ''], 'the old certificate no longer applies');
 });
 
-test('tables 24 and 25: phased first year and the years after, under three freight rates', () => {
+test('tables 23 and 25: phased first year and the years after, under three freight rates', () => {
   const rows = [[78200, 27.15, 543022, -31411, 447022, 6483], [90000, 30.04, 600818, 11934, 504818, 5859], [161300, 47.5, 950045, 273843, 854045, 3706]];
   for (const [rate, per, annual, first, next, even] of rows) {
     const p = scenario();
