@@ -45,7 +45,7 @@ test('table 10: stacking and pallet layers', () => {
   }
 });
 
-test('table 11: three mixed orders', () => {
+test('table 12: three mixed orders', () => {
   const p = scenario(), fixed = E.find(p.cartons, 'code', FIXED_CARTON);
   const want = [['60×40×42', 58.9, 38.2, 140, 4], ['40×40×42', 68.6, 29.1, 93, 6], ['60×40×42', 61.7, 42.4, 140, 4]];
   const before = [], after = [], money = [];
@@ -62,7 +62,7 @@ test('table 11: three mixed orders', () => {
   assert.deepEqual([round(mean(before) * 100, 1), round(mean(after) * 100, 1), round(mean(money))], [63.1, 36.5, 124]);
 });
 
-test('table 13: PPWR pre-assessment', () => {
+test('table 14: PPWR pre-assessment', () => {
   const p = scenario();
   const rows = {
     'DF-12-S0': ['基準 400 公克', '沿用既有報告', '待備妥', 'EPS 須附證明'], 'DF-12-S1': ['不變', '外箱待重測', '外箱改版後更新', 'EPS 須附證明'],
@@ -76,7 +76,7 @@ test('table 13: PPWR pre-assessment', () => {
   }
 });
 
-test('table 15: the liner changes supplier', () => {
+test('table 16: the liner changes supplier', () => {
   const p = scenario(), change = { supplier: '供應商乙', weight: 96, cost: 7.2 };
   const [hit, ...rest] = E.previewChange(p, 'PK-IN-DF12', change);
   assert.equal(rest.length, 0);
@@ -90,7 +90,7 @@ test('table 15: the liner changes supplier', () => {
   assert.deepEqual([s.status, s.dropTest, s.components[1].version, s.components[1].report], ['needs_review', false, 'v2', ''], 'the old certificate no longer applies');
 });
 
-test('tables 23 and 24: phased first year and the years after, under three freight rates', () => {
+test('tables 24 and 25: phased first year and the years after, under three freight rates', () => {
   const rows = [[78200, 27.15, 543022, -31411, 447022, 6483], [90000, 30.04, 600818, 11934, 504818, 5859], [161300, 47.5, 950045, 273843, 854045, 3706]];
   for (const [rate, per, annual, first, next, even] of rows) {
     const p = scenario();
@@ -99,6 +99,24 @@ test('tables 23 and 24: phased first year and the years after, under three freig
     assert.deepEqual([round(f.per, 2), round(f.annual), round(f.next), f.breakEven], [per, annual, next, even]);
     assert.equal(Math.round(a.annual * 3 / 12 + f.annual * 7 / 12 - f.fee - oneOff), first, 'scheme A in months 3 to 5, scheme C from month 6');
   }
+});
+
+test('table 11: every carton of order A passes or says why not', () => {
+  const p = scenario(), of = (...q) => E.cartonCandidates(p, E.orderLines(p, ['DF-12', 'PS-220', 'SP-02'].map((c, i) => [c, q[i]]))), all = of(2, 6, 10);
+  assert.deepEqual(all.map((c) => [E.dimLabel(c.carton.size), round(c.gross, 1), Math.round(c.cost) + Math.round(c.freight), c.why?.text ?? '可用']), [
+    ['40×30×42', 14.5, 104, '體積不夠'], ['40×40×42', 14.8, 138, '體積不夠'], ['58×38×40', 15, 170, '高度少 2 公分'],
+    ['60×40×42', 15.1, 195, '可用'], ['62×42×42', 15.2, 215, '可用'], ['66×46×50', 15.5, 274, '可用']]);
+  assert.equal(E.explain(all), '另外 3 種更便宜的外箱都放不下。');
+  assert.equal(E.explain(of(0, 0, 2)), '這是最便宜的一種外箱。');
+  const heavy = of(0, 30, 0);                                       // they fit, but nobody should lift 36 kg
+  assert.ok(heavy.every((c) => !c.fits) && heavy.at(-1).placements && heavy.at(-1).why.text === '超過 25 公斤');
+  assert.equal(E.boxesNeeded(p, E.orderLines(p, [['PS-220', 30]])), 2);
+  p.rules.maxGross = 40;
+  assert.ok(of(0, 30, 0).some((c) => c.fits), 'the limit is project data');
+  E.skuOf(p, 'PS-220').weight = 0;
+  assert.equal(of(0, 30, 0).at(-1).gross, null);                    // unknown weight is not passed off as light
+  p.cartons.find((c) => c.code === 'CT-6040').cost = 200;
+  assert.equal(E.dimLabel(of(2, 6, 10).find((c) => c.fits).carton.size), '62×42×42', 'the carton price counts too');
 });
 
 test('packing rules hold for every order and carton', () => {

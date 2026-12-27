@@ -8,6 +8,7 @@ export const RULES = {
   maxVoid: 0.5,          // Art. 24: grouped, transport and e-commerce packaging
   targetVoid: 0.4,       // internal target for mixed orders
   recyclableScreen: 0.8, // internal screening threshold, not a PPWR performance grade
+  maxGross: 25,          // kg per packed carton; DHL Express (2026) advises a pallet or crate above this
 };
 export const rulesOf = (p) => ({ ...RULES, ...p.rules });
 
@@ -220,11 +221,11 @@ function packMany(lines, inner, rnd) {
 }
 /**
  * Trial packing of a mixed order (problem definition: Martello, Pisinger & Vigo, 2000).
- * Large boxes go first. Every box rests on the floor or is fully supported; `upright` boxes stay
- * standing and nothing rests on `topClear` boxes. When an order does not fit, the placing sequence
- * is varied and tried again. Past 30 boxes solid bricks
- * are tried first and the slow tries are cut down, so that no order holds up the page. Returns
- * placements in loading order, or null.
+ * Every box rests on the floor or is fully supported; `upright` boxes stay standing and nothing rests
+ * on `topClear` boxes. Solid bricks of equal boxes are tried first: quick, and easy to follow when
+ * packing by hand. If none works, boxes are placed one by one, large ones first, in varied sequences.
+ * Past 30 boxes those slow tries are cut down, so that no order holds up the page. Returns placements
+ * in loading order, or null.
  */
 export function packMixed(lines, carton, tries = 120, seed = 1) {
   const inner = usable(carton);
@@ -234,11 +235,9 @@ export function packMixed(lines, carton, tries = 120, seed = 1) {
     if (ln.qty && !orientations(ln.box, ln.upright)
       .some((o) => o[0] <= inner.l + EPS && o[1] <= inner.w + EPS && o[2] <= inner.h + EPS)) return null;
   const rnd = random(seed);
-  if (items.length > MANY) {
-    const r = packMany(lines, inner, rnd);
-    if (r) return r;
-    tries = Math.min(tries, Math.floor(20000 / items.length ** 2));
-  }
+  const solid = packMany(lines, inner, rnd);
+  if (solid) return solid;
+  if (items.length > MANY) tries = Math.min(tries, Math.floor(20000 / items.length ** 2));
   for (let t = 0; t < tries; t++) {
     const seq = items.map((i) => [-litres(i.box) * (t === 0 ? 1 : 0.3 + 1.4 * rnd()), i])
       .sort((a, b) => a[0] - b[0]).map((x) => x[1]);
@@ -260,16 +259,43 @@ export function packCached(lines, carton) {
 
 export const orderContent = (lines) => sum(lines, (ln) => litres(ln.box) * ln.qty);
 
-/** All shared cartons with the result for this order, smallest first. */
-export function cartonCandidates(project, lines) {
-  const content = orderContent(lines);
-  return project.cartons.filter((c) => !c.custom).map((carton) => {
-    const placements = packCached(lines, carton.size);
-    return {
-      carton, placements, fits: !!placements, void: voidRatio(litres(carton.size), content),
-      freight: cartonFreight(project, carton), pallet: palletLayer(carton.size),
-    };
-  }).sort((a, b) => litres(a.carton.size) - litres(b.carton.size));
+/**
+ * One carton checked against one order: does every item go in, is there enough room, is it light enough
+ * to lift, and can it really be packed. `why` holds the first check that failed. Only 'trial' depends on
+ * the search; the others are certain. Goods without a known weight leave `gross` empty.
+ */
+export function tryCarton(project, lines, carton) {
+  const inner = usable(carton.size), goods = lines.filter((ln) => ln.qty), content = orderContent(goods), limit = rulesOf(project).maxGross;
+  const gross = goods.every((ln) => ln.weight) ? (sum(goods, (ln) => ln.weight * ln.qty) + carton.weight) / 1000 : null;
+  const stuck = goods.find((ln) => !orientations(ln.box, ln.upright).some((o) => o[0] <= inner.l + EPS && o[1] <= inner.w + EPS && o[2] <= inner.h + EPS));
+  let why = null, placements = null;
+  if (stuck) why = stuck.upright && stuck.box.h > inner.h ? { code: 'size', text: `高度少 ${+(stuck.box.h - inner.h).toFixed(1)} 公分` } : { code: 'size', text: '單件太大' };
+  else if (content > litres(inner) + EPS) why = { code: 'volume', text: '體積不夠' };
+  else {
+    placements = packCached(lines, carton.size);
+    if (!placements) why = { code: 'trial', text: '排不進去' };
+    else if (gross > limit) why = { code: 'weight', text: `超過 ${limit} 公斤` };
+  }
+  const freight = cartonFreight(project, carton), cost = carton.cost ?? 0;
+  return { carton, placements, fits: !why, why, gross, void: voidRatio(litres(carton.size), content), freight, cost, total: freight + cost, pallet: palletLayer(carton.size) };
+}
+
+/** All shared cartons checked against this order, lowest carton price plus freight first. */
+export const cartonCandidates = (project, lines) => project.cartons.filter((c) => !c.custom).map((c) => tryCarton(project, lines, c))
+  .sort((a, b) => a.total - b.total || litres(a.carton.size) - litres(b.carton.size));
+
+/** The fewest cartons that keep every one of them under the weight limit. */
+export const boxesNeeded = (project, lines) => {
+  const lightest = Math.min(...project.cartons.filter((c) => !c.custom).map((c) => c.weight));
+  return Math.ceil(sum(lines, (ln) => (ln.weight ?? 0) * ln.qty) / Math.max(1, rulesOf(project).maxGross * 1000 - lightest));
+};
+
+/** Why the first carton that works is the one to use. */
+export function explain(all) {
+  const i = all.findIndex((c) => c.fits), out = all.slice(0, i), has = (code) => out.some((c) => c.why.code === code);
+  if (i < 0) return '';
+  if (!i) return '這是最便宜的一種外箱。';
+  return `另外 ${i} 種更便宜的外箱${has('trial') ? '試排後' : ''}都${has('weight') ? '超重或' : ''}放不下。`;
 }
 
 export const cartonFreight = (project, carton) =>
@@ -285,8 +311,8 @@ export const baseline = (p, sku) =>
 
 export function orderLines(project, order) {
   return order.map(([code, qty]) => {
-    const sku = skuOf(project, code);
-    return { label: code, box: baseline(project, code).box, qty, upright: !!sku.upright, topClear: !!sku.topClear };
+    const sku = skuOf(project, code), base = baseline(project, code), pack = sum(base.components.filter((c) => c.layer === 'sales'), (c) => c.weight * c.qty);
+    return { label: code, box: base.box, qty, upright: !!sku.upright, topClear: !!sku.topClear, weight: sku.weight ? sku.weight + pack : 0 };
   });
 }
 

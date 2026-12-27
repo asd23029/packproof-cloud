@@ -30,8 +30,8 @@ function startPage(typing = false) {
   const inside = G.auth === 'password' || cloud.user() || G.start === 'login', step = inside ? 2 : best ? G.step : 0, shown = [mine ? best ?? now : now, picked, best][step];
   const body = G.auth === 'password' ? passwordForm() : cloud.user() ? orgPicker() : G.start === 'login' ? authForm() : [askOrder, askCarton, answer][step]({ order, mine, all, now, best, picked, cost, total });
   document.title = 'PackFit｜選對紙箱，少付海運費';
-  const boxed = (c, id, name) => `<figure><canvas id="${id}" tabindex="0" role="img" aria-label="${esc(order.name)}裝入${name} ${size(c.carton.size)} 公分，${c.fits ? `空隙率 ${pct(c.void)}` : '裝不下'}，可用方向鍵旋轉"></canvas>
-      <figcaption><b>${name}</b> ${size(c.carton.size)} 公分<br>${!total ? '還沒有貨' : c.fits ? `<span>空隙 ${pct(c.void)}</span>　<span>海運費 ${cost(c)} 元</span>` : '裝不下'}</figcaption></figure>`;
+  const boxed = (c, id, name) => `<figure><canvas id="${id}" tabindex="0" role="img" aria-label="${esc(order.name)}裝入${name} ${size(c.carton.size)} 公分，${c.fits ? `空隙率 ${pct(c.void)}` : c.why.text}，可用方向鍵旋轉"></canvas>
+      <figcaption><b>${name}</b> ${size(c.carton.size)} 公分<br>${!total ? '還沒有貨' : c.fits ? `<span>空隙 ${pct(c.void)}</span>　<span>海運費 ${cost(c)} 元</span>` : c.why.text}</figcaption></figure>`;
   const called = (c) => (c.carton.code === 'MADE' ? '訂做外箱' : c === now && !mine ? '目前外箱' : c === best ? '建議外箱' : '外箱'), both = !inside && step === 2 && best !== now, views = both ? [now, best] : [shown];
   const html = `<div class="start"><header class="bar"><p class="name">PackFit</p>
       ${inside ? '' : `<ol class="steps" aria-label="第 ${step + 1} 步，共 3 步">${[0, 1, 2].map((n) => `<li class="${n <= step ? 'on' : ''}"></li>`).join('')}</ol>`}
@@ -54,7 +54,7 @@ function custom({ size: box, qty }) {
   const d = E.fitCarton(box, qty), placements = E.gridPlacements(box, E.usable(d), qty, 'mine');
   if (placements.length < qty || Math.max(d.l, d.w) > 120 || Math.min(d.l, d.w) > 80 || d.h > 100) return null;
   const carton = { code: 'MADE', name: '訂做外箱', size: d };
-  return { carton, placements, fits: true, void: E.voidRatio(E.litres(d), E.litres(box) * qty), freight: E.cartonFreight(demo, carton) };
+  return { carton, placements, fits: true, why: null, void: E.voidRatio(E.litres(d), E.litres(box) * qty), freight: E.cartonFreight(demo, carton) };
 }
 /** The goods of a sample order, with the numbers the person has typed over them. */
 const linesOf = (i) => G.lines[i] ?? ORDERS[i].lines;
@@ -62,19 +62,20 @@ const amount = (v) => Math.max(0, Math.min(200, Math.round(+v) || 0));
 const figure = (value, unit) => `<p class="count"><b>${value}</b> ${unit}</p>`;
 const pick = (name, label, list, value) => `<fieldset class="pick-box"><legend>${label}</legend>${list.map(([v, t, small = '', off = false]) => `<label><input type="radio" name="${name}" data-set="${name}" value="${esc(v)}"${String(v) === String(value) ? ' checked' : ''}${off ? ' disabled' : ''}><span>${t}</span>${small ? `<small>${small}</small>` : ''}</label>`).join('')}</fieldset>`;
 const enterDemo = (primary) => (lastWork() ? `<button class="btn${primary ? ' primary' : ''}" data-do="begin" data-id="kept">繼續上次</button>` : `<button class="btn${primary ? ' primary' : ''}" data-do="begin" data-id="demo">立即體驗</button>`);
-const askOrder = ({ order, mine, best, total }) => `<div><h1><span>選對紙箱，</span><span>少付海運費</span></h1><p class="lead">填入要出口的貨，PackFit 會挑出最省運費的紙箱，並備妥歐盟要求的包裝資料。</p></div>
+const askOrder = ({ order, mine, all, best, total }) => `<div><h1><span>選對紙箱，</span><span>少付海運費</span></h1><p class="lead">填入要出口的貨，PackFit 會挑出最省運費的紙箱，並備妥歐盟要求的包裝資料。</p></div>
   <div class="controls">${pick('startOrder', '這次要出哪一筆？', [...ORDERS.map((o, i) => [i, o.name]), ...(G.mine ? [['mine', '我的貨']] : [])], G.order)}
     ${mine ? `<div class="mine"><p><i style="background:${dots.mine}"></i>${size(mine.size)} 公分</p><label class="field">一箱幾件<input type="number" min="1" max="200" step="1" inputmode="numeric" data-set="mineQty" data-key="mineQty" value="${mine.qty}"></label></div>`
     : `<div class="amounts">${order.lines.map(([c, q]) => `<label class="field"><span><i style="background:${dots[c]}"></i>${esc(E.skuOf(demo, c).name)}</span><input type="number" min="0" max="200" step="1" inputmode="numeric" data-line="${esc(c)}" value="${q}"></label>`).join('')}</div>`}
-    <div class="after">${best ? '' : `<p class="notice" role="status">${total ? '一箱裝不下，請減少件數。' : '請至少填一件。'}</p>`}</div>
+    <div class="after">${best ? '' : `<p class="notice" role="status">${!total ? '請至少填一件。' : all.some((c) => c.why?.code === 'weight') ? `一箱超過 ${E.RULES.maxGross} 公斤，請減少件數。` : '一箱裝不下，請減少件數。'}</p>`}</div>
     <div class="reset">${G.lines[G.order] ? '<button class="btn quiet" data-do="resetLines">恢復原本件數</button>' : ''}</div>
     <button class="btn camera" data-do="shootMine">${G.mine ? '重新拍照量尺寸' : '拍照量我的貨'}</button>
     ${messages()}<div class="go"><button class="btn primary" data-do="step" data-id="1"${best ? '' : ' disabled'}>下一步</button>${enterDemo(false)}</div></div>`;
 const askCarton = ({ mine, all, now, best, picked, cost }) => `<div><h1>用哪個外箱？</h1>${figure(pct(picked.void), '空隙率')}</div>
-  <div class="controls">${pick('startBox', '外箱（公分）', [...all].sort((a, b) => E.litres(b.carton.size) - E.litres(a.carton.size)).map((c) => [c.carton.code, size(c.carton.size), !c.fits ? '裝不下' : c === best ? `${c.carton.code === 'MADE' ? '訂做' : '建議'}　${cost(c)} 元` : c === now && !mine ? `目前　${cost(c)} 元` : `${cost(c)} 元`, !c.fits]), picked.carton.code)}
+  <div class="controls">${pick('startBox', '外箱（公分）', [...all].sort((a, b) => E.litres(b.carton.size) - E.litres(a.carton.size)).map((c) => [c.carton.code, size(c.carton.size), !c.fits ? c.why.text : c === best ? `${c.carton.code === 'MADE' ? '訂做' : '建議'}　${cost(c)} 元` : c === now && !mine ? `目前　${cost(c)} 元` : `${cost(c)} 元`, !c.fits]), picked.carton.code)}
     <div class="go"><button class="btn primary" data-do="step" data-id="2">下一步</button><button class="btn" data-do="step" data-id="0">上一步</button></div></div>`;
-const answer = ({ mine, now, best }) => { const saved = Math.round(now.freight) - Math.round(best.freight); return `<div><h1>${best.carton.code === 'MADE' ? '建議訂做' : '選好了'}</h1>${saved ? figure(n0(saved), '元　每箱省下的海運費') : figure(pct(best.void), '空隙率')}</div>
+const answer = ({ mine, all, now, best }) => { const saved = Math.round(now.freight) - Math.round(best.freight); return `<div><h1>${best.carton.code === 'MADE' ? '建議訂做' : '選好了'}</h1>${saved ? figure(n0(saved), '元　每箱省下的海運費') : figure(pct(best.void), '空隙率')}</div>
   <div class="controls">
+    ${best.carton.code === 'MADE' ? '' : `<p>${E.explain(all)}</p>`}
     <p class="muted">${mine ? '帶入系統，和其他貨品一起試排' : '進到系統還能比較包材方案、檢查歐盟包裝規定、查每批貨用了哪一版包材。先用 A 公司的資料試，免註冊。'}</p>
     <div class="go">${mine ? '<button class="btn primary" data-do="begin" data-id="mine">帶入混裝選箱</button>' : enterDemo(true)}<button class="btn" data-do="step" data-id="1">上一步</button></div>${!mine && lastWork() ? '<button class="btn quiet" data-do="begin" data-id="demo">重新開始</button>' : ''}</div>`; };
 const messages = () => `${G.error ? `<p class="error" role="alert">${esc(G.error)}</p>` : ''}${G.info ? `<p class="notice" role="status">${esc(G.info)}</p>` : ''}`;
@@ -506,6 +507,7 @@ const change = {
   rule(el, key) {
     const r = S.project.rules;
     if (key === 'version') r.version = el.value.trim() || r.version;
+    else if (key === 'maxGross') { const v = +el.value; if (!(v > 0 && v <= 1000)) { toast('請輸入 1 到 1,000 公斤'); return render(); } r.maxGross = v; }
     else { const v = +el.value; if (!(v > 0 && v <= 100)) { toast('請輸入 1 到 100 之間的百分比'); return render(); } r[key] = v / 100; }
     update(`修改檢核門檻，規則版本 ${r.version}`);
   },

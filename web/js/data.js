@@ -20,6 +20,7 @@ export const SOURCES = [
   ['外箱單價', '66×46×50 公分 64 元，60×40×42 公分 55 元', '70×45×50 公分 75 元，60×40×40 公分 65 元', '正欣紙器', 'https://www.chinshin.com.tw/index.php?action=product'],
   ['外箱大量採購', '較零買低約 15%', '500 個以上的單價平均低約 15%', '安成紙器', 'https://www.boxes.com.tw/item.html'],
   ['外箱重量', '每平方公尺 880 公克', '50×30×50 公分五層紙箱 1,120 公克，換算每平方公尺 875 公克', '建辰紙業', 'https://www.ch3911.com.tw/index.php?route=product/product&product_id=362'],
+  ['每箱毛重上限', '25 公斤', '25 公斤以內可用紙箱，超過時建議改用棧板或木箱', 'DHL Express（2026 年）', 'https://www.dhl.com/discover/content/dam/slovakia/Packing%20Guide%20-%20Large%20and%20Palletised%20Goods%202026.pdf'],
   ['緩衝材單價', 'EPS 9 元，紙漿模塑 21 元', 'EPS 15 至 30 元，紙漿模塑 35 至 80 元，為 2.3 至 2.7 倍', '圓廣印刷', 'https://www.rtadv.com/zhijiang-mosu-baozhuang-zhinan/'],
   ['40 呎高櫃內徑', '12.03×2.35×2.69 公尺', '12.032×2.352×2.69 公尺', '長榮海運', 'https://www.evergreen-shipping.com.ph/container-specifications'],
   ['每櫃可用體積', '65 立方公尺', '40 呎高櫃實用約 67 立方公尺', '民生國際物流', 'https://www.mingsung.com.tw/resources/container-specifications'],

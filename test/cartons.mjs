@@ -1,4 +1,4 @@
-// Table 12 of the submission: one fixed carton, judging by total volume, and trial packing, over 1,000 random mixed orders.
+// Table 13 of the submission: one fixed carton, judging by total volume, and trial packing, over 1,000 random mixed orders.
 // Also finds which cartons are worth stocking. Run: node test/cartons.mjs
 import * as E from '../web/js/engine.js';
 import { scenario } from '../web/js/data.js';
@@ -39,3 +39,17 @@ for (let k = 1; k <= cartons.length; k++) {
   const sets = [...Array(2 ** cartons.length).keys()].map((m) => all.filter((i) => (m >> i) & 1)).filter((x) => x.length === k && x.includes(fixed)).map((x) => ({ x, r: run(x) })).sort((a, b) => a.r.cost - b.r.cost);
   console.log(`備 ${k} 種`, sets[0].x.map((i) => name(cartons[i])).join('、'), sets[0].r.text);
 }
+
+// Is the recommended carton really the cheapest that works? Every order of 0-2 fans, 0-12 power supplies and 0-18 plugs.
+let total = 0, certain = 0, better = 0;
+const unsure = [];
+for (let a = 0; a < 3; a++) for (let b = 0; b < 13; b++) for (let c = 0; c < 19; c++) {
+  if (a + b + c < 2) continue;
+  const lines = E.orderLines(p, [['DF-12', a], ['PS-220', b], ['SP-02', c]]).filter((x) => x.qty), found = E.cartonCandidates(p, lines), i = found.findIndex((x) => x.fits);
+  if (i < 0) continue;
+  total++;
+  const open = found.slice(0, i).filter((x) => x.why.code === 'trial');
+  if (open.length) unsure.push([lines, open]); else certain++;
+}
+for (const [lines, open] of unsure) if (open.some((x) => E.packMixed(lines, x.carton.size, 6000, 99))) better++;
+console.log(`${total} 種訂單，${certain} 種由尺寸、體積或重量即可確認，${unsure.length} 種靠試排，加試 6,000 次後 ${better} 種還能更小`);

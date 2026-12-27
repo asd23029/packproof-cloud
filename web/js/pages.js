@@ -156,7 +156,7 @@ page.bom = () => {
 // ------------------------------------------------------------------ mixed orders
 page.orders = () => {
   const p = S.project, ready = p.skus.filter((s) => E.baseline(p, s.sku)), pre = presets();
-  const intro = '找出裝得下、運費最低的外箱。';
+  const intro = '找出裝得下、不超重、費用最低的外箱。';
   if (!ready.length || !p.cartons.length) return head('混裝選箱', intro) + nothing();
   const shown = Object.keys(S.lines).filter((c) => E.skuOf(p, c)), order = shown.map((c) => [c, S.lines[c]]).filter((x) => x[1] > 0), rest = ready.filter((s) => !shown.includes(s.sku));
   const fixed = E.find(p.cartons, 'code', S.fixed) ?? p.cartons[0], col = colors(), rules = E.rulesOf(p);
@@ -166,22 +166,22 @@ page.orders = () => {
     ${canEdit() ? '<button class="btn" data-do="shootItem">拍照加貨</button>' : ''}
     <label class="field wide">目前外箱<select data-set="fixed" data-key="fixed">${opts(p.cartons.map((c) => [c.code, `${c.name} ${E.dimLabel(c.size)}`]), fixed.code)}</select></label></div></section>`;
   if (!order.length) return `${head('混裝選箱', intro)}${picker}<div class="block empty">輸入數量，開始試排</div>`;
-  const lines = E.orderLines(p, order), all = E.cartonCandidates(p, lines), best = all.find((c) => c.fits), content = E.orderContent(lines), placed = E.packCached(lines, fixed.size);
-  const now = { carton: fixed, placements: placed, fits: !!placed, void: E.voidRatio(E.litres(fixed.size), content), freight: E.cartonFreight(p, fixed), pallet: E.palletLayer(fixed.size) };
+  const lines = E.orderLines(p, order), all = E.cartonCandidates(p, lines), best = all.find((c) => c.fits), now = E.tryCarton(p, lines, fixed);
   const total = order.reduce((t, x) => t + x[1], 0);
+  const kg = (c) => (c.gross === null ? '未填重量' : `${n1(c.gross)} 公斤`);
   const card = (c, title, id) => `<figure><figcaption class="figure-title"><h2>${title}</h2><span class="muted">${size(c.carton.size)} 公分</span></figcaption>
-    ${c.fits ? `<canvas id="${id}" tabindex="0" role="img" aria-label="${title}的 3D 裝箱圖，可用方向鍵旋轉"></canvas><p class="big">空隙率 ${pct(c.void)}</p>
-    <dl class="facts"><dt>上限 ${cap()}</dt><dd>${c.void > rules.maxVoid ? tag('fail', '超過') : tag('ok', '符合')}</dd><dt>每箱海運費</dt><dd>${n0(c.freight)} 元</dd><dt>棧板每層</dt><dd>${c.pallet} 箱</dd></dl>`
-    : '<p class="empty">裝不下</p>'}</figure>`;
+    ${c.placements ? `<canvas id="${id}" tabindex="0" role="img" aria-label="${title}的 3D 裝箱圖，可用方向鍵旋轉"></canvas><p class="big">空隙率 ${pct(c.void)}</p>
+    <dl class="facts"><dt>上限 ${cap()}</dt><dd>${c.void > rules.maxVoid ? tag('fail', '超過') : tag('ok', '符合')}</dd><dt>每箱海運費</dt><dd>${n0(c.freight)} 元</dd><dt>毛重</dt><dd>${c.gross > rules.maxGross ? tag('fail', `${kg(c)}，超過 ${rules.maxGross} 公斤`) : kg(c)}</dd><dt>棧板每層</dt><dd>${c.pallet} 箱</dd></dl>`
+    : `<p class="empty">${c.why.text}</p>`}</figure>`;
   const full = Object.fromEntries(['l', 'w', 'h'].map((k) => [k, Math.max(fixed.size[k], best?.carton.size[k] ?? 0)]));
-  views.push(...[[now, 'c0'], [best, 'c1']].filter(([c]) => c?.fits).map(([c, id]) => ({ id, group: 'orders', carton: c.carton.size, placements: c.placements, colors: col, full })));
-  const rows = pre.map((o) => { const ls = E.orderLines(p, o.lines), b = E.cartonCandidates(p, ls).find((c) => c.fits); return b && E.packCached(ls, fixed.size) ? { o, b, v: E.voidRatio(E.litres(fixed.size), E.orderContent(ls)) } : null; }).filter(Boolean);
+  views.push(...[[now, 'c0'], [best, 'c1']].filter(([c]) => c?.placements).map(([c, id]) => ({ id, group: 'orders', carton: c.carton.size, placements: c.placements, colors: col, full })));
+  const rows = pre.map((o) => { const ls = E.orderLines(p, o.lines), b = E.cartonCandidates(p, ls).find((c) => c.fits); return b && E.tryCarton(p, ls, fixed).fits ? { o, b, v: E.voidRatio(E.litres(fixed.size), E.orderContent(ls)) } : null; }).filter(Boolean);
   const mean = (f) => rows.reduce((t, r) => t + f(r), 0) / rows.length;
   return `${head('混裝選箱', intro)}${picker}
-  <section class="block"><div class="pair">${card(now, '目前外箱', 'c0')}${best ? card(best, '建議外箱', 'c1') : '<p class="empty">沒有裝得下的外箱。請拆單，或<a href="#/settings">新增外箱</a>。</p>'}</div>
+  <section class="block"><div class="pair">${card(now, '目前外箱', 'c0')}${best ? card(best, '建議外箱', 'c1') : `<p class="empty">${all.some((c) => c.why?.code === 'weight') ? `一箱超過 ${rules.maxGross} 公斤，至少拆成 ${E.boxesNeeded(p, lines)} 箱。` : '沒有裝得下的外箱。請拆單，或<a href="#/settings">新增外箱</a>。'}</p>`}</div>
     <div class="row spaced"><ul class="legend grow">${order.map(([c]) => `<li><i style="background:${col[c]}"></i>${esc(E.skuOf(p, c).name)}</li>`).join('')}</ul>
     <label class="field grow"><span>裝入 <output id="shown">${total}</output>／${total} 件</span><input type="range" min="0" max="${total}" value="${total}" data-load></label></div></section>
-  <section class="block"><h2>候選外箱</h2>${table(['外箱', ['尺寸（公分）', 'num'], '結果', ['空隙率', 'num'], ['每箱海運費', 'num'], ['棧板每層', 'num']], all.map((c) => `<tr class="${c === best ? 'picked' : ''}"><td>${esc(c.carton.name)}${c === best ? '（建議）' : ''}</td><td class="num">${size(c.carton.size)}</td><td>${c.fits ? '裝得下' : '裝不下'}</td><td class="num">${c.fits ? pct(c.void) : ''}</td><td class="num">${n0(c.freight)} 元</td><td class="num">${c.pallet} 箱</td></tr>`))}</section>
+  <section class="block"><h2>候選外箱</h2><p>${best ? `${E.explain(all)}依外箱單價加海運費排序。` : '依外箱單價加海運費排序。'}</p>${table(['外箱', ['尺寸（公分）', 'num'], '結果', ['空隙率', 'num'], ['毛重', 'num'], ['外箱', 'num'], ['海運費', 'num'], ['合計', 'num'], ['棧板每層', 'num']], all.map((c) => `<tr class="${c === best ? 'picked' : ''}"><td>${esc(c.carton.name)}${c === best ? '（建議）' : ''}</td><td class="num">${size(c.carton.size)}</td><td>${c.fits ? '可用' : c.why.text}</td><td class="num">${c.fits ? pct(c.void) : ''}</td><td class="num">${c.fits || c.why.code === 'weight' ? kg(c) : ''}</td><td class="num">${n0(c.cost)} 元</td><td class="num">${n0(c.freight)} 元</td><td class="num">${n0(Math.round(c.cost) + Math.round(c.freight))} 元</td><td class="num">${c.pallet} 箱</td></tr>`))}</section>
   ${rows.length > 1 ? `<section class="block"><h2>情境訂單</h2><p>目標空隙率 ${+(rules.targetVoid * 100).toFixed(1)}% 以下</p>${table(['訂單', '內容', ['目前外箱', 'num'], ['建議外箱', 'num'], ['建議尺寸', 'num'], ['每箱海運費', 'num']],
     [...rows.map(({ o, b, v }) => `<tr><td>${o.name}</td><td class="wrap">${o.lines.map(([c, q]) => `${esc(E.skuOf(p, c).name)} ${q}`).join('、')}</td><td class="num">${pct(v)}</td><td class="num">${pct(b.void)}</td><td class="num">${size(b.carton.size)}</td><td class="num">${n0(now.freight)} → ${n0(b.freight)} 元</td></tr>`),
       `<tr class="total"><td>平均</td><td></td><td class="num">${pct(mean((r) => r.v))}</td><td class="num">${pct(mean((r) => r.b.void))}</td><td></td><td class="num">${n0(now.freight)} → ${n0(mean((r) => r.b.freight))} 元</td></tr>`])}</section>` : ''}`;
@@ -269,7 +269,7 @@ page.settings = () => {
   return `${head('參數設定', '修改後立即重算，已核准的版本不受影響。')}
   <section class="block first"><h2>費用</h2><div class="row"><label class="field">每櫃海運費（元）${num('freight.container', p.freight.container)}</label><label class="field">每櫃體積（立方公尺）${num('freight.m3', p.freight.m3)}</label>
     <label class="field">年訂閱費（元）${num('fees.subscription', p.fees.subscription)}</label><label class="field">建置費（元）${num('fees.setup', p.fees.setup)}</label></div></section>
-  <section class="block"><h2>檢核門檻</h2><div class="row"><label class="field">規則版本<input type="text" data-rule="version" data-key="rule.version" value="${esc(rules.version)}"${off}></label>${rule('maxVoid', '空隙率上限')}${rule('targetVoid', '混裝目標')}${rule('recyclableScreen', '可回收門檻')}</div></section>
+  <section class="block"><h2>檢核門檻</h2><div class="row"><label class="field">規則版本<input type="text" data-rule="version" data-key="rule.version" value="${esc(rules.version)}"${off}></label>${rule('maxVoid', '空隙率上限')}${rule('targetVoid', '混裝目標')}${rule('recyclableScreen', '可回收門檻')}<label class="field">每箱毛重上限（公斤）<input type="number" min="1" max="1000" step="any" data-rule="maxGross" data-key="rule.maxGross" value="${rules.maxGross}"${off}></label></div></section>
   <section class="block"><h2>品項</h2>${table(['料號', '品名', ['每年輸歐（台）', 'num'], '須直立', '上方不壓貨', '食品接觸', ''], p.skus.slice(0, S.shown).map((s, i) => `<tr><td>${esc(s.sku)}</td><td>${text(`skus.${i}.name`, s.name, `${s.sku} 品名`)}</td><td>${num(`skus.${i}.annual`, s.annual, `${s.sku} 每年輸歐`)}</td><td>${box(`skus.${i}.upright`, s.upright, `${s.sku} 須直立`)}</td><td>${box(`skus.${i}.topClear`, s.topClear, `${s.sku} 上方不壓貨`)}</td><td>${box(`skus.${i}.food`, s.food, `${s.sku} 食品接觸`)}</td><td>${drop('dropSku', i, s.name)}</td></tr>`), 'edit')}
     ${p.skus.length > S.shown ? `<p class="under"><button class="btn" data-do="more">顯示更多（共 ${n0(p.skus.length)} 筆）</button></p>` : ''}${canEdit() ? '<p class="under"><button class="btn" data-do="addSku">新增品項</button></p>' : ''}</section>
   <section class="block"><h2>外箱</h2><p>「專用」外箱不列入混裝選箱。</p>${table(['代碼', '名稱', ['長', 'num'], ['寬', 'num'], ['高', 'num'], ['重量（公克）', 'num'], ['單價（元）', 'num'], '專用', ''], p.cartons.map((c, i) => `<tr><td>${esc(c.code)}</td><td>${text(`cartons.${i}.name`, c.name, `${c.code} 名稱`)}</td>${['l', 'w', 'h'].map((k) => `<td>${num(`cartons.${i}.size.${k}`, c.size[k], `${c.code} ${{ l: '長', w: '寬', h: '高' }[k]}`)}</td>`).join('')}<td>${num(`cartons.${i}.weight`, c.weight, `${c.code} 重量`)}</td><td>${num(`cartons.${i}.cost`, c.cost, `${c.code} 單價`)}</td><td>${box(`cartons.${i}.custom`, c.custom, `${c.code} 專用`)}</td><td>${drop('dropCarton', i, c.name)}</td></tr>`), 'edit')}
