@@ -2,14 +2,14 @@
 import { LAYERS, STATUS, approve, approvalsOf, documents, evaluate, find, dimLabel, isoDate, lastApproval, migrate, pct, same } from './engine.js';
 import { readXlsx, writeXlsx } from './xlsx.js';
 
-const SKU = ['料號', '品名', '產品長cm', '產品寬cm', '產品高cm', '產品重g', '年出口歐盟量', '通路', '食品接觸', '須直立', '上方不壓貨'];
+const SKU = ['料號', '品名', '產品長cm', '產品寬cm', '產品高cm', '產品重g', '年出口歐盟量', '通路', '食品接觸', '須直立', '上方不壓貨', '每批出貨量'];
 const BOM = ['方案代碼', '料號', '方案名稱', '彩盒長cm', '彩盒寬cm', '彩盒高cm', '外箱代碼', '每箱件數', '狀態',
   '包材料號', '包材名稱', '材質代碼', '包裝層級', '單件重g', '用量', '單價', '版本', '供應商', '檢測報告', '落摔測試', '生效日'];
 const CARTON = ['外箱代碼', '名稱', '長cm', '寬cm', '高cm', '重量g', '單價', '訂製', '材質代碼'];
 const MATERIAL = ['材質代碼', '名稱', '材質類別', '可回收', 'EPR費率元每kg'];
 const BATCH = ['批號', '料號', '出貨日', '數量', '客戶'];
 const DOCS = ['方案代碼', '文件', '編號', '日期', '到期日', '連結'];
-const OPTIONAL = new Set(['落摔測試', '生效日', '數量', '客戶', '日期', '到期日', '連結', '須直立', '上方不壓貨', '通路', '訂製', '版本', '供應商', '檢測報告', '每箱件數', '狀態']);
+const OPTIONAL = new Set(['落摔測試', '生效日', '數量', '客戶', '日期', '到期日', '連結', '須直立', '上方不壓貨', '通路', '訂製', '版本', '供應商', '檢測報告', '每箱件數', '狀態', '每批出貨量']);
 const SHEETS = { 料號主檔: SKU, 包裝BOM: BOM, 外箱規格: CARTON, 材質: MATERIAL };
 const EXTRA = { 出貨批號: BATCH, 佐證文件: DOCS };       // may be left out of an import
 const DOC_NAMES = { drop: '落摔測試報告', recycled: '塑膠再生料來源證明', pfas: 'PFAS 檢測報告', technical: '技術文件', declaration: '歐盟符合性聲明' };
@@ -19,7 +19,7 @@ const bomRows = (p, schemes = p.schemes) => schemes.flatMap((s) => s.components.
   c.item, c.name, c.material, LAYERS[c.layer], c.weight, c.qty, c.cost, c.version, c.supplier, c.report, s.dropTest, s.status === 'approved' ? lastApproval(p, s.id)?.effective ?? '' : '']));
 
 export const exportWorkbook = (p) => writeXlsx([
-  { name: '料號主檔', rows: [SKU, ...p.skus.map((s) => [s.sku, s.name, s.size.l, s.size.w, s.size.h, s.weight, s.annual, s.channel, s.food, s.upright, s.topClear])] },
+  { name: '料號主檔', rows: [SKU, ...p.skus.map((s) => [s.sku, s.name, s.size.l, s.size.w, s.size.h, s.weight, s.annual, s.channel, s.food, s.upright, s.topClear, s.lot || ''])] },
   { name: '包裝BOM', rows: [BOM, ...bomRows(p)] },
   { name: '外箱規格', rows: [CARTON, ...p.cartons.map((c) => [c.code, c.name, c.size.l, c.size.w, c.size.h, c.weight, c.cost, c.custom, c.material])] },
   { name: '材質', rows: [MATERIAL, ...p.materials.map((m) => [m.code, m.name, m.family, m.recyclable, m.epr])] },
@@ -33,7 +33,10 @@ export const exportWorkbook = (p) => writeXlsx([
         e.units || '', e.void === null ? '' : r(e.void, 4), e.perContainer || '', r(e.packaging, 2), e.units ? r(e.freight, 2) : '', e.units ? r(e.total, 2) : '']; })] },
 ]);
 
-/** Approved packaging BOMs as UTF-8 CSV with a byte-order mark, so Excel reads the Chinese correctly. */
+/**
+ * Approved packaging BOMs as UTF-8 CSV with a byte-order mark, so Excel reads the Chinese correctly.
+ * The carton is a line of its own with its share per unit, so that the ERP can build the whole BOM.
+ */
 export function writeBackCsv(p) {
   const cell = (v) => {
     let s = String(v ?? '');
@@ -41,7 +44,12 @@ export function writeBackCsv(p) {
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const approved = p.schemes.filter((s) => s.status === 'approved');
-  return `\ufeff${[BOM, ...bomRows(p, approved)].map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`;
+  const rows = approved.flatMap((s) => {
+    const a = lastApproval(p, s.id), v = a ? `V${a.version}` : '', own = bomRows(p, [s]), box = s.units > 0 && find(p.cartons, 'code', s.carton);
+    if (box) own.push([...own[0].slice(0, 9), box.code, box.name, box.material, LAYERS.transport, box.weight, +(1 / s.units).toFixed(6), box.cost, '', '', '', ...own[0].slice(19)]);
+    return own.map((r) => [...r, v, ...(box ? [box.size.l, box.size.w, box.size.h] : ['', '', ''])]);
+  });
+  return `\ufeff${[[...BOM, '核准版次', '外箱長cm', '外箱寬cm', '外箱高cm'], ...rows].map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`;
 }
 
 /** Packaging data of one scheme for the customer: weights per sales unit by layer and material. */
@@ -72,13 +80,16 @@ export function documentIndex(p, scheme) {
 
 export class ImportProblem extends Error {}
 
-/** Read a filled-in template. Throws ImportProblem with the sheet, row and column to fix. */
-export function readWorkbook(bytes) {
+/**
+ * Read a filled-in template. Throws ImportProblem with the sheet, row and column to fix. A file taken from
+ * an ERP has no table of materials; `materials` (those in use) then stands in.
+ */
+export function readWorkbook(bytes, materials = null) {
   let book;
   try { book = readXlsx(bytes); } catch { throw new ImportProblem('無法讀取，請使用 .xlsx 範本'); }
   const table = {};
   for (const [name, cols] of Object.entries({ ...SHEETS, ...EXTRA })) {
-    if (!book[name]) { if (EXTRA[name]) { table[name] = []; continue; } throw new ImportProblem(`缺少工作表「${name}」。`); }
+    if (!book[name]) { if (EXTRA[name] || (name === '材質' && materials)) { table[name] = []; continue; } throw new ImportProblem(`缺少工作表「${name}」。`); }
     const [head = [], ...rows] = book[name], at = Object.fromEntries(head.map((h, i) => [String(h).trim(), i]));
     const missing = cols.filter((c) => !(c in at) && !OPTIONAL.has(c));
     if (missing.length) throw new ImportProblem(`工作表「${name}」缺少欄位：${missing.join('、')}。`);
@@ -111,9 +122,10 @@ export function readWorkbook(bytes) {
   const dims = (r, a, b, c) => ({ l: r.num(a, { min: 0.01 }), w: r.num(b, { min: 0.01 }), h: r.num(c, { min: 0.01 }) });
   const unique = (list, key, sheet) => { const seen = new Set(); for (const x of list) { if (seen.has(x[key])) throw new ImportProblem(`工作表「${sheet}」的代碼 ${x[key]} 重複。`); seen.add(x[key]); } };
   const index = (list, key) => new Map(list.map((x) => [x[key], x]));
-  const materials = table.材質.filter((r) => r.text('材質代碼')).map((r) => ({
+  const own = table.材質.filter((r) => r.text('材質代碼')).map((r) => ({
     code: r.text('材質代碼'), name: r.text('名稱') || r.text('材質代碼'), family: r.text('材質類別') || 'other', recyclable: r.bool('可回收'), epr: r.num('EPR費率元每kg', { blank: 0 }) }));
-  const mat = index(materials, 'code');
+  if (!own.length && materials) own.push(...structuredClone(materials));
+  const mat = index(own, 'code');
   const cartons = table.外箱規格.filter((r) => r.text('外箱代碼')).map((r) => {
     const material = r.text('材質代碼') || 'CORR';
     if (!mat.has(material)) r.fail('材質代碼', `不在材質表：${material}`);
@@ -121,9 +133,9 @@ export function readWorkbook(bytes) {
   });
   const skus = table.料號主檔.filter((r) => r.text('料號')).map((r) => ({
     sku: r.text('料號'), name: r.text('品名') || r.text('料號'), size: dims(r, '產品長cm', '產品寬cm', '產品高cm'), weight: r.num('產品重g', { blank: 0 }),
-    annual: Math.round(r.num('年出口歐盟量', { blank: 0 })), channel: r.text('通路'), food: r.bool('食品接觸'), upright: r.bool('須直立'), topClear: r.bool('上方不壓貨') }));
+    annual: Math.round(r.num('年出口歐盟量', { blank: 0 })), channel: r.text('通路'), food: r.bool('食品接觸'), upright: r.bool('須直立'), topClear: r.bool('上方不壓貨'), lot: Math.round(r.num('每批出貨量', { blank: 0 })) }));
   if (!skus.length) throw new ImportProblem('工作表「料號主檔」沒有資料。');
-  unique(materials, 'code', '材質'); unique(cartons, 'code', '外箱規格'); unique(skus, 'sku', '料號主檔');
+  unique(own, 'code', '材質'); unique(cartons, 'code', '外箱規格'); unique(skus, 'sku', '料號主檔');
   const known = index(skus, 'sku'), box = index(cartons, 'code'), byId = new Map();
   const layer = Object.fromEntries(Object.entries(LAYERS).map(([k, v]) => [v, k]));
   const status = Object.fromEntries(Object.entries(STATUS).flatMap(([k, v]) => [[k, k], [v, k]]));
@@ -155,7 +167,7 @@ export function readWorkbook(bytes) {
     if (!kind[r.text('文件')]) r.fail('文件', `須為${Object.values(DOC_NAMES).join('、')}`);
     (docs[r.text('方案代碼')] ??= {})[kind[r.text('文件')]] = { no: r.text('編號'), date: r.date('日期', ''), expires: r.date('到期日', ''), link: r.text('連結') };
   }
-  return { skus, materials, cartons, schemes: [...byId.values()], batches, docs };
+  return { skus, materials: own, cartons, schemes: [...byId.values()], batches, docs };
 }
 
 /**

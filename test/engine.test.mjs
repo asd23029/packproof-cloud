@@ -65,15 +65,34 @@ test('table 12: three mixed orders', () => {
 test('table 14: PPWR pre-assessment', () => {
   const p = scenario();
   const rows = {
-    'DF-12-S0': ['基準 400 公克', '沿用既有報告', '待備妥', 'EPS 須附證明'], 'DF-12-S1': ['不變', '外箱待重測', '外箱改版後更新', 'EPS 須附證明'],
-    'DF-12-S2': ['每台多 10 公克', '待打樣測試', '換料後更新', '塑膠件 15 公克待確認'],
-    'DF-12-S3': ['每台少 60 公克', '待打樣測試', '改版後更新', '塑膠件 15 公克待確認'],
+    'DF-12-S0': ['基準 400 公克', '沿用既有報告', '待備妥', '彩盒覆膜、EPS 緩衝須附證明'], 'DF-12-S1': ['不變', '外箱待重測', '外箱改版後更新', '彩盒覆膜、EPS 緩衝須附證明'],
+    'DF-12-S2': ['每台多 10 公克', '待打樣測試', '換料後更新', '塑膠件各占 5% 以下，免適用'],
+    'DF-12-S3': ['每台少 60 公克', '待打樣測試', '改版後更新', '塑膠件各占 5% 以下，免適用'],
   };
   for (const [id, want] of Object.entries(rows)) {
     const e = ev(p, id);
     assert.deepEqual(['包裝減量', '落摔測試', '技術文件與聲明', '再生料來源'].map((t) => detail(e, t)), want, id);
     assert.equal(e.blocked, false);
   }
+});
+
+test('whole containers: only filled lots save freight', () => {
+  const p = scenario(), of = (id) => { const x = E.shipping(p, ev(p, id)); return [x.was, x.kept, x.full, x.keptSaving, x.fullSaving]; };
+  assert.deepEqual(of('DF-12-S1'), [12, 12, 9, 0, 270000]);
+  assert.deepEqual(of('DF-12-S2'), [12, 12, 12, 0, 0]);
+  assert.deepEqual(of('DF-12-S3'), [12, 12, 7, 0, 450000]);           // a smaller carton alone changes nothing
+  p.skus[0].lot = 5000;
+  assert.deepEqual(of('DF-12-S3'), [12, 8, 7, 360000, 450000]);
+  assert.equal(E.containersFor(20000, 0, 1712), 0);
+  assert.equal(E.containersFor(3424, 1712, 1712), 2);
+});
+
+test('plastic parts under 5% of the packaging need no recycled content', () => {
+  const p = scenario(), s = E.find(p.schemes, 'id', 'DF-12-S3'), needs = () => E.documents(p, s).some((d) => d.key === 'recycled');
+  assert.equal(needs(), false);                                         // PE bag 15 g of 340 g
+  E.find(s.components, 'item', 'PK-PE-01').weight = 18;                 // 18 g of 343 g is 5.2%
+  assert.equal(needs(), true);
+  assert.ok(E.plasticParts(p, E.find(p.schemes, 'id', 'DF-12-S0')).find((x) => x.item === 'PK-LM-DF12').due, 'exactly 5% is not under 5%');
 });
 
 test('table 16: the liner changes supplier', () => {

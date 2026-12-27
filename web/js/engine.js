@@ -8,6 +8,7 @@ export const RULES = {
   maxVoid: 0.5,          // Art. 24: grouped, transport and e-commerce packaging
   targetVoid: 0.4,       // internal target for mixed orders
   recyclableScreen: 0.8, // internal screening threshold, not a PPWR performance grade
+  plasticPart: 0.05,     // Article 7(5)(b): plastic parts under 5% of the packaging unit need no recycled content
   maxGross: 25,          // kg per packed carton; DHL Express (2026) advises a pallet or crate above this
 };
 export const rulesOf = (p) => ({ ...RULES, ...p.rules });
@@ -387,34 +388,41 @@ function runChecks(project, ev) {
   const add = (state, title, detail, article = '') => out.push({ state, title, detail, article });
 
   if (ev.void === null) {
-    add('todo', '空隙率', scheme.carton ? '彩盒放不進外箱' : '依訂單選箱', '第 24 條');
+    add('todo', '空隙率', scheme.carton ? '彩盒放不進外箱' : '依訂單選箱', '第 24 條，2030 年起');
   } else {
     const ok = ev.void <= rules.maxVoid + 1e-9;
-    add(ok ? 'ok' : 'fail', '空隙率', `${pct(ev.void)}，${ok ? '' : '超過'}上限 ${cap}`, '第 24 條');
+    add(ok ? 'ok' : 'fail', '空隙率', `${pct(ev.void)}，${ok ? '' : '超過'}上限 ${cap}`, '第 24 條，2030 年起');
   }
   add(ev.pass ? 'ok' : 'todo', '可回收占比', `${pct(ev.share)}，${ev.pass ? '' : '未達'}門檻 ${floor}`);
   const watch = [['eps', 'EPS'], ['composite', '覆膜']].filter(([f]) => sales.families[f])
     .map(([f, name]) => `${name} ${g(sales.families[f])}`);
   add(watch.length ? 'todo' : 'ok', 'EPS 與覆膜', watch.length ? watch.join('、') : '無');
-  if (sales.families.eps) add('todo', '再生料來源', 'EPS 須附證明', '第 7 條');
-  else if (sales.families.plastic) add('todo', '再生料來源', `塑膠件 ${g(sales.families.plastic)}待確認`, '第 7 條');
-  else add('ok', '再生料來源', '無塑膠件', '第 7 條');
+  const plastic = plasticParts(project, scheme), due = plastic.filter((x) => x.due), limit = `${+(rules.plasticPart * 100).toFixed(1)}%`;
+  if (due.length) add('todo', '再生料來源', `${due.map((x) => x.name).join('、')}須附證明`, '第 7 條，2030 年起');
+  else add('ok', '再生料來源', plastic.length ? `塑膠件各占 ${limit} 以下，免適用` : '無塑膠件', '第 7 條，2030 年起');
 
   const baseWeight = rollup(project, base).sales.weight, diff = sales.weight - baseWeight;
-  if (inUse) add('info', '包裝減量', `基準 ${g(baseWeight)}`, '第 10 條');
-  else if (Math.abs(diff) < 1e-9) add('info', '包裝減量', '不變', '第 10 條');
-  else add(diff < 0 ? 'ok' : 'todo', '包裝減量', `每台${diff < 0 ? '少' : '多'} ${g(Math.abs(diff))}`, '第 10 條');
+  if (inUse) add('info', '包裝減量', `基準 ${g(baseWeight)}`, '第 10 條，2030 年起');
+  else if (Math.abs(diff) < 1e-9) add('info', '包裝減量', '不變', '第 10 條，2030 年起');
+  else add(diff < 0 ? 'ok' : 'todo', '包裝減量', `每台${diff < 0 ? '少' : '多'} ${g(Math.abs(diff))}`, '第 10 條，2030 年起');
 
   if (sku.food) {
     const has = scheme.components.some((c) => c.layer === 'sales' && /PFAS/i.test(c.report ?? ''));
-    add(has ? 'ok' : 'fail', 'PFAS 限值', has ? '已附報告' : '須附檢測報告', '第 5 條');
+    add(has ? 'ok' : 'fail', 'PFAS 限值', has ? '已附報告' : '須附檢測報告', '第 5 條，已適用');
   }
   if (scheme.dropTest) add('ok', '落摔測試', inUse ? '沿用既有報告' : '已通過');
   else add('todo', '落摔測試', boxChanged || bomChanged || inUse ? '待打樣測試' : '外箱待重測');
-  add('todo', '材質標示', '細則尚未公布', '第 12 條');
+  add('todo', '材質標示', '細則尚未公布', '第 12 條，2028 年起');
   add('todo', '技術文件與聲明', inUse ? '待備妥' : boxChanged ? '改版後更新' : bomChanged ? '換料後更新'
-    : cartonChanged ? '外箱改版後更新' : '待備妥', '第 15、39 條');
+    : cartonChanged ? '外箱改版後更新' : '待備妥', '第 15、39 條，已適用');
   return out;
+}
+
+/** Plastic parts of the sales packaging, and which of them are heavy enough to need recycled content. */
+export function plasticParts(project, scheme) {
+  const own = scheme.components.filter((c) => c.layer === 'sales'), all = sum(own, (c) => c.weight * c.qty), limit = rulesOf(project).plasticPart;
+  return own.filter((c) => ['plastic', 'eps', 'composite'].includes(find(project.materials, 'code', c.material)?.family) && c.weight * c.qty > 0)
+    .map((c) => { const share = (c.weight * c.qty) / all; return { item: c.item, name: c.name, share, due: share >= limit - 1e-9 }; });
 }
 
 /** Lowest total cost among schemes that pass the screen and have no failed check. */
@@ -435,6 +443,16 @@ export function savings(project, ev) {
     box = freight - ev.freight;
   }
   return { base: b, carton, box, price: b.packaging - ev.packaging, total: b.total - ev.total };
+}
+
+/** Whole containers a year when `annual` units leave in lots of `lot`, the last lot taking the rest. */
+export const containersFor = (annual, lot, per) => (per > 0 && lot > 0 ? Math.floor(annual / lot) * Math.ceil(lot / per - EPS) + Math.ceil((annual % lot) / per - EPS) : 0);
+
+/** Containers and freight a year for one scheme: with the lots kept as they are, and with every lot filling a container. */
+export function shipping(project, ev) {
+  const base = evaluate(project, baseline(project, ev.scheme.sku)), annual = ev.sku.annual, lot = ev.sku.lot || base.perContainer, rate = project.freight.container;
+  const kept = containersFor(annual, lot, ev.perContainer), full = containersFor(annual, ev.perContainer, ev.perContainer), was = containersFor(annual, lot, base.perContainer);
+  return { lot, was, kept, full, keptSaving: (was - kept) * rate, fullSaving: (was - full) * rate };
 }
 
 /** Container loading by regular stacking and units per pallet layer. */
@@ -505,6 +523,17 @@ export function blockers(project, ev) {
   return out;
 }
 
+/** Item codes used with more than one weight, material or price in the same version: an ERP keeps one of each per code. */
+export function itemConflicts(schemes) {
+  const seen = new Map(), out = new Set();
+  for (const c of schemes.flatMap((s) => s.components)) {
+    const key = `${c.item}\n${c.version}`, spec = `${c.weight}|${c.material}|${c.cost}`;
+    if (seen.has(key) && seen.get(key) !== spec) out.add(c.item);
+    seen.set(key, spec);
+  }
+  return [...out];
+}
+
 /** Earliest date a new approval of this item may take effect: only the first may lie in the past. */
 export const earliest = (project, sku, today = isoDate()) => (approvalsOf(project, sku).length ? today : '2000-01-01');
 
@@ -547,7 +576,7 @@ export function documents(project, scheme, today = isoDate()) {
   const list = scheme.components.map((c) => ({ key: `item:${c.item}`, title: '材質證明', scope: `${c.item} ${c.name} ${c.version}`, article: '', no: c.report, ...(held[`item:${c.item}`] ?? {}), ...(c.report ? { no: c.report } : { no: '' }) }));
   const add = (key, title, article) => list.push({ key, title, scope: scheme.name, article, no: '', ...(held[key] ?? {}) });
   add('drop', '落摔測試報告', '');
-  if (f.eps || f.plastic || f.composite) add('recycled', '塑膠再生料來源證明', '第 7 條');
+  if (plasticParts(project, scheme).some((x) => x.due)) add('recycled', '塑膠再生料來源證明', '第 7 條');
   if (ev.sku.food) add('pfas', 'PFAS 檢測報告', '第 5 條');
   add('technical', '技術文件', '第 15 條');
   add('declaration', '歐盟符合性聲明', '第 39 條');

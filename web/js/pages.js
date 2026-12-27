@@ -79,7 +79,7 @@ page.schemes = () => {
     ${line('彩盒（公分）', (e) => size(e.scheme.box))}${line('銷售包裝重', (e) => `${n0(e.weight)} 公克`)}${line('可回收占比', (e) => pct(e.share))}${line('材質', (e) => passTag(e.pass))}
     ${line('空隙率', (e) => (e.void === null ? '依訂單' : pct(e.void)))}${line('每櫃台數', (e) => (e.units ? `${n0(e.perContainer)} 台` : '依訂單'))}
     ${line('包材費', (e) => `${n1(e.packaging)} 元`)}${line('海運費', (e) => (e.units ? `${n1(e.freight)} 元` : '依訂單'))}${line('每台合計', (e) => (e.units ? `${n1(e.total)} 元` : '依訂單'), 'sum')}</tbody></table></div>
-    ${best && best.scheme.id !== base.scheme.id && base.units && base.total > best.total ? `<div class="verdict"><p>${esc(best.scheme.name)}</p><p><b>${n2(base.total - best.total)}</b> 元　每台省</p><p><b>${n0((base.total - best.total) * sku.annual)}</b> 元　全年省</p></div>` : ''}
+    ${best && best.scheme.id !== base.scheme.id && base.units && base.total > best.total ? `<div class="verdict"><p>${esc(best.scheme.name)}</p><p><b>${n2(base.total - best.total)}</b> 元　每台省</p><p><b>${n0((base.total - best.total) * sku.annual)}</b> 元　全年省</p>${sku.annual ? (({ was, full }) => `<p><b>${n0(was)} → ${n0(full)}</b> 櫃　每批裝滿時</p>`)(E.shipping(p, best)) : ''}</div>` : ''}
     <div class="row rates"><span>每櫃海運費</span>${rates}<button class="btn quiet" data-do="print">列印</button></div></section>`;
   const color3d = { id: 'c0', group: 'scheme', carton: ev.carton?.size, placements: ev.placements, colors: colors(), full: ev.carton?.size };
   if (ev.units) views.push(color3d);
@@ -97,7 +97,7 @@ page.schemes = () => {
     : canApprove() ? `<button class="btn primary" data-do="approve"${stop.length ? ' disabled' : ''}>核准</button>${stop.length ? `<p class="small muted">待完成：${esc(stop.join('；'))}</p>` : ''}` : '<p class="small muted">由主管或管理者核准</p>'}</div></section>`;
   const record = past.length ? `<section class="block"><h2>核准版本</h2>${table(['版本', '生效日', '核准者', '核准時間', '說明', ['每台合計', 'num'], ''], past.map((a) => `<tr><td>V${a.version}</td><td>${a.effective}</td><td>${esc(a.by)}</td><td>${zhTime(a.at)}</td><td class="wrap">${esc(a.note)}</td><td class="num">${a.snapshot.result.units ? `${n1(a.snapshot.result.total)} 元` : '依訂單'}</td><td><button class="btn quiet" data-do="sheetOf" data-i="${p.approvals.indexOf(a)}">下載資料表</button></td></tr>`))}</section>` : '';
   return `${top}${compare}<div class="row pick"><h2>方案明細</h2>${seg('view', evs.map((e) => [e.scheme.id, e.scheme.name]), S.view, '方案明細')}</div>
-  <div class="two">${left}${right}</div>${base.units && ev.units ? `<div class="two">${savingsBlock(ev)}${loadingBlock(evs)}</div>` : ''}${record}`;
+  <div class="two">${left}${right}</div>${base.units && ev.units ? `<div class="two">${savingsBlock(ev)}${loadingBlock(evs)}</div>${sku.annual ? shippingBlock(evs, ev) : ''}` : ''}${record}`;
 };
 
 function savingsBlock(ev) {
@@ -114,8 +114,21 @@ function savingsBlock(ev) {
   cols.push(bar(0, ev.total, '', n1(ev.total), esc(ev.scheme.name.split(' ').slice(0, 2).join(' '))));
   return `<section class="block"><h2>節省來源</h2><p>每台費用（元）</p><div class="falls">${cols.join('')}</div>
     <table class="spaced"><tbody><tr><td>全年${f.annual < 0 ? '增加' : '節省'}（${n0(ev.sku.annual)} 台）</td><td class="num">${n0(Math.abs(f.annual))} 元</td></tr>
-      <tr><td>扣除年度訂閱費 ${n0(p.fees.subscription)} 元</td><td class="num">${n0(f.next)} 元</td></tr>
-      <tr><td>系統費 ${n0(f.fee)} 元回本</td><td class="num">${f.breakEven ? `${n0(f.breakEven)} 台` : '無法回收'}</td></tr></tbody></table></section>`;
+      <tr class="muted"><td>扣除年度訂閱費 ${n0(p.fees.subscription)} 元</td><td class="num">${n0(f.next)} 元</td></tr></tbody></table>
+    <p class="small muted under">海運費以整櫃運費除以每櫃台數分攤。系統費 ${n0(f.fee)} 元${f.breakEven ? `，出貨 ${n0(f.breakEven)} 台回本` : '無法回收'}。</p></section>`;
+}
+/** Freight is paid by the container: what the lots of today cost, and what filled containers cost. */
+function shippingBlock(evs, ev) {
+  const p = S.project, i = p.skus.indexOf(ev.sku), list = evs.filter((e) => e.units), now = E.baseline(p, ev.sku.sku), x = E.shipping(p, ev), money = (v) => (v < 0 ? `多付 ${n0(-v)} 元` : `${n0(v)} 元`);
+  const say = ev.scheme.id === now.id ? `現在每批 ${n0(x.lot)} 台，一年 ${n0(x.was)} 櫃。`
+    : x.fullSaving <= 0 ? '改用這個方案，全年櫃數不會減少。'
+      : x.keptSaving >= x.fullSaving ? `維持每批 ${n0(x.lot)} 台，一年就能從 ${n0(x.was)} 櫃減為 ${n0(x.kept)} 櫃。`
+        : `維持每批 ${n0(x.lot)} 台要 ${n0(x.kept)} 櫃，改成每批 ${n0(ev.perContainer)} 台只要 ${n0(x.full)} 櫃。`;
+  return `<section class="block"><h2>全年櫃數</h2><p>${say}</p>${canEdit() ? `<div class="row"><label class="field narrow">現在每批出貨（台）<input type="number" min="1" step="1" data-cfg="skus.${i}.lot" data-key="lot" value="${x.lot}"></label></div>` : ''}
+    ${table(['方案', ['維持批量', 'num'], ['每批裝滿', 'num'], ['每年少付', 'num']], list.map((e) => {
+    const y = E.shipping(p, e);
+    return `<tr class="${e === ev ? 'picked' : ''}"><td>${esc(e.scheme.name)}</td><td class="num">${n0(y.kept)} 櫃</td><td class="num">${n0(y.full)} 櫃</td><td class="num">${money(y.fullSaving)}</td></tr>`;
+  }))}</section>`;
 }
 function loadingBlock(evs) {
   return `<section class="block"><h2>裝載檢驗</h2><div class="scroll"><table class="snug"><thead>
@@ -251,12 +264,13 @@ page.documents = () => {
 
 // ------------------------------------------------------------------ data
 page.erp = () => {
-  const p = S.project, approved = p.schemes.filter((s) => s.status === 'approved');
+  const p = S.project, approved = p.schemes.filter((s) => s.status === 'approved'), mixed = E.itemConflicts(approved);
   return `${head('匯入匯出')}<div class="two"><section class="block"><h2>匯入</h2><p>下載範本，填好後匯入。${S.team ? '品項與方案會被取代，核准版本與批號保留。' : '目前的資料會被取代。'}</p>
       <div class="stack"><button class="btn" data-do="template">下載範本</button>${canEdit() ? '<label class="btn primary">選擇檔案<input class="sr" type="file" accept=".xlsx" data-file="import"></label>' : '<p class="small muted">你的角色只能匯出</p>'}${S.error ? `<p class="error" role="alert">${esc(S.error)}</p>` : ''}</div></section>
     <section class="block"><h2>匯出</h2><div class="stack"><button class="btn" data-do="csv"${approved.length ? '' : ' disabled'}>ERP 寫回檔（${n0(approved.length)} 個已核准方案）</button><button class="btn" data-do="all"${p.skus.length ? '' : ' disabled'}>全部資料</button>
+      ${mixed.length ? `<p class="notice">${esc(mixed.join('、'))} 在不同方案的規格不同。ERP 一個料號只有一種規格，請先分成不同料號或版本。</p>` : ''}
       ${p.schemes.length ? `<label class="field">客戶資料表<select data-set="customer" data-key="customer">${opts(schemeOptions(p.schemes), S.customer)}</select></label><button class="btn" data-do="customerSheet">下載資料表</button>` : ''}</div></section></div>
-  <section class="block"><h2>交換欄位</h2>${table(['ERP 資料', '欄位', '用途', '方向'], [['料號主檔', '料號、品名、產品尺寸、重量', '試排外箱', '匯入'], ['包材主檔', '包材料號、材質、單重、供應商、單價', '計算重量、材質與包材費', '匯入'], ['包裝 BOM', '品號、包材料號、用量、版本、生效日', '寫回核准版本', '匯出'], ['出貨單', '批號、料號、出貨日、數量', '對應包裝版本', '匯入']].map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`))}</section>`;
+  <section class="block"><h2>交換欄位</h2>${table(['ERP 資料', '欄位', '用途', '方向'], [['料號主檔', '料號、品名、產品尺寸、重量', '試排外箱', '匯入'], ['包材主檔', '包材料號、材質、單重、供應商、單價', '計算重量、材質與包材費', '匯入'], ['包裝 BOM', '品號、包材料號與外箱、用量、版次、生效日', '寫回核准版本', '匯出'], ['出貨單', '批號、料號、出貨日、數量', '對應包裝版本', '匯入']].map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`))}</section>`;
 };
 
 page.settings = () => {

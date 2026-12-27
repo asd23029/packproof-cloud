@@ -62,7 +62,7 @@ const amount = (v) => Math.max(0, Math.min(200, Math.round(+v) || 0));
 const figure = (value, unit) => `<p class="count"><b>${value}</b> ${unit}</p>`;
 const pick = (name, label, list, value) => `<fieldset class="pick-box"><legend>${label}</legend>${list.map(([v, t, small = '', off = false]) => `<label><input type="radio" name="${name}" data-set="${name}" value="${esc(v)}"${String(v) === String(value) ? ' checked' : ''}${off ? ' disabled' : ''}><span>${t}</span>${small ? `<small>${small}</small>` : ''}</label>`).join('')}</fieldset>`;
 const enterDemo = (primary) => (lastWork() ? `<button class="btn${primary ? ' primary' : ''}" data-do="begin" data-id="kept">繼續上次</button>` : `<button class="btn${primary ? ' primary' : ''}" data-do="begin" data-id="demo">立即體驗</button>`);
-const askOrder = ({ order, mine, all, best, total }) => `<div><h1><span>選對紙箱，</span><span>少付海運費</span></h1><p class="lead">填入要出口的貨，PackFit 會挑出最省運費的紙箱，並備妥歐盟要求的包裝資料。</p></div>
+const askOrder = ({ order, mine, all, best, total }) => `<div><h1><span>選對紙箱，</span><span>少付海運費</span></h1><p class="lead">填入要出口的貨，PackFit 會挑出最省錢的紙箱，並備妥歐盟要求的包裝資料。</p></div>
   <div class="controls">${pick('startOrder', '這次要出哪一筆？', [...ORDERS.map((o, i) => [i, o.name]), ...(G.mine ? [['mine', '我的貨']] : [])], G.order)}
     ${mine ? `<div class="mine"><p><i style="background:${dots.mine}"></i>${size(mine.size)} 公分</p><label class="field">一箱幾件<input type="number" min="1" max="200" step="1" inputmode="numeric" data-set="mineQty" data-key="mineQty" value="${mine.qty}"></label></div>`
     : `<div class="amounts">${order.lines.map(([c, q]) => `<label class="field"><span><i style="background:${dots[c]}"></i>${esc(E.skuOf(demo, c).name)}</span><input type="number" min="0" max="200" step="1" inputmode="numeric" data-line="${esc(c)}" value="${q}"></label>`).join('')}</div>`}
@@ -531,7 +531,7 @@ const change = {
         let p; try { p = E.migrate(JSON.parse(new TextDecoder().decode(bytes))); } catch { throw new ImportProblem('請選擇 PackFit 備份檔（.json）'); }
         openLocal(p); commit(`載入備份檔 ${file.name}`);
       } else {
-        const parts = readWorkbook(bytes), r = applyImport(S.project, parts, { keep: !!S.team, mayApprove: canApprove(), by: S.team ? cloud.user().email : '試用者' });
+        const parts = readWorkbook(bytes, S.project.materials), r = applyImport(S.project, parts, { keep: !!S.team, mayApprove: canApprove(), by: S.team ? cloud.user().email : '試用者' });
         if (!await ask({ title: '匯入資料？', ok: '匯入', body: `<p>檔案含 ${n0(parts.skus.length)} 個品項、${n0(parts.schemes.length)} 個方案、${n0(parts.batches.length)} 筆批號，將取代目前的 ${n0(S.project.skus.length)} 個品項與 ${n0(S.project.schemes.length)} 個方案。</p>${r.approved ? `<p>${n0(r.approved)} 個方案會建立核准版本。</p>` : ''}${r.waiting ? `<p>${n0(r.waiting)} 個方案須重新核准。</p>` : ''}` })) { el.value = ''; return; }
         const company = S.team ? S.project.company : '匯入的資料';
         openProject({ ...r.project, company }); commit(`匯入 ${file.name}，${parts.skus.length} 個品項、${parts.schemes.length} 個方案`);

@@ -50,9 +50,9 @@ export function scenario() {
     freight: { container: 90000, m3: 65 },
     fees: { subscription: 96000, setup: 80000 },
     skus: [
-      { sku: 'DF-12', name: '12 吋桌上型風扇', size: d(27, 17, 36), weight: 2100, annual: 20000, channel: '經銷商', food: false, upright: true, topClear: true },
-      { sku: 'PS-220', name: '電源供應器', size: d(21, 8.5, 4.6), weight: 1100, annual: 30000, channel: '經銷商與電商', food: false, upright: false, topClear: false },
-      { sku: 'SP-02', name: '智慧插座', size: d(6.8, 3.8, 3.5), weight: 83, annual: 50000, channel: '電商', food: false, upright: false, topClear: false },
+      { sku: 'DF-12', name: '12 吋桌上型風扇', size: d(27, 17, 36), weight: 2100, annual: 20000, channel: '經銷商', food: false, upright: true, topClear: true, lot: 1712 },
+      { sku: 'PS-220', name: '電源供應器', size: d(21, 8.5, 4.6), weight: 1100, annual: 30000, channel: '經銷商與電商', food: false, upright: false, topClear: false, lot: 0 },
+      { sku: 'SP-02', name: '智慧插座', size: d(6.8, 3.8, 3.5), weight: 83, annual: 50000, channel: '電商', food: false, upright: false, topClear: false, lot: 0 },
     ],
     materials: [
       { code: 'PAPER', name: '紙板', family: 'paper', recyclable: true, epr: 0.6 },
@@ -84,11 +84,11 @@ export function scenario() {
         c('PK-PE-01', 'PE 袋', 'PE', 15, 2, '乙塑膠'), c('PK-SP-DF12', '紙隔板', 'PAPER', 30, 3),
         c('PK-TP-01', '膠帶與標籤', 'TAPE', 5, 2)], { carton: 'CT-DF12C', units: 4 }),
       scheme('PS-220-S0', 'PS-220', '現行方案', d(22, 10, 8), [
-        c('PK-BX-PS220', '彩盒（紙）', 'PAPER', 85, 4), c('PK-PE-01', 'PE 袋', 'PE', 6, 1, '乙塑膠'),
-        c('PK-SP-PS220', '紙隔板', 'PAPER', 12, 1), c('PK-TP-01', '膠帶與標籤', 'TAPE', 2, 1)], inUse),
+        c('PK-BX-PS220', '彩盒（紙）', 'PAPER', 85, 4), c('PK-PE-02', '小 PE 袋', 'PE', 6, 1, '乙塑膠'),
+        c('PK-SP-PS220', '紙隔板', 'PAPER', 12, 1), c('PK-TP-02', '小標籤', 'TAPE', 2, 1)], inUse),
       scheme('SP-02-S0', 'SP-02', '現行方案', d(9, 7, 6), [
         c('PK-BX-SP02', '彩盒（紙）', 'PAPER', 45, 2.5), c('PK-BL-SP02', '吸塑內托', 'PP', 12, 1.5, '乙塑膠'),
-        c('PK-TP-01', '膠帶與標籤', 'TAPE', 2, 1)], inUse),
+        c('PK-TP-02', '小標籤', 'TAPE', 2, 1)], inUse),
     ],
     docs: {}, approvals: [], batches: [], log: [],
   };

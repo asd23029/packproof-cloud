@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluate, find, isoDate, lastApproval, versionAt } from '../web/js/engine.js';
+import { evaluate, find, isoDate, lastApproval, versionAt, itemConflicts } from '../web/js/engine.js';
 import { scenario, linerCase } from '../web/js/data.js';
 import { readXlsx, writeXlsx } from '../web/js/xlsx.js';
 import { applyImport, exportWorkbook, readWorkbook, customerSheet, documentIndex, writeBackCsv, ImportProblem } from '../web/js/erp.js';
@@ -45,6 +45,8 @@ test('write-back holds approved schemes only', () => {
   const p = scenario(), csv = writeBackCsv(p);
   assert.ok(csv.startsWith('\ufeff方案代碼,'));
   assert.ok(csv.includes('DF-12-S0') && !csv.includes('DF-12-S3'));
+  const rows = csv.trim().split('\r\n').map((r) => r.split(',')), at = (c) => rows[0].indexOf(c), box = rows.find((r) => r[at('包材料號')] === 'CT-STD');
+  assert.deepEqual([box[at('包裝層級')], box[at('用量')], box[at('單件重g')], box[at('核准版次')], box[at('外箱長cm')], box[at('外箱高cm')]], ['運輸包裝', '0.25', '1890', 'V1', '66', '50'], 'the ERP needs the carton to build the BOM');
   p.schemes[0].components[0].supplier = '=1+1';
   assert.ok(writeBackCsv(p).includes("'=1+1"));
 });
@@ -53,6 +55,23 @@ test('customer sheet lists the carton share', () => {
   const p = scenario(), rows = readXlsx(customerSheet(p, find(p.schemes, 'id', 'DF-12-S3')))['包材明細'];
   assert.deepEqual(rows.at(-1).slice(2, 8), ['運輸包裝', 'CT-DF12C', '方案 C 外箱', '瓦楞紙板', 330, '是']);
   assert.ok(readXlsx(customerSheet(p, find(p.schemes, 'id', 'SP-02-S0')))['摘要']);
+});
+
+test('one item code has one specification', () => {
+  const p = scenario();
+  assert.deepEqual(itemConflicts(p.schemes), []);
+  find(p.schemes, 'id', 'PS-220-S0').components[1].item = 'PK-PE-01';
+  assert.deepEqual(itemConflicts(p.schemes), ['PK-PE-01']);
+  find(p.schemes, 'id', 'PS-220-S0').components[1].version = 'v2';
+  assert.deepEqual(itemConflicts(p.schemes), []);
+});
+
+test('a file taken from an ERP may leave out the materials', () => {
+  const p = scenario(), book = readXlsx(exportWorkbook(p));
+  delete book['材質'];
+  const bytes = writeXlsx(Object.entries(book).map(([name, rows]) => ({ name, rows })));
+  assert.throws(() => readWorkbook(bytes), ImportProblem);
+  assert.deepEqual(readWorkbook(bytes, p.materials).materials, p.materials);
 });
 
 test('company imports keep approved versions and batches', () => {
