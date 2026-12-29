@@ -16,7 +16,7 @@ const files = {};
 const fetched = (name) => (files[name] ??= fetch(name).then((r) => { if (!r.ok) throw new Error(name); return name.endsWith('.json') ? r.json() : r.blob(); }).catch((e) => { delete files[name]; throw e; }));
 
 /** Ask for a photo and return { l, w, h, error } in cm, or null when closed. */
-export function shoot({ title = '拍照量尺寸', use = '使用這個尺寸' } = {}) {
+export function shoot({ title = '拍照量測尺寸', use = '使用這個尺寸' } = {}) {
   return new Promise((resolve) => {
     const d = document.createElement('dialog'), touch = matchMedia('(pointer:coarse)').matches;
     d.className = 'shoot'; d.setAttribute('aria-label', title);
@@ -76,7 +76,7 @@ export function shoot({ title = '拍照量尺寸', use = '使用這個尺寸' } 
       canvas.classList.toggle('mark', n > 0);
       const again = `<button type="button" class="btn" data-cam="again">${touch ? '重拍' : '換照片'}</button>`, undo = `<button type="button" class="btn" data-cam="undo"${points().length ? '' : ' disabled'}>復原</button>`;
       const text = [
-        () => `<div><h1>拍照量尺寸</h1><p class="count">A4 紙平放在貨品前，從斜上方拍</p></div><div class="controls"><p class="muted" role="status">${loading ? '讀取照片中' : '紙的四個角、貨品的底角與頂角都要入鏡。適用方形的盒子，照片不會上傳。'}</p>${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
+        () => `<div><h1>拍照量測尺寸</h1><p class="count">A4 紙平放在貨品前，從斜上方拍</p></div><div class="controls"><p class="muted" role="status">${loading ? '讀取照片中' : '紙的四個角、貨品的底角與頂角都要入鏡。適用方形的盒子，照片不會上傳。'}</p>${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
           <div class="go">${touch ? '<button type="button" class="btn primary" data-cam="take">拍照</button><button type="button" class="btn" data-cam="pick">選照片</button>' : '<button type="button" class="btn primary" data-cam="pick">選照片</button><button type="button" class="btn" data-cam="sample">用範例</button>'}</div>${touch ? '<button type="button" class="btn quiet" data-cam="sample">用範例試試看</button>' : ''}</div>`,
         () => `<div><h1>點 A4 紙的四個角</h1><p class="count"><b>${paper.length}</b> / 4</p></div><div class="controls"><p class="muted">按住可放大，放開就標記。</p><div class="go even">${undo}${again}</div></div>`,
         () => `<div class="with-hint"><div><h1>${NAMES[NEXT()]}</h1><p class="count"><b>${Object.keys(box).length}</b> / 4</p></div>${hint(NEXT())}</div><div class="controls"><p class="muted">按住可放大，放開就標記。</p><div class="go even">${undo}${again}</div></div>`,

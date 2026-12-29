@@ -65,13 +65,13 @@ test('table 12: three mixed orders', () => {
 test('table 14: PPWR pre-assessment', () => {
   const p = scenario();
   const rows = {
-    'DF-12-S0': ['基準 400 公克', '沿用既有報告', '待備妥', '彩盒覆膜、EPS 緩衝須附證明'], 'DF-12-S1': ['不變', '外箱待重測', '外箱改版後更新', '彩盒覆膜、EPS 緩衝須附證明'],
-    'DF-12-S2': ['每台多 10 公克', '待打樣測試', '換料後更新', '塑膠件各未滿總重 5%，免適用'],
-    'DF-12-S3': ['每台少 60 公克', '待打樣測試', '改版後更新', '塑膠件各未滿總重 5%，免適用'],
+    'DF-12-S0': ['基準 400 公克', '沿用既有報告', '待備妥', '彩盒覆膜、EPS 緩衝須附來源證明'], 'DF-12-S1': ['不變', '待更換外箱後重測', '待外箱定案後更新', '彩盒覆膜、EPS 緩衝須附來源證明'],
+    'DF-12-S2': ['每台增加 10 公克包材', '待打樣後進行測試', '待換料定案後更新', '各塑膠件重量占比均低於 5%，免適用'],
+    'DF-12-S3': ['每台減少 60 公克包材', '待打樣後進行測試', '待包裝設計定案後更新', '各塑膠件重量占比均低於 5%，免適用'],
   };
   for (const [id, want] of Object.entries(rows)) {
     const e = ev(p, id);
-    assert.deepEqual(['包裝減量', '落摔測試', '技術文件與聲明', '再生料來源'].map((t) => detail(e, t)), want, id);
+    assert.deepEqual(['包裝減量', '落摔測試', '技術文件與符合性聲明', '再生塑膠含量要求'].map((t) => detail(e, t)), want, id);
     assert.equal(e.blocked, false);
   }
 });
@@ -133,7 +133,7 @@ test('tables 23 and 25: phased first year and the years after, under three freig
 test('table 11: every carton of order A passes or says why not', () => {
   const p = scenario(), of = (...q) => E.cartonCandidates(p, E.orderLines(p, ['DF-12', 'PS-220', 'SP-02'].map((c, i) => [c, q[i]]))), all = of(2, 6, 10);
   assert.deepEqual(all.map((c) => [E.dimLabel(c.carton.size), round(c.gross, 1), Math.round(c.cost) + Math.round(c.freight), c.why?.text ?? '可用']), [
-    ['40×30×42', 14.5, 104, '體積不夠'], ['40×40×42', 14.8, 138, '體積不夠'], ['58×38×40', 15, 170, '高度少 2 公分'],
+    ['40×30×42', 14.5, 104, '容量不足'], ['40×40×42', 14.8, 138, '容量不足'], ['58×38×40', 15, 170, '高度不足 2 公分'],
     ['60×40×42', 15.1, 195, '可用'], ['62×42×42', 15.2, 215, '可用'], ['66×46×50', 15.5, 274, '可用']]);
   assert.equal(E.explain(all), '另外 3 種更便宜的外箱都放不下。');
   assert.equal(E.explain(of(0, 0, 2)), '這是最便宜的一種外箱。');
@@ -184,7 +184,7 @@ test('edge cases', () => {
   assert.equal(ev(p, 'SP-02-S0').blocked, true);
   E.find(p.schemes, 'id', 'DF-12-S0').carton = 'CT-4030';
 const small = ev(p, 'DF-12-S0');
-  assert.deepEqual([small.units, detail(small, '空隙率'), small.blocked], [1, '52.4%，超過上限 50%', true]);
+  assert.deepEqual([small.units, detail(small, '包裝空隙率'), small.blocked], [1, '52.4%，超過法規上限 50%', true]);
 });
 
 test('figure 5: every batch is answered with the version it shipped with', () => {
@@ -218,7 +218,7 @@ test('thresholds are project data', () => {
   const p = scenario();
   p.rules = { ...p.rules, version: 'PPWR-2027.01', maxVoid: 0.3, recyclableScreen: 0.6 };
   const e = ev(p, 'DF-12-S0');
-  assert.deepEqual([detail(e, '空隙率'), detail(e, '可回收占比'), e.blocked], ['36.8%，超過上限 30%', '63.8%，內部門檻 60%', true]);
+  assert.deepEqual([detail(e, '包裝空隙率'), detail(e, '可回收材料占比'), e.blocked], ['36.8%，超過設定上限 30%', '63.8%，高於內部標準 60%', true]);
 });
 
 test('supporting documents: missing, expired and on file', () => {

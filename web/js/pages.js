@@ -10,7 +10,7 @@ export const ROLES = { admin: '管理者', manager: '主管', editor: '編輯', 
 export const GROUPS = [
   ['', [['dashboard', '總覽']]],
   ['選案', [['schemes', '方案比較'], ['bom', '包裝 BOM'], ['orders', '混裝選箱'], ['impact', '換料影響']]],
-  ['出貨', [['batches', '批號查詢'], ['documents', '合規文件']]],
+  ['出貨', [['batches', '出貨批號查詢'], ['documents', '合規文件']]],
   ['資料', [['erp', '匯入匯出'], ['settings', '參數設定'], ['history', '操作紀錄'], ['members', '成員']]],
 ];
 export const TITLES = Object.fromEntries(GROUPS.flatMap((g) => g[1]));
@@ -91,9 +91,9 @@ page.schemes = () => {
       ${canEdit() ? `<div class="actions"><div class="row"><label class="field narrow">每箱件數<input type="number" min="1" max="200" step="1" id="units" value="${ev.units || 4}"></label>
         <button class="btn" data-do="design">設計外箱</button></div>
         <div class="row"><button class="btn" data-do="editBom">編輯 BOM</button><button class="btn" data-do="duplicate">複製</button>${s.status === 'draft' && list.length > 1 && !E.lastApproval(p, s.id) ? '<button class="btn quiet" data-do="remove">刪除</button>' : ''}</div></div>` : ''}</section>`;
-  const word = { ok: '符合', todo: '待處理', fail: '不符', info: '參考' };
+  const word = { ok: '通過', todo: '待確認', fail: '不符', info: '參考' };
   const stop = E.blockers(p, ev), past = p.approvals.filter((a) => a.scheme === s.id).reverse();
-  const right = `<section class="block"><h2>PPWR 預評</h2><ul class="checks">${ev.checks.map((c) => `<li><span class="mark ${c.state}">${icon(c.state)}</span><b>${c.title}<span class="sr">，${word[c.state]}</span></b><span class="small muted">${c.article}</span><p>${esc(c.detail)}</p></li>`).join('')}</ul>
+  const right = `<section class="block"><h2>歐盟包裝法規（PPWR）初步檢核</h2><p class="muted">${esc(sku.name)}｜${ev.units ? `同款整箱，每箱 ${ev.units} 台` : '依訂單混裝'}</p><ul class="checks">${ev.checks.map((c) => `<li><span class="mark ${c.state}">${icon(c.state)}</span><b>${c.title}<span class="sr">，${word[c.state]}</span></b><span class="small muted">${c.article}</span><p>${esc(c.detail)}</p></li>`).join('')}</ul>
       <div class="actions"><label class="check"><input type="checkbox" data-set="dropTest" data-key="dropTest"${s.dropTest ? ' checked' : ''}${s.status === 'approved' || !canEdit() ? ' disabled' : ''}>已通過落摔測試</label>
       ${s.status === 'approved' ? `<p>已核准，修改後須重新核准。<a href="#/erp">匯出 ERP 寫回檔</a></p>`
     : canApprove() ? `<button class="btn primary" data-do="approve"${stop.length ? ' disabled' : ''}>核准</button>${stop.length ? `<p class="small muted">待完成：${esc(stop.join('；'))}</p>` : ''}` : '<p class="small muted">由主管或管理者核准</p>'}</div></section>`;
@@ -179,8 +179,8 @@ page.orders = () => {
   const picker = `<section class="block">${pre.length ? seg('order', [...pre.map((o) => [o.name, o.name]), ['custom', '自訂訂單']], S.orderName, '訂單') : ''}
     <div class="row spaced">${shown.map((c) => `<label class="field">${esc(E.skuOf(p, c).name)}<input type="number" min="0" max="200" step="1" data-qty="${esc(c)}" data-key="q.${esc(c)}" value="${S.lines[c]}"></label>`).join('')}
     ${rest.length ? `<label class="field">新增品項<select data-set="addLineItem" data-key="addLineItem"><option value="">選擇品項</option>${opts(rest.map((s) => [s.sku, `${s.sku}　${s.name}`]))}</select></label>` : ''}
-    ${canEdit() ? '<button class="btn" data-do="shootItem">拍照加貨</button>' : ''}
-    <label class="field wide">目前外箱<select data-set="fixed" data-key="fixed">${opts(p.cartons.map((c) => [c.code, `${c.name} ${E.dimLabel(c.size)}`]), fixed.code)}</select></label></div></section>`;
+    ${canEdit() ? '<button class="btn" data-do="shootItem">拍照新增商品</button>' : ''}
+    <label class="field wide">現行外箱規格<select data-set="fixed" data-key="fixed">${opts(p.cartons.map((c) => [c.code, `${c.name} ${E.dimLabel(c.size)}`]), fixed.code)}</select></label></div></section>`;
   if (!order.length) return `${head('混裝選箱', intro)}${picker}<div class="block empty">輸入數量，開始試排</div>`;
   const lines = E.orderLines(p, order), all = E.cartonCandidates(p, lines), best = all.find((c) => c.fits), now = E.tryCarton(p, lines, fixed);
   const total = order.reduce((t, x) => t + x[1], 0);
@@ -194,11 +194,11 @@ page.orders = () => {
   const rows = pre.map((o) => { const ls = E.orderLines(p, o.lines), b = E.cartonCandidates(p, ls).find((c) => c.fits); return b && E.tryCarton(p, ls, fixed).fits ? { o, b, v: E.voidRatio(E.litres(fixed.size), E.orderContent(ls)) } : null; }).filter(Boolean);
   const mean = (f) => rows.reduce((t, r) => t + f(r), 0) / rows.length;
   return `${head('混裝選箱', intro)}${picker}
-  <section class="block"><div class="pair">${card(now, '目前外箱', 'c0')}${best ? card(best, '建議外箱', 'c1') : `<p class="empty">${all.some((c) => c.why?.code === 'weight') ? `一箱超過 ${rules.maxGross} 公斤，至少拆成 ${E.boxesNeeded(p, lines)} 箱。` : '沒有裝得下的外箱。請拆單，或<a href="#/settings">新增外箱</a>。'}</p>`}</div>
+  <section class="block"><div class="pair">${card(now, '現行外箱', 'c0')}${best ? card(best, '建議外箱', 'c1') : `<p class="empty">${all.some((c) => c.why?.code === 'weight') ? `一箱超過 ${rules.maxGross} 公斤，至少拆成 ${E.boxesNeeded(p, lines)} 箱。` : '沒有裝得下的外箱。請拆單，或<a href="#/settings">新增外箱</a>。'}</p>`}</div>
     <div class="row spaced"><ul class="legend grow">${order.map(([c]) => `<li><i style="background:${col[c]}"></i>${esc(E.skuOf(p, c).name)}</li>`).join('')}</ul>
     <label class="field grow"><span>裝入 <output id="shown">${total}</output>／${total} 件</span><input type="range" min="0" max="${total}" value="${total}" data-load></label></div></section>
   <section class="block"><h2>候選外箱</h2><p>${best ? `${E.explain(all)}依外箱單價加海運費排序。` : '依外箱單價加海運費排序。'}</p>${table(['外箱', ['尺寸（公分）', 'num'], '結果', ['空隙率', 'num'], ['毛重', 'num'], ['外箱', 'num'], ['海運費', 'num'], ['合計', 'num'], ['棧板每層', 'num']], all.map((c) => `<tr class="${c === best ? 'picked' : ''}"><td>${esc(c.carton.name)}${c === best ? '（建議）' : ''}</td><td class="num">${size(c.carton.size)}</td><td>${c.fits ? '可用' : c.why.text}</td><td class="num">${c.fits ? pct(c.void) : ''}</td><td class="num">${c.fits || c.why.code === 'weight' ? kg(c) : ''}</td><td class="num">${n0(c.cost)} 元</td><td class="num">${n0(c.freight)} 元</td><td class="num">${n0(Math.round(c.cost) + Math.round(c.freight))} 元</td><td class="num">${c.pallet} 箱</td></tr>`))}</section>
-  ${rows.length > 1 ? `<section class="block"><h2>情境訂單</h2><p>目標空隙率 ${+(rules.targetVoid * 100).toFixed(1)}% 以下</p>${table(['訂單', '內容', ['目前外箱', 'num'], ['建議外箱', 'num'], ['建議尺寸', 'num'], ['每箱海運費', 'num']],
+  ${rows.length > 1 ? `<section class="block"><h2>情境訂單</h2><p>目標空隙率 ${+(rules.targetVoid * 100).toFixed(1)}% 以下</p>${table(['訂單', '內容', ['現行外箱', 'num'], ['建議外箱', 'num'], ['建議尺寸', 'num'], ['每箱海運費', 'num']],
     [...rows.map(({ o, b, v }) => `<tr><td>${o.name}</td><td class="wrap">${o.lines.map(([c, q]) => `${esc(E.skuOf(p, c).name)} ${q}`).join('、')}</td><td class="num">${pct(v)}</td><td class="num">${pct(b.void)}</td><td class="num">${size(b.carton.size)}</td><td class="num">${n0(now.freight)} → ${n0(b.freight)} 元</td></tr>`),
       `<tr class="total"><td>平均</td><td></td><td class="num">${pct(mean((r) => r.v))}</td><td class="num">${pct(mean((r) => r.b.void))}</td><td></td><td class="num">${n0(now.freight)} → ${n0(mean((r) => r.b.freight))} 元</td></tr>`])}</section>` : ''}`;
 };
@@ -232,7 +232,7 @@ page.batches = () => {
   const p = S.project, q = S.find.trim().toLowerCase();
   const tools = `<div class="row">${!S.team ? '<button class="btn" data-do="linerCase">載入換料案例</button>' : ''}${canEdit() && p.skus.length ? '<button class="btn primary" data-do="addBatch">登錄批號</button>' : ''}</div>`;
   const rows = p.batches.map((b, i) => ({ b, i, a: E.versionAt(p, b.sku, b.date) })).filter(({ b }) => !q || `${b.no} ${b.sku} ${b.customer} ${E.skuOf(p, b.sku)?.name ?? ''}`.toLowerCase().includes(q)).sort((x, y) => y.b.date.localeCompare(x.b.date));
-  const top = head('批號查詢', '查出每一批出貨時的包裝規格。', tools);
+  const top = head('出貨批號查詢', '查出每一批出貨時的包裝規格。', tools);
   if (!p.batches.length) return `${top}<div class="block empty">還沒有批號。逐筆登錄，或<a href="#/erp">匯入 Excel</a>。</div>`;
   const hit = rows.find(({ b }) => b.no === S.batch) ?? (rows.length === 1 ? rows[0] : null);
   return `${top}<section class="block"><label class="field search">搜尋<input type="search" data-find data-key="find" value="${esc(S.find)}" placeholder="批號、料號、品名或客戶"></label>

@@ -46,7 +46,7 @@ export function scenario() {
     ({ id, sku, name, box, components, carton: '', units: 0, status: 'draft', dropTest: false, ...more });
   const inUse = { status: 'approved', dropTest: true };
   const p = {
-    company: 'A 公司（情境個案）', sample: true,
+    company: 'A 公司｜模擬案例', sample: true,
     freight: { container: 90000, m3: 65, plan: 'full' },
     fees: { subscription: 96000, setup: 80000 },
     skus: [

@@ -96,7 +96,7 @@ dialog h2{font-size:var(--f5);font-weight:300}
 .controls{display:grid;gap:20px}
 .pick-box{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .pick-box legend{font-size:var(--f1);color:var(--muted);margin-bottom:10px}
-.pick-box label{min-height:58px;padding:9px 6px}
+.pick-box label{min-height:58px;padding:9px 6px} .pick-box small{text-wrap:balance}
 .pick-box label:has(:disabled){border-color:var(--line);color:var(--off);cursor:not-allowed} .pick-box label:has(:disabled) small{color:var(--off)}
 .go{display:grid;grid-template-columns:2fr 1fr;gap:10px} .go .btn{min-height:58px;font-size:var(--f3);padding-inline:8px;white-space:nowrap}
 .ask h1 span{display:inline-block}
@@ -276,7 +276,7 @@ td .btn.quiet{min-height:26px;padding-block:0}
   main{padding-top:32px}
   .kpis{grid-template-columns:1fr 1fr;gap:24px} 
   .time{grid-template-columns:1fr} .time>li{border-top:0;border-left:1px solid var(--edge);padding:0 0 24px 22px} .time>li::before{left:-5px;top:8px}
-  .start{grid-template:auto auto minmax(224px,1fr) auto/minmax(0,1fr)}
+  .start{grid-template:auto auto minmax(214px,1fr) auto/minmax(0,1fr)}
   .bar{min-height:68px}
   .ask{display:contents}
   .ask>div:first-child{grid-row:2} .ask .controls{grid-row:4;padding-bottom:28px;position:relative}

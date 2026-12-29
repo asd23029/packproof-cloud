@@ -17,7 +17,7 @@ export const rulesOf = (p) => ({ ...RULES, ...p.rules });
 export const MILESTONES = [
   ['2026-08-12', '技術文件與符合性聲明', '第 15、39 條'],
   ['2026-08-12', '食品接觸包裝的 PFAS 限值', '第 5 條'],
-  ['2028-08-12', '統一材質標示', '第 12 條'],
+  ['2028-08-12', '統一材質標示', '第 12 條，隨細則順延'],
   ['2030-01-01', '可回收設計分級', '第 6 條'],
   ['2030-01-01', '塑膠再生料最低含量', '第 7 條'],
   ['2030-01-01', '空隙率上限 50%', '第 24 條'],
@@ -270,8 +270,8 @@ export function tryCarton(project, lines, carton) {
   const gross = goods.every((ln) => ln.weight) ? (sum(goods, (ln) => ln.weight * ln.qty) + carton.weight) / 1000 : null;
   const stuck = goods.find((ln) => !orientations(ln.box, ln.upright).some((o) => o[0] <= inner.l + EPS && o[1] <= inner.w + EPS && o[2] <= inner.h + EPS));
   let why = null, placements = null;
-  if (stuck) why = stuck.upright && stuck.box.h > inner.h ? { code: 'size', text: `高度少 ${+(stuck.box.h - inner.h).toFixed(1)} 公分` } : { code: 'size', text: '單件太大' };
-  else if (content > litres(inner) + EPS) why = { code: 'volume', text: '體積不夠' };
+  if (stuck) why = stuck.upright && stuck.box.h > inner.h ? { code: 'size', text: `高度不足 ${+(stuck.box.h - inner.h).toFixed(1)} 公分` } : { code: 'size', text: '單件太大' };
+  else if (content > litres(inner) + EPS) why = { code: 'volume', text: '容量不足' };
   else {
     placements = packCached(lines, carton.size);
     if (!placements) why = { code: 'trial', text: '排不進去' };
@@ -388,33 +388,33 @@ function runChecks(project, ev) {
   const add = (state, title, detail, article = '') => out.push({ state, title, detail, article });
 
   if (ev.void === null) {
-    add('todo', '空隙率', scheme.carton ? '彩盒放不進外箱' : '依訂單選箱', '第 24 條，2030 年起');
+    add('todo', '包裝空隙率', scheme.carton ? '彩盒放不進外箱' : '依訂單選箱', '第 24 條，最早 2030 年');
   } else {
     const ok = ev.void <= rules.maxVoid + 1e-9;
-    add(ok ? 'ok' : 'fail', '空隙率', `${pct(ev.void)}，${ok ? '' : '超過'}上限 ${cap}`, '第 24 條，2030 年起');
+    add(ok ? 'ok' : 'fail', '包裝空隙率', `${pct(ev.void)}，${ok ? '低於' : '超過'}${rules.maxVoid === RULES.maxVoid ? '法規' : '設定'}上限 ${cap}`, '第 24 條，最早 2030 年');
   }
-  add(ev.pass ? 'ok' : 'todo', '可回收占比', `${pct(ev.share)}，${ev.pass ? '' : '未達'}內部門檻 ${floor}`);
+  add(ev.pass ? 'ok' : 'todo', '可回收材料占比', `${pct(ev.share)}，${ev.pass ? '高於' : '低於'}內部標準 ${floor}`);
   const watch = [['eps', 'EPS'], ['composite', '覆膜']].filter(([f]) => sales.families[f])
     .map(([f, name]) => `${name} ${g(sales.families[f])}`);
-  add(watch.length ? 'todo' : 'ok', 'EPS 與覆膜', watch.length ? watch.join('、') : '無');
+  add(watch.length ? 'todo' : 'ok', 'EPS 與覆膜使用情形', watch.length ? watch.join('、') : '未使用');
   const plastic = plasticParts(project, scheme), due = plastic.filter((x) => x.due), limit = `${+(rules.plasticPart * 100).toFixed(1)}%`;
-  if (due.length) add('todo', '再生料來源', `${due.map((x) => x.name).join('、')}須附證明`, '第 7 條，2030 年起');
-  else add('ok', '再生料來源', plastic.length ? `塑膠件各未滿總重 ${limit}，免適用` : '無塑膠件', '第 7 條，2030 年起');
+  if (due.length) add('todo', '再生塑膠含量要求', `${due.map((x) => x.name).join('、')}須附來源證明`, '第 7 條，最早 2030 年');
+  else add('ok', '再生塑膠含量要求', plastic.length ? `各塑膠件重量占比均低於 ${limit}，免適用` : '無塑膠件', '第 7 條，最早 2030 年');
 
   const baseWeight = rollup(project, base).sales.weight, diff = sales.weight - baseWeight;
   if (inUse) add('info', '包裝減量', `基準 ${g(baseWeight)}`, '第 10 條，2030 年起');
   else if (Math.abs(diff) < 1e-9) add('info', '包裝減量', '不變', '第 10 條，2030 年起');
-  else add(diff < 0 ? 'ok' : 'todo', '包裝減量', `每台${diff < 0 ? '少' : '多'} ${g(Math.abs(diff))}`, '第 10 條，2030 年起');
+  else add(diff < 0 ? 'ok' : 'todo', '包裝減量', `每台${diff < 0 ? '減少' : '增加'} ${g(Math.abs(diff))}包材`, '第 10 條，2030 年起');
 
   if (sku.food) {
     const has = scheme.components.some((c) => c.layer === 'sales' && /PFAS/i.test(c.report ?? ''));
     add(has ? 'ok' : 'fail', 'PFAS 限值', has ? '已附報告' : '須附檢測報告', '第 5 條，已適用');
   }
   if (scheme.dropTest) add('ok', '落摔測試', inUse ? '沿用既有報告' : '已通過');
-  else add('todo', '落摔測試', boxChanged || bomChanged || inUse ? '待打樣測試' : '外箱待重測');
-  add('todo', '材質標示', '細則尚未公布', '第 12 條，2028 年起');
-  add('todo', '技術文件與聲明', inUse ? '待備妥' : boxChanged ? '改版後更新' : bomChanged ? '換料後更新'
-    : cartonChanged ? '外箱改版後更新' : '待備妥', '第 15、39 條，已適用');
+  else add('todo', '落摔測試', boxChanged || bomChanged || inUse ? '待打樣後進行測試' : '待更換外箱後重測');
+  add('todo', '包裝材質標示', '待相關細則公布後確認', '第 12 條，最早 2029 年');
+  add('todo', '技術文件與符合性聲明', inUse ? '待備妥' : boxChanged ? '待包裝設計定案後更新' : bomChanged ? '待換料定案後更新'
+    : cartonChanged ? '待外箱定案後更新' : '待備妥', '第 15、39 條，已適用');
   return out;
 }
 
