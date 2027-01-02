@@ -1,12 +1,12 @@
 /// ERP exchange: the import template, the full export, the write-back CSV and the customer sheet.
 namespace packfit
 
-const SKU: [str; 12] = ["料號", "品名", "產品長cm", "產品寬cm", "產品高cm", "產品重g", "年出口歐盟量", "通路", "食品接觸", "須直立", "上方不壓貨", "每批出貨量"]
-const BOM: [str; 21] = [
+pub const SKU: [str; 12] = ["料號", "品名", "產品長cm", "產品寬cm", "產品高cm", "產品重g", "年出口歐盟量", "通路", "食品接觸", "須直立", "上方不壓貨", "每批出貨量"]
+pub const BOM: [str; 21] = [
     "方案代碼", "料號", "方案名稱", "彩盒長cm", "彩盒寬cm", "彩盒高cm", "外箱代碼", "每箱件數", "狀態", "包材料號", "包材名稱", "材質代碼",
     "包裝層級", "單件重g", "用量", "單價", "版本", "供應商", "檢測報告", "落摔測試", "生效日",
 ]
-const CARTON: [str; 9] = ["外箱代碼", "名稱", "長cm", "寬cm", "高cm", "重量g", "單價", "訂製", "材質代碼"]
+pub const CARTON: [str; 9] = ["外箱代碼", "名稱", "長cm", "寬cm", "高cm", "重量g", "單價", "訂製", "材質代碼"]
 const MATERIAL: [str; 5] = ["材質代碼", "名稱", "材質類別", "可回收", "EPR費率元每kg"]
 const BATCH: [str; 5] = ["批號", "料號", "出貨日", "數量", "客戶"]
 const DOCS: [str; 6] = ["方案代碼", "文件", "編號", "日期", "到期日", "連結"]

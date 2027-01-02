@@ -1,0 +1,305 @@
+/// PackFit and Odoo: reading items and BOMs, writing approved schemes back, and checking them.
+namespace odoo
+
+/// What Odoo has no field for lives in custom fields, whose names start with x_.
+const FIELDS: [(str, str, str); 14] = [
+    ("x_kind", "char", "類別"), ("x_len", "float", "長（公分）"), ("x_wid", "float", "寬（公分）"), ("x_hei", "float", "高（公分）"), ("x_gram", "float", "單重（公克）"),
+    ("x_material", "char", "材質代碼"), ("x_layer", "char", "包裝層級"), ("x_supplier", "char", "包材供應商"), ("x_annual", "integer", "年出口歐盟量"), ("x_lot", "integer", "每批出貨量"),
+    ("x_channel", "char", "通路"), ("x_upright", "boolean", "須直立"), ("x_topclear", "boolean", "上方不壓貨"), ("x_food", "boolean", "食品接觸"),
+]
+const BOM_FIELDS: [(str, str, str); 6] = [
+    ("x_scheme", "char", "方案代碼"), ("x_version", "char", "核准版次"), ("x_name", "char", "方案名稱"), ("x_box", "char", "彩盒尺寸"), ("x_effective", "char", "生效日"), ("x_droptest", "boolean", "通過落摔測試"),
+]
+
+priv fn words(r: Value, name: str) -> packfit.Cell { packfit.txt(r.at(name).text()) }
+priv fn sized(r: Value, name: str) -> packfit.Cell { packfit.num(r.at(name).num()) }
+priv fn flag(r: Value, name: str) -> packfit.Cell { packfit.yes(r.at(name).is_yes()) }
+
+/// The items, packaging and current BOMs as sheets that PackFit imports.
+pub fn pull(o: Odoo) -> Vec<packfit.Sheet> needs { http.Client } fails { Stop } {
+    let keep: Vec<str> = ["default_code", "name", "standard_price", "product_tmpl_id"]
+    for (name, _, _) in FIELDS { keep.push(name.clone()) }
+    let items = o.rows("product.product", [among("x_kind", texts(["成品", "包材", "外箱"]))], keep, "id", 0)?
+    let goods: Vec<Vec<packfit.Cell>> = [packfit.heads(packfit.SKU)]
+    let boms: Vec<Vec<packfit.Cell>> = [packfit.heads(packfit.BOM)]
+    let cartons: Vec<Vec<packfit.Cell>> = [packfit.heads(packfit.CARTON)]
+    for r in items {
+        let kind = r.at("x_kind").text()
+        if kind == "外箱" {
+            cartons.push([words(r, "default_code"), words(r, "name"), sized(r, "x_len"), sized(r, "x_wid"), sized(r, "x_hei"), sized(r, "x_gram"), sized(r, "standard_price"), packfit.yes(false), words(r, "x_material")])
+        }
+        if kind != "成品" { continue }
+        let lot = r.at("x_lot").num()
+        goods.push([
+            words(r, "default_code"), words(r, "name"), sized(r, "x_len"), sized(r, "x_wid"), sized(r, "x_hei"), sized(r, "x_gram"), sized(r, "x_annual"), words(r, "x_channel"),
+            flag(r, "x_food"), flag(r, "x_upright"), flag(r, "x_topclear"), if lot > 0.0 { packfit.num(lot) } else { .Empty },
+        ])
+        let newest = o.rows("mrp.bom", [is("product_tmpl_id", int(r.at("product_tmpl_id").link()))], ["product_qty", "x_scheme", "x_name", "x_box", "x_effective", "x_droptest"], "sequence,id", 1)?
+        for b in newest {
+            let lines: Vec<(Value, f64)> = []
+            for x in o.rows("mrp.bom.line", [is("bom_id", b.at("id"))], ["product_id", "product_qty"], "sequence,id", 0)? {
+                let id = x.at("product_id").link()
+                let .Some(item) = items.find({ i => i.at("id").int() == id }) else { fail Stop { text: "「${x.at("product_id").link_name()}」在現行 BOM 裡，但沒有設定類別（x_kind）" } }
+                lines.push((item, x.at("product_qty").num()))
+            }
+            // At most one line is the carton; everything else is packaging of the unit.
+            let carton = ""
+            for (i, _) in lines { if carton.is_empty() && i.at("x_kind").text() == "外箱" { carton = i.at("default_code").text() } }
+            let per = b.at("product_qty").num()
+            let size: Vec<packfit.Cell> = []
+            for v in b.at("x_box").text().split("x") { if packfit.number(v) is .Some(d) && !v.is_empty() { size.push(packfit.num(d)) } }
+            while size.len() < 3 { size.push(.Empty) }
+            for (i, qty) in lines {
+                if !carton.is_empty() && i.at("default_code").text() == carton { continue }
+                boms.push([
+                    words(b, "x_scheme"), words(r, "default_code"), words(b, "x_name"), size[0].clone(), size[1].clone(), size[2].clone(), packfit.txt(carton), packfit.num(if carton.is_empty() { 0.0 } else { std.f64.floor(per) }), packfit.txt("已核准"),
+                    words(i, "default_code"), words(i, "name"), words(i, "x_material"), words(i, "x_layer"), sized(i, "x_gram"), packfit.num(qty / per), sized(i, "standard_price"), packfit.txt("v1"), words(i, "x_supplier"), .Empty,
+                    flag(b, "x_droptest"), words(b, "x_effective"),
+                ])
+            }
+        }
+    }
+    [packfit.Sheet { name: "料號主檔", rows: move goods }, packfit.Sheet { name: "包裝BOM", rows: move boms }, packfit.Sheet { name: "外箱規格", rows: move cartons }]
+}
+
+/// One approved version; its rows are the lines of the file by column name.
+pub struct Plan { pub scheme: str, pub version: str, pub rows: Vec<Map<str, str>> }
+
+/// Rows of a CSV file; quotes may hold commas and line breaks.
+pub fn csv(text: str) -> Vec<Vec<str>> {
+    let rows: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let cell = ""
+    let (quoted, closing) = (false, false)
+    for c in (text.strip_prefix("\u{feff}") ?? text).chars() {
+        if quoted && !closing {
+            if c == '"' { closing = true } else { cell.push_scalar(c) }
+            continue
+        }
+        if closing {
+            closing = false
+            if c == '"' {
+                cell.push("\"")
+                continue
+            }
+            quoted = false
+        }
+        if c == '"' && cell.is_empty() { quoted = true } else if c == ',' { row.push(std.mem.replace(mut cell, "")) } else if c == '\n' {
+            row.push(std.mem.replace(mut cell, ""))
+            rows.push(std.mem.replace(mut row, []))
+        } else if c != '\r' { cell.push_scalar(c) }
+    }
+    if !cell.is_empty() || !row.is_empty() {
+        row.push(move cell)
+        rows.push(move row)
+    }
+    rows.filter({ r => r.len() > 1 || !r[0].is_empty() })
+}
+
+/// Every approved scheme of a write-back file, in the order of the file.
+pub fn plans(text: str) -> Vec<Plan> fails { Stop } {
+    let rows = csv(text)
+    if rows.is_empty() || !rows[0].any({ h => h == "方案代碼" }) || !rows[0].any({ h => h == "核准版次" }) { fail Stop { text: "這不是 PackFit 的 ERP 寫回檔" } }
+    let out: Vec<Plan> = []
+    for i in 1..rows.len() {
+        let line: Map<str, str> = Map.new()
+        for c in 0..rows[0].len() { line.insert(rows[0][c].clone(), if c < rows[i].len() { rows[i][c].clone() } else { "" }) }
+        let (scheme, version) = (word(line, "方案代碼"), word(line, "核准版次"))
+        let at: Option<u64> = .None
+        for k in 0..out.len() { if out[k].scheme == scheme && out[k].version == version { at = .Some(k) } }
+        if at is .Some(k) { out[k].rows.push(move line) } else { out.push(Plan { scheme: move scheme, version: move version, rows: [move line] }) }
+    }
+    out
+}
+priv fn word(r: Map<str, str>, name: str) -> str { r.get_cloned_str(name) ?? "" }
+priv fn figure(r: Map<str, str>, name: str) -> f64 fails { Stop } {
+    let s = word(r, name)
+    if packfit.number(s) is .Some(v) && !s.is_empty() { v } else { fail Stop { text: "寫回檔的「${name}」不是數字：「${s}」" } }
+}
+/// Rounded in decimal, as it is stored.
+priv fn rounded(v: f64, d: u64) -> f64 { std.num.parse_f64(std.text.fmt_f64_fixed(v, d)) ?? v }
+
+/// Stop before writing anything that would make the ERP's data wrong.
+priv fn ready(o: Odoo, all: Vec<Plan>) needs { http.Client } fails { Stop } {
+    let digits = o.rows("decimal.precision", [is("name", t("Stock Weight"))], ["digits"], "", 0)?
+    let d = if digits.is_empty() { 0 } else { digits[0].at("digits").int() }
+    if d < 4 { fail Stop { text: "Odoo 的重量只到小數 ${d} 位（公斤），公克級的包材會被進位。請把「小數精確度」的 Stock Weight 改為 4 位以上再寫入。" } }
+    let seen: Map<str, str> = Map.new()
+    for p in all {
+        for r in p.rows {
+            let code = word(r, "包材料號")
+            let now = "${word(r, "單件重g")}|${word(r, "單價")}|${word(r, "材質代碼")}"
+            if (seen.get_cloned_str(code) ?? now) != now { fail Stop { text: "料號 ${code} 有兩種規格，ERP 一個料號只能有一種，請先分成不同料號。" } }
+            seen.insert(move code, move now)
+        }
+    }
+}
+
+pub struct Pushed { pub boms: Vec<str>, pub items: Vec<str> }
+
+/// The Odoo product of a line, with weight and price brought up to date; created where there is none.
+priv fn product(o: Odoo, r: Map<str, str>, mut known: Map<str, i64>, mut made: Vec<str>) -> i64 needs { http.Client } fails { Stop } {
+    let code = word(r, "包材料號")
+    if known.get_cloned_str(code) is .Some(id) { return id }
+    let carton = word(r, "包裝層級") == packfit.Layer.Transport.label()
+    let gram = figure(r, "單件重g")?
+    let vals: Vec<(str, Value)> = [
+        ("standard_price", n(figure(r, "單價")?)), ("weight", n(gram / 1000.0)), ("x_gram", n(gram)), ("x_material", t(word(r, "材質代碼"))),
+        ("x_layer", t(word(r, "包裝層級"))), ("x_kind", t(if carton { "外箱" } else { "包材" })),
+    ]
+    if carton {
+        vals.push(("x_len", n(figure(r, "外箱長cm")?)))
+        vals.push(("x_wid", n(figure(r, "外箱寬cm")?)))
+        vals.push(("x_hei", n(figure(r, "外箱高cm")?)))
+    }
+    if !word(r, "供應商").is_empty() { vals.push(("x_supplier", t(word(r, "供應商")))) }
+    let hit = o.call("product.product", "search", [list([is("default_code", t(code))])], [("limit", int(1))])?.items()
+    let id: i64 = 0
+    if hit.len() > 0 {
+        id = hit[0].int()
+        o.call("product.product", "write", [list([int(id)]), rec(move vals)], [])?
+    } else {
+        for v in [("default_code", t(code)), ("name", t(word(r, "包材名稱"))), ("type", t("consu")), ("is_storable", yes(true))] { vals.push(v.clone()) }
+        id = o.call("product.product", "create", [rec(move vals)], [])?.int()
+        made.push(code.clone())
+    }
+    known.insert(move code, id)
+    id
+}
+
+/// Write every approved version that Odoo does not have yet; older BOMs stay behind the new one.
+pub fn push(o: Odoo, all: Vec<Plan>) -> Pushed needs { http.Client } fails { Stop } {
+    ready(o, all)?
+    let known: Map<str, i64> = Map.new()
+    let out = Pushed { boms: [], items: [] }
+    for p in all {
+        let (head, sku) = (p.rows[0].clone(), word(p.rows[0], "料號"))
+        let code = "${word(head, "方案名稱")} ${p.version}"
+        let found = o.rows("product.product", [is("default_code", t(sku))], ["product_tmpl_id"], "", 1)?
+        if found.is_empty() { fail Stop { text: "Odoo 沒有料號 ${sku}" } }
+        let tmpl = found[0].at("product_tmpl_id").link()
+        if o.call("mrp.bom", "search_count", [list([is("product_tmpl_id", int(tmpl)), is("x_scheme", t(p.scheme)), is("x_version", t(p.version))])], [])?.int() > 0 { continue }
+        // One BOM makes one carton, so that every quantity is whole.
+        let units = packfit.number(word(head, "每箱件數")) ?? 0.0
+        let per = if units >= 1.0 { std.f64.floor(units) } else { 1.0 }
+        let lines: Vec<Value> = []
+        for r in p.rows {
+            let id = product(o, r, mut known, mut out.items)?
+            lines.push(list([int(0), int(0), rec([("product_id", int(id)), ("product_qty", n(rounded(figure(r, "用量")? * per, 4)))])]))
+        }
+        for b in o.rows("mrp.bom", [is("product_tmpl_id", int(tmpl))], ["sequence"], "", 0)? {
+            o.call("mrp.bom", "write", [list([b.at("id")]), rec([("sequence", int(b.at("sequence").int() + 10))])], [])?
+        }
+        o.call("mrp.bom", "create", [rec([
+            ("product_tmpl_id", int(tmpl)), ("code", t(code)), ("type", t("normal")), ("product_qty", n(per)), ("sequence", int(0)), ("x_scheme", t(p.scheme)), ("x_version", t(p.version)), ("x_name", t(word(head, "方案名稱"))),
+            ("x_box", t("${word(head, "彩盒長cm")}x${word(head, "彩盒寬cm")}x${word(head, "彩盒高cm")}")), ("x_effective", t(word(head, "生效日"))), ("x_droptest", yes(word(head, "落摔測試") == "true")), ("bom_line_ids", list(move lines)),
+        ])], [])?
+        out.boms.push(move code)
+    }
+    out
+}
+
+/// Compare quantity, weight and cost line by line, then let one manufacturing order work out what `qty` units need.
+pub fn check(o: Odoo, all: Vec<Plan>, sku: str, qty: i64) -> Vec<(str, str)> needs { http.Client } fails { Stop } {
+    let found: Option<u64> = .None
+    for i in 0..all.len() { if word(all[i].rows[0], "料號") == sku { found = .Some(i) } }
+    let .Some(k) = found else { fail Stop { text: "寫回檔沒有料號 ${sku}" } }
+    let plan = all[k]
+    let goods = o.rows("product.product", [is("default_code", t(sku))], ["product_tmpl_id"], "", 0)?
+    if goods.is_empty() { fail Stop { text: "Odoo 沒有料號 ${sku}" } }
+    let boms = o.rows("mrp.bom", [is("product_tmpl_id", int(goods[0].at("product_tmpl_id").link()))], ["code", "product_qty"], "sequence,id", 0)?
+    if boms.is_empty() { fail Stop { text: "Odoo 的 ${sku} 還沒有 BOM，請先執行 push" } }
+    let lines = o.rows("mrp.bom.line", [is("bom_id", boms[0].at("id"))], ["product_id", "product_qty"], "", 0)?
+    let ids: Vec<Value> = []
+    for x in lines { ids.push(int(x.at("product_id").link())) }
+    let info = o.rows("product.product", [among("id", list(move ids))], ["default_code", "weight", "standard_price", "x_layer"], "", 0)?
+    let (same, sales, cost): (bool, f64, f64) = (lines.len() == plan.rows.len(), 0.0, 0.0)
+    for x in lines {
+        let id = x.at("product_id").link()
+        let .Some(i) = info.find({ p => p.at("id").int() == id }) else { fail Stop { text: "讀不到「${x.at("product_id").link_name()}」" } }
+        let each = x.at("product_qty").num() / boms[0].at("product_qty").num()
+        let (gram, price, code) = (rounded(i.at("weight").num() * 1000.0, 2), i.at("standard_price").num(), i.at("default_code").text())
+        match plan.rows.find({ r => word(r, "包材料號") == code }) {
+            .Some(r) => if figure(r, "用量")? != each || figure(r, "單件重g")? != gram || figure(r, "單價")? != price { same = false }
+            .None => same = false
+        }
+        if i.at("x_layer").text() == packfit.Layer.Sales.label() { sales += each * gram }
+        cost += each * price
+    }
+    // One order per version and quantity; a second run uses it again.
+    let origin = "PackFit ${plan.scheme} ${plan.version}"
+    let old = o.call("mrp.production", "search", [list([is("origin", t(origin)), is("product_qty", int(qty)), is("bom_id", boms[0].at("id")), list([t("state"), t("!="), t("cancel")])])], [("limit", int(1))])?.items()
+    let mo = if old.len() > 0 { old[0].int() } else { o.call("mrp.production", "create", [rec([("product_id", goods[0].at("id")), ("product_qty", int(qty)), ("bom_id", boms[0].at("id")), ("origin", t(origin))])], [])?.int() }
+    let before = o.rows("mrp.production", [is("id", int(mo))], ["state"], "", 0)?
+    if before.len() > 0 && before[0].at("state").text() == "draft" { o.call("mrp.production", "action_confirm", [list([int(mo)])], [])? }
+    let need: Vec<str> = []
+    for x in o.rows("stock.move", [is("raw_material_production_id", int(mo))], ["product_id", "product_uom_qty"], "", 0)? { need.push("${x.at("product_id").link_name()} ${packfit.plain(x.at("product_uom_qty").num())}") }
+    let m = o.rows("mrp.production", [is("id", int(mo))], ["name", "bom_id", "state"], "", 0)?
+    if m.is_empty() { fail Stop { text: "讀不到剛建立的製令" } }
+    let names: Vec<str> = []
+    for b in boms { names.push(b.at("code").text()) }
+    [
+        ("BOM 版本（由新到舊）", joined(names, "、")), ("逐項一致", if same { "是" } else { "否" }), ("品項數", "${lines.len()}"), ("每台銷售包裝（公克）", packfit.plain(rounded(sales, 2))), ("每台包材費（元）", packfit.plain(rounded(cost, 2))),
+        ("製令", m[0].at("name").text()), ("製令採用 BOM", m[0].at("bom_id").link_name()), ("製令狀態", m[0].at("state").text()), ("${qty} 台用料", joined(need, "、")),
+    ]
+}
+
+/// Company A of the scenario in an empty test company: custom fields, goods, packaging, carton and current BOMs.
+pub fn seed(o: Odoo, p: packfit.Project) -> (u64, i64) needs { http.Client } fails { Stop } {
+    for (name, kind, label) in FIELDS { custom(o, "product.template", name, kind, label)? }
+    for (name, kind, label) in BOM_FIELDS { custom(o, "mrp.bom", name, kind, label)? }
+    let ids: Map<str, i64> = Map.new()
+    for s in p.skus {
+        add(o, mut ids, s.sku, [
+            ("name", t(s.name)), ("weight", n(s.weight / 1000.0)), ("x_kind", t("成品")), ("x_len", n(s.size.l)), ("x_wid", n(s.size.w)), ("x_hei", n(s.size.h)), ("x_gram", n(s.weight)), ("x_annual", n(s.annual)),
+            ("x_lot", n(s.lot ?? 0.0)), ("x_channel", t(s.channel)), ("x_upright", yes(s.upright)), ("x_topclear", yes(s.top_clear)), ("x_food", yes(s.food)),
+        ])?
+    }
+    for c in p.cartons {
+        if c.code != "CT-STD" { continue }
+        add(o, mut ids, c.code, [
+            ("name", t(c.name)), ("weight", n(c.weight / 1000.0)), ("standard_price", n(c.cost)), ("x_kind", t("外箱")), ("x_len", n(c.size.l)), ("x_wid", n(c.size.w)), ("x_hei", n(c.size.h)), ("x_gram", n(c.weight)),
+            ("x_material", t(c.material)), ("x_layer", t(packfit.Layer.Transport.label())),
+        ])?
+    }
+    for s in p.schemes {
+        if s.status != .Approved { continue }
+        let per = if s.units > 0.0 { s.units } else { 1.0 }
+        let lines: Vec<Value> = []
+        for c in s.components {
+            let id = add(o, mut ids, c.item, [
+                ("name", t(c.name)), ("weight", n(c.weight / 1000.0)), ("standard_price", n(c.cost)), ("x_kind", t("包材")), ("x_gram", n(c.weight)), ("x_material", t(c.material)), ("x_layer", t(c.layer.label())), ("x_supplier", t(c.supplier)),
+            ])?
+            lines.push(list([int(0), int(0), rec([("product_id", int(id)), ("product_qty", n(c.qty * per))])]))
+        }
+        if s.units > 0.0 {
+            let .Some(id) = ids.get_cloned_str(s.carton) else { fail Stop { text: "外箱 ${s.carton} 不在種子資料裡" } }
+            lines.push(list([int(0), int(0), rec([("product_id", int(id)), ("product_qty", int(1))])]))
+        }
+        let own = o.rows("product.product", [is("id", int(ids.get_cloned_str(s.sku) ?? 0))], ["product_tmpl_id"], "", 0)?
+        if own.is_empty() { fail Stop { text: "沒有料號 ${s.sku}" } }
+        o.call("mrp.bom", "create", [rec([
+            ("product_tmpl_id", int(own[0].at("product_tmpl_id").link())), ("code", t("${s.name} V1")), ("x_scheme", t(s.id)), ("x_version", t("V1")), ("type", t("normal")), ("product_qty", n(per)), ("x_name", t(s.name)),
+            ("x_box", t("${packfit.plain(s.r#box.l)}x${packfit.plain(s.r#box.w)}x${packfit.plain(s.r#box.h)}")), ("x_effective", t("2026-01-05")), ("x_droptest", yes(true)), ("bom_line_ids", list(move lines)),
+        ])], [])?
+    }
+    (ids.len(), o.call("mrp.bom", "search_count", [list([])], [])?.int())
+}
+priv fn custom(o: Odoo, model: str, name: str, kind: str, label: str) needs { http.Client } fails { Stop } {
+    if o.call("ir.model.fields", "search_count", [list([is("model", t(model)), is("name", t(name))])], [])?.int() > 0 { return }
+    let owner = o.call("ir.model", "search", [list([is("model", t(model))])], [])?.nth(0)
+    let _ = o.call("ir.model.fields", "create", [rec([("model_id", move owner), ("name", t(name)), ("ttype", t(kind)), ("field_description", t(label)), ("state", t("manual"))])], [])?
+}
+priv fn add(o: Odoo, mut ids: Map<str, i64>, code: str, move vals: Vec<(str, Value)>) -> i64 needs { http.Client } fails { Stop } {
+    if ids.get_cloned_str(code) is .Some(id) { return id }
+    for v in [("default_code", t(code)), ("type", t("consu")), ("is_storable", yes(true))] { vals.push(v.clone()) }
+    let id = o.call("product.product", "create", [rec(move vals)], [])?.int()
+    ids.insert(code.clone(), id)
+    id
+}
+
+test "the write-back file is read as it was written" {
+    let all = plans(packfit.write_back_csv(packfit.scenario()))?
+    assert all.len() > 0 && all.all({ p => p.rows.len() > 0 })
+    assert csv("\u{feff}a,\"b,\"\"c\"\"\nd\"\r\n1,2") == [["a", "b,\"c\"\nd"], ["1", "2"]]
+}

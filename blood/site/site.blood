@@ -1,0 +1,152 @@
+/// The website: a handful of files with the settings of this deployment and the security policy.
+namespace site
+
+/// Every file of the site and its type. What is not listed here does not exist for a visitor.
+const FILES: [(str, str); 7] = [
+    ("index.html", "text/html; charset=utf-8"), ("css/app.css", "text/css; charset=utf-8"), ("js/host.js", "text/javascript; charset=utf-8"), ("packfit.wasm", "application/wasm"),
+    ("img/sample.jpg", "image/jpeg"), ("img/sample.json", "application/json"), ("img/odoo.webp", "image/webp"),
+]
+/// The path Render has checked since the first release.
+const HEALTH: str = "/_stcore/health"
+
+pub struct Page { pub path: str, pub type: str, pub bytes: Vec<u8>, pub gzip: Option<Vec<u8>>, pub tag: str }
+pub struct Site { pub pages: Vec<Page>, pub policy: str }
+
+/// The settings as the browser reads them. A secret key, or an address that is not one, is left out.
+pub fn settings(url: str, key: str) -> packfit.Config {
+    let c = packfit.Config { url: url.clone(), key: key.clone() }
+    packfit.read_config(std.json.encode(c)) ?? packfit.Config {}
+}
+pub fn policy(url: str) -> str {
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ${url}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+}
+
+priv fn push_u32(mut out: Vec<u8>, v: u32) { for shift in [0u32, 8, 16, 24] { out.push(((v >> shift) & 255).to_u8()) } }
+/// RFC 1952: a fixed header, the compressed bytes, their checksum and length.
+pub fn gzip(bytes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255]
+    for b in std.compress.deflate.deflate_level(bytes, 9) { out.push(b) }
+    push_u32(mut out, std.hash.crc32(bytes))
+    push_u32(mut out, bytes.len().to_u32())
+    out
+}
+pub fn page(path: str, type: str, move bytes: Vec<u8>) -> Page {
+    let squeezed = type.starts_with("text/") || type == "application/wasm" || type == "application/json"
+    let small: Option<Vec<u8>> = if squeezed && bytes.len() >= 1000 { .Some(gzip(bytes)) } else { .None }
+    let tag = "\"${std.hash.crc32(bytes)}-${bytes.len()}\""
+    Page { path: path.clone(), type: type.clone(), gzip: move small, tag: move tag, bytes: move bytes }
+}
+pub fn config_page(c: packfit.Config) -> Page { page("/config.json", "application/json", std.bytes.of_str(std.json.encode(c))) }
+
+/// Read the files once; they are served from memory.
+pub fn load(folder: str, c: packfit.Config) -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    let pages: Vec<Page> = [config_page(c)]
+    for (name, type) in FILES {
+        let bytes = std.sys.Fs.read("${folder}/${name}")?
+        pages.push(page(if name == "index.html" { "/" } else { "/${name}" }, type, move bytes))
+    }
+    Site { pages: move pages, policy: policy(c.url) }
+}
+
+/// What a visitor gets. `known` is the version the browser already has.
+pub fn Site.answer(s: Site, reading: bool, path: str, takes_gzip: bool, known: str) -> http.Response {
+    let r = s.found(reading, if path == "/index.html" { "/" } else { path }, takes_gzip, known)
+    r.with_header("Content-Security-Policy", s.policy)
+        .with_header("Strict-Transport-Security", "max-age=31536000")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        .with_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        .with_header("Cache-Control", "no-cache")                       // always revalidate, so a new release reaches everyone at once
+}
+priv fn Site.found(s: Site, reading: bool, path: str, takes_gzip: bool, known: str) -> http.Response {
+    if !reading { return http.Response.wrong_method("GET, HEAD") }
+    if path == HEALTH { return http.Response.text(200, "ok") }
+    for p in s.pages {
+        if p.path != path { continue }
+        if known == p.tag { return http.Response.empty(304).with_header("ETag", p.tag) }
+        if takes_gzip && p.gzip is .Some(small) {
+            return http.Response.bytes(200, small.clone()).with_content_type(p.type).with_header("ETag", p.tag).with_header("Vary", "Accept-Encoding").with_header("Content-Encoding", "gzip")
+        }
+        let r = http.Response.bytes(200, p.bytes.clone()).with_content_type(p.type).with_header("ETag", p.tag)
+        return if p.gzip.is_some() { r.with_header("Vary", "Accept-Encoding") } else { r }
+    }
+    http.Response.text(404, "not found")
+}
+
+/// The same pages for a static host, which cannot set headers: the policy goes into the page itself.
+pub fn write(from: str, to: str, c: packfit.Config) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Broken } {
+    for dir in ["", "/css", "/js", "/img"] { std.sys.Fs.create_dir("${to}${dir}") catch { _ => {} } }
+    for (name, _) in FILES { if name != "index.html" { let _ = std.sys.Fs.copy_file("${from}/${name}", "${to}/${name}")? } }
+    std.sys.Fs.write("${to}/config.json", std.bytes.of_str(std.json.encode(c)))?
+    let page = std.sys.Fs.read_text("${from}/index.html")?
+    let at = "<meta charset=\"utf-8\">"
+    if !page.contains(at) { fail Broken { text: "index.html: charset tag not found" } }
+    let rules = policy(c.url).replace("; frame-ancestors 'none'", "")     // only valid as a header
+    let more = "${at}\n<meta http-equiv=\"Content-Security-Policy\" content=\"${rules}\">\n<meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">"
+    std.sys.Fs.write("${to}/index.html", std.bytes.of_str(page.replace(at, more)))?
+}
+pub struct Broken { pub text: str }
+
+layer App.Site(site: Site): http.App {
+    /// Every path is answered by `Site.answer`, known or not.
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(mut req: http.Request) -> http.Response {
+        let path = std.text.from_utf8_lossy(req.path())
+        let reading = req.method() == .Get || req.method() == .Head
+        site.answer(reading, path, (req.header("Accept-Encoding") ?? "").contains("gzip"), req.header("If-None-Match") ?? "")
+    }
+}
+
+pub fn main() -> u8 fails { http.RouteConflict, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let (job, from, to) = (std.sys.Env.arg(0) ?? "", std.sys.Env.arg(1) ?? "web", std.sys.Env.arg(2) ?? "dist")
+        let (url, key) = (std.sys.Env.var("SUPABASE_URL") ?? "", std.sys.Env.var("SUPABASE_ANON_KEY") ?? "")
+        let c = settings(url, key)
+        if c.key.is_empty() && !key.is_empty() {
+            std.sys.Stdio.eprintln("SUPABASE_URL or SUPABASE_ANON_KEY cannot be used. The address looks like https://project.supabase.co, the key is the publishable one, never a secret key.")
+            if job == "write" { return 1 }
+        }
+        if job == "write" {
+            write(from, to, c) catch {
+                Broken { text } => {
+                    std.sys.Stdio.eprintln(text)
+                    return 1
+                }
+                e => {
+                    std.sys.Stdio.eprintln("could not write ${to}")
+                    return 1
+                }
+            }
+            std.sys.Stdio.write_out("${to} ready, company accounts ${if c.key.is_empty() { "off" } else { "on" }}\n")?
+            return 0
+        }
+        if job != "serve" {
+            std.sys.Stdio.eprintln("site serve FOLDER | site write FOLDER TO")
+            return 2
+        }
+        let pages = load(from, c)?
+        let port = (packfit.number(std.sys.Env.var("PORT") ?? "") ?? 8080.0).to_u64().to_u16()
+        let listener = http.listen_on(http.ANY_ADDR, port)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer signals.close() ?? ()
+        std.sys.Stdio.write_out("PackFit on port ${port}\n")?
+        provide { App.Site(pages) } { http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })? }
+        0
+    }
+}
+
+test "settings never carry a secret key" {
+    assert settings("https://a.supabase.co", "sb_publishable_x").key == "sb_publishable_x"
+    assert settings("https://a.supabase.co", "sb_secret_x").key.is_empty()
+    assert settings("javascript:alert(1)", "x").url.is_empty()
+    assert settings("https://a.supabase.co; script-src *", "x").url.is_empty()
+}
+test "a page, its compressed form and what does not exist" {
+    let text = std.text.repeat("packfit ", 400)
+    let site = Site { pages: [page("/a.css", "text/css", std.bytes.of_str(text))], policy: policy("") }
+    assert site.answer(true, "/a.css", false, "").header("Content-Encoding").is_none()
+    assert site.answer(true, "/a.css", true, "").header("Content-Encoding") == .Some("gzip")
+    assert site.answer(true, "/../a.css", false, "").header("ETag").is_none()
+    assert site.answer(true, "/b", false, "").header("X-Content-Type-Options") == .Some("nosniff")
+}

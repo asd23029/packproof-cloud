@@ -1,0 +1,10 @@
+Package {
+    name: "odoo"
+    entry: "odoo.main"
+    deps: [
+        Dep { name: "packfit", caps: [] }
+        Dep { name: "xml", source: .Blood, caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
+    ]
+}

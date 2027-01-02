@@ -1,0 +1,11 @@
+/// Serves the finished pages in web/, or writes them out for a static host.
+///   site serve web          Settings: PORT, SUPABASE_URL, SUPABASE_ANON_KEY
+///   site write web dist
+Package {
+    name: "site"
+    entry: "site.main"
+    deps: [
+        Dep { name: "packfit", caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

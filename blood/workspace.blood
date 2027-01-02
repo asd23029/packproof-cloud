@@ -1,2 +1,9 @@
 /// PackFit in Blood. `packfit` holds every rule and page, the other members wrap it.
-Workspace { members: ["packfit", "web", "bridge"] }
+Workspace {
+    members: ["packfit", "web", "site", "odoo", "bridge"]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
