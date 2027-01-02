@@ -28,6 +28,34 @@ if [ -z "${BLOOD:-}" ]; then
   fi
 fi
 
+# Hosts such as Render's static sites have no clang. The one inside the Zig package is enough for WebAssembly.
+zig_clang() {
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) URL=9d/ef/494f128ea7ec3345850bbd75d2cb7b987006fb5601c37543e8fa83e5e3d4/ziglang-0.14.1-py3-none-manylinux_2_12_x86_64.manylinux2010_x86_64.musllinux_1_1_x86_64.whl
+      SHA=6eb9d4d759b292c83810dbee2e9e8e3fbfbf01d864e6e9811bae711fd74e1c2f ;;
+    *) echo "Install clang 16 or newer and lld." >&2; exit 1 ;;
+  esac
+  DIR="${XDG_CACHE_HOME:-$HOME/.cache}/packfit/zig-0.14.1"
+  if [ ! -x "$DIR/clang" ]; then
+    NEW=$(mktemp -d)
+    curl -fsSL --retry 3 -o "$NEW/zig.whl" "https://files.pythonhosted.org/packages/$URL"
+    echo "$SHA  $NEW/zig.whl" | sha256sum -c - >&2
+    python3 -I -m zipfile -e "$NEW/zig.whl" "$NEW"
+    rm "$NEW/zig.whl"
+    chmod +x "$NEW/ziglang/zig"
+    for tool in clang wasm-ld; do
+      printf '#!/bin/sh\nexec "%s/ziglang/zig" %s "$@"\n' "$DIR" "$tool" > "$NEW/$tool"
+      chmod +x "$NEW/$tool"
+    done
+    mkdir -p "$(dirname "$DIR")" && rm -rf "$DIR" && mv "$NEW" "$DIR"
+  fi
+  export BLOOD_CC="$DIR/clang" BLOOD_WASM_LD="$DIR/wasm-ld"
+}
+if [ -z "${BLOOD_CC:-}" ]; then
+  MAJOR=$(clang --version 2>/dev/null | sed -n 's/.*clang version \([0-9]*\).*/\1/p')
+  if [ "${MAJOR:-0}" -lt 16 ] || ! command -v wasm-ld >/dev/null; then zig_clang; fi
+fi
+
 cd blood
 mkdir -p target
 # The binaries have to run on other machines than the one that builds them.
