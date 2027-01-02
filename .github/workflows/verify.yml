@@ -58,3 +58,18 @@ jobs:
         run: |
           python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q openpyxl==3.1.5
           /tmp/venv/bin/python test/odoo.py
+
+  static:
+    name: Static site, on a host without clang like Render's
+    runs-on: ubuntu-latest
+    container: node:22-bookworm
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Run the build command of the static site
+        run: |
+          if command -v clang; then echo 'this host has clang' >&2; exit 1; fi
+          npm ci && npm test && node deploy/static.mjs
+          test -s dist/packfit.wasm
