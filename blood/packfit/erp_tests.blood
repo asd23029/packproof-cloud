@@ -1,0 +1,142 @@
+/// The Excel files and the write-back file: what goes out comes back, and a mistake is named by its place.
+namespace packfit
+
+priv fn brought(bytes: [u8], p: Project, keep: bool, may: bool) -> Imported fails { ImportProblem, NotAProject } {
+    apply_import(p, read_workbook(bytes, .None)?, keep, may, "boss", test_now())?
+}
+priv fn sheet_at(book: Vec<Sheet>, name: str) -> u64 { book.find_index { s => s.name == name } ?? 99 }
+priv fn column_at(s: Sheet, name: str) -> u64 { s.rows[0].find_index { c => c.shown() == name } ?? 99 }
+priv fn cell(s: Sheet, r: u64, name: str) -> str {
+    let c = column_at(s, name)
+    if c < s.rows[r].len() { s.rows[r][c].shown() } else { "" }
+}
+/// The workbook of a project with one cell changed.
+priv fn changed(p: Project, sheet: str, r: u64, column: str, value: Cell) -> Vec<u8> fails { NotAWorkbook } {
+    let book = read_xlsx(export_workbook(p))?
+    let i = sheet_at(book, sheet)
+    let c = column_at(book[i], column)
+    while book[i].rows[r].len() <= c { book[i].rows[r].push(.Empty) }
+    book[i].rows[r][c] = value.clone()
+    write_xlsx(book)
+}
+priv fn complaint(bytes: [u8]) -> str {
+    try {
+        let _ = read_workbook(bytes, .None)?
+        ""
+    } catch { ImportProblem { text } => text.clone() }
+}
+
+test "workbook round trip keeps every result" {
+    let p = scenario()
+    let back = brought(export_workbook(p), p, false, true)?.project
+    assert back.skus == p.skus && back.cartons == p.cartons && back.materials == p.materials && back.schemes == p.schemes && back.batches == p.batches
+    assert back.approvals.map { a => "${a.data.scheme} ${a.data.version} ${a.data.effective}" } == p.approvals.map { a => "${a.data.scheme} ${a.data.version} ${a.data.effective}" }
+    assert ((back.docs.get_cloned("DF-12-S0") ?? Map.new()).get_cloned("drop") ?? Doc { link: .None }).no == "DT-2025-118"
+    for s in p.schemes { assert eval_of(back, s.id).total == eval_of(p, s.id).total }
+}
+
+test "special characters survive" {
+    let rows: Vec<Vec<Cell>> = [[txt("欄位"), txt("n")], [txt("A&B <甲> \"乙\""), num(1.5)], [yes(true)], [txt("  前後空白  "), num(0.0)]]
+    let back = read_xlsx(write_xlsx([Sheet { name: "測&試", rows: rows.clone() }]))?
+    assert back.len() == 1 && back[0].name == "測&試" && back[0].rows == rows
+}
+
+test "import explains what to fix" {
+    let p = scenario()
+    assert complaint([1, 2, 3]).contains(".xlsx 範本")
+    assert complaint(changed(p, "包裝BOM", 1, "單件重g", txt("很重"))?) == "工作表「包裝BOM」第 2 列的「單件重g」不是數字：很重。"
+    assert complaint(changed(p, "包裝BOM", 3, "材質代碼", txt("XXX"))?) == "工作表「包裝BOM」第 4 列的「材質代碼」不在材質表：XXX。"
+    assert complaint(changed(p, "外箱規格", 1, "長cm", num(0.0))?) == "工作表「外箱規格」第 2 列的「長cm」必須大於 0。"
+    assert complaint(changed(p, "出貨批號", 1, "出貨日", txt("2026-02-30"))?) == "工作表「出貨批號」第 2 列的「出貨日」不是日期：2026-02-30。"
+    assert complaint(changed(p, "佐證文件", 1, "文件", txt("其他"))?).starts_with("工作表「佐證文件」第 2 列的「文件」須為落摔測試")
+    assert complaint(changed(p, "料號主檔", 2, "料號", txt("DF-12"))?) == "工作表「料號主檔」的代碼 DF-12 重複。"
+}
+
+test "write-back holds approved schemes only" {
+    let p = scenario()
+    let text = write_back_csv(p)
+    assert text.starts_with("\u{feff}方案代碼,") && text.contains("DF-12-S0") && !text.contains("DF-12-S3")
+    let lines: Vec<str> = []
+    for l in text.lines() { lines.push(l.clone()) }
+    // The ERP needs the carton to build the BOM.
+    let box_line = lines.find { l => l.contains(",CT-STD,固定外箱") || l.contains(",運輸包裝,") } ?? ""
+    assert box_line.contains(",運輸包裝,1890,0.25,") && box_line.ends_with(",V1,66,46,50")
+    p.schemes[0].components[0].supplier = "=1+1"
+    assert write_back_csv(p).contains("'=1+1")
+}
+
+test "customer sheet lists the carton share" {
+    let p = scenario()
+    let book = read_xlsx(customer_sheet(p, p.schemes[3], []))?
+    let rows = book[sheet_at(book, "包材明細")].rows
+    let last = rows[rows.len() - 1]
+    assert [last[2].shown(), last[3].shown(), last[4].shown(), last[5].shown(), last[6].shown(), last[7].shown()] == ["運輸包裝", "CT-DF12C", "方案 C 外箱", "瓦楞紙板", "330", "是"]
+    let plug = read_xlsx(customer_sheet(p, p.schemes[p.scheme_at("SP-02-S0") ?? 99], []))?
+    assert sheet_at(plug, "摘要") < 99
+}
+
+test "one item code has one specification" {
+    let p = scenario()
+    assert item_conflicts(p.schemes).is_empty()
+    let i = p.scheme_at("PS-220-S0") ?? 99
+    p.schemes[i].components[1].item = "PK-PE-01"
+    assert item_conflicts(p.schemes) == ["PK-PE-01"]
+    p.schemes[i].components[1].version = "v2"
+    assert item_conflicts(p.schemes).is_empty()
+}
+
+test "a file taken from an ERP may leave out the materials" {
+    let p = scenario()
+    let bytes = write_xlsx(read_xlsx(export_workbook(p))?.filter { s => s.name != "材質" })
+    assert !complaint(bytes).is_empty()
+    assert read_workbook(bytes, .Some(p.materials.clone()))?.materials == p.materials
+}
+
+test "company imports keep approved versions and batches" {
+    let p = liner_case()
+    let same = brought(export_workbook(p), p, true, true)?                // an unchanged file approves nothing
+    assert same.approved == 0 && same.waiting == 0 && same.project.approvals.len() == p.approvals.len()
+    let book = read_xlsx(export_workbook(p))?
+    let bom = book[sheet_at(book, "包裝BOM")]
+    let r: u64 = 0                                                       // the approved liner gets heavier in the file
+    for i in 1..bom.rows.len() { if cell(bom, i, "方案代碼") == "DF-12-S3" && cell(bom, i, "包材料號") == "PK-IN-DF12" { r = i } }
+    let bytes = changed(p, "包裝BOM", r, "單件重g", num(99.0))?
+    let held = brought(bytes, p, true, false)?
+    assert held.approved == 0 && held.waiting == 1 && held.project.schemes[held.project.scheme_at("DF-12-S3") ?? 99].status == .NeedsReview
+    let done = brought(bytes, p, true, true)?
+    let newest = done.project.approvals[done.project.last_approval("DF-12-S3") ?? 99].data
+    assert done.approved == 1 && newest.version == 3.0 && newest.effective == TODAY     // no back-dating
+    assert done.project.approvals[version_at(done.project, "DF-12", "2026-10-20") ?? 99].data.version == 1.0
+    assert done.project.batches.len() == 5
+}
+
+test "Excel dates arrive as serial numbers" {
+    let p = scenario()
+    assert read_workbook(changed(p, "出貨批號", 1, "出貨日", num(46380.0))?, .None)?.batches[0].date == "2026-12-24"
+    assert read_workbook(changed(p, "出貨批號", 2, "出貨日", txt("2026/1/5"))?, .None)?.batches[1].date == "2026-01-05"
+}
+
+test "three hundred items import and fit the limit of the database" {
+    let p = scenario()
+    let (base, sku) = (p.schemes[0..4].to_vec(), p.skus[0].clone())
+    p.skus = []
+    p.schemes = []
+    p.approvals = []
+    p.batches = []
+    p.docs = Map.new()
+    for i in 0..300u64 {
+        p.skus.push(Sku { sku: "K${i}", ..sku.clone() })
+        for j in 0..4u64 { p.schemes.push(Scheme { sku: "K${i}", id: "K${i}-S${j}", ..base[j].clone() }) }
+    }
+    let q = brought(export_workbook(p), p, false, true)?.project
+    for s in q.schemes { assert evaluate(q, s).total > 0.0 }
+    assert q.approvals.len() == 300 && std.json.encode(q).len() < 6000000
+}
+
+test "document index shows gaps" {
+    let p = liner_case()
+    let book = read_xlsx(document_index(p, p.schemes[3], TODAY))?
+    let rows = book[sheet_at(book, "佐證文件")].rows
+    assert rows.any { r => r[2].shown() == "材質證明" && r[5].shown() == "MC-乙-1103" && r[9].shown() == "已備妥" }
+    assert rows.any { r => r[2].shown() == "歐盟符合性聲明" && r[9].shown() == "缺件" }
+}

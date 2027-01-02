@@ -21,16 +21,16 @@ priv fn run(job: str, path: str, sku: str, qty: str) -> str needs { http.Client,
             std.sys.Fs.write(path, packfit.write_xlsx(sheets)) catch { _ => { fail Stop { text: "無法寫入 ${path}" } } }
             let parts: Vec<str> = []
             for s in sheets { parts.push("${s.name} ${s.rows.len() - 1}") }
-            "已讀出 ${joined(parts, "、")}"
+            "已讀出 ${packfit.joined(parts, "、")}"
         }
         "push" => {
             let p = push(o, all)?
-            "新增 BOM：${if p.boms.is_empty() { "無" } else { joined(p.boms, "、") }}；新增料號：${if p.items.is_empty() { "無" } else { joined(p.items, "、") }}"
+            "新增 BOM：${if p.boms.is_empty() { "無" } else { packfit.joined(p.boms, "、") }}；新增料號：${if p.items.is_empty() { "無" } else { packfit.joined(p.items, "、") }}"
         }
         "check" => {
             let parts: Vec<str> = []
             for (k, v) in check(o, all, sku, count)? { parts.push("${k}：${v}") }
-            joined(parts, "\n")
+            packfit.joined(parts, "\n")
         }
         _ => {
             let (items, boms) = seed(o, start)?

@@ -7,7 +7,9 @@
 | `packfit` | 靜態站 | 正式網址。不休眠，由 `deploy/static.mjs` 產生 `dist/` |
 | `packfit-cloud` | Docker 網頁服務 | 備用。免費方案閒置 15 分鐘會休眠，喚醒時可能出現 502 |
 
-靜態站的建置指令是 `npm ci && npm test && node deploy/static.mjs`，發布目錄是 `dist`。
+靜態站的建置指令是 `npm ci && npm test && node deploy/static.mjs`，發布目錄是 `dist`。建置時會下載固定版本的 Blood 編譯器，產生 `packfit.wasm`，不需要 clang。Docker 映像會另外跑完計算與交換的測試，並編譯網站伺服器。
+
+Blood 版合併前，先在 Render 用這個分支開一個測試用的靜態站，確認建置成功再合併到 `packfit`。
 
 ## 開啟公司帳號
 

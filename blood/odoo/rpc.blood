@@ -22,14 +22,6 @@ pub fn n(v: f64) -> Value {
     if v == std.f64.floor(v) && std.f64.abs(v) < 2147483648.0 { Value.Int { v: v.to_i64() } } else { Value.Num { v } }
 }
 pub fn list(move items: Vec<Value>) -> Value { Value.List { items: move items } }
-pub fn joined(parts: [str], between: str) -> str {
-    let out = ""
-    for i in 0..parts.len() {
-        if i > 0 { out.push(between) }
-        out.push(parts[i])
-    }
-    out
-}
 pub fn texts(names: [str]) -> Value {
     let out: Vec<Value> = []
     for s in names { out.push(t(s)) }

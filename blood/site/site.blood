@@ -73,20 +73,6 @@ priv fn Site.found(s: Site, reading: bool, path: str, takes_gzip: bool, known: s
     http.Response.text(404, "not found")
 }
 
-/// The same pages for a static host, which cannot set headers: the policy goes into the page itself.
-pub fn write(from: str, to: str, c: packfit.Config) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Broken } {
-    for dir in ["", "/css", "/js", "/img"] { std.sys.Fs.create_dir("${to}${dir}") catch { _ => {} } }
-    for (name, _) in FILES { if name != "index.html" { let _ = std.sys.Fs.copy_file("${from}/${name}", "${to}/${name}")? } }
-    std.sys.Fs.write("${to}/config.json", std.bytes.of_str(std.json.encode(c)))?
-    let page = std.sys.Fs.read_text("${from}/index.html")?
-    let at = "<meta charset=\"utf-8\">"
-    if !page.contains(at) { fail Broken { text: "index.html: charset tag not found" } }
-    let rules = policy(c.url).replace("; frame-ancestors 'none'", "")     // only valid as a header
-    let more = "${at}\n<meta http-equiv=\"Content-Security-Policy\" content=\"${rules}\">\n<meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">"
-    std.sys.Fs.write("${to}/index.html", std.bytes.of_str(page.replace(at, more)))?
-}
-pub struct Broken { pub text: str }
-
 layer App.Site(site: Site): http.App {
     /// Every path is answered by `Site.answer`, known or not.
     fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
@@ -99,29 +85,14 @@ layer App.Site(site: Site): http.App {
 
 pub fn main() -> u8 fails { http.RouteConflict, std.sys.IoError } {
     provide { std.sys.Host } {
-        let (job, from, to) = (std.sys.Env.arg(0) ?? "", std.sys.Env.arg(1) ?? "web", std.sys.Env.arg(2) ?? "dist")
+        let (job, from) = (std.sys.Env.arg(0) ?? "", std.sys.Env.arg(1) ?? "web")
         let (url, key) = (std.sys.Env.var("SUPABASE_URL") ?? "", std.sys.Env.var("SUPABASE_ANON_KEY") ?? "")
         let c = settings(url, key)
         if c.key.is_empty() && !key.is_empty() {
             std.sys.Stdio.eprintln("SUPABASE_URL or SUPABASE_ANON_KEY cannot be used. The address looks like https://project.supabase.co, the key is the publishable one, never a secret key.")
-            if job == "write" { return 1 }
-        }
-        if job == "write" {
-            write(from, to, c) catch {
-                Broken { text } => {
-                    std.sys.Stdio.eprintln(text)
-                    return 1
-                }
-                e => {
-                    std.sys.Stdio.eprintln("could not write ${to}")
-                    return 1
-                }
-            }
-            std.sys.Stdio.write_out("${to} ready, company accounts ${if c.key.is_empty() { "off" } else { "on" }}\n")?
-            return 0
         }
         if job != "serve" {
-            std.sys.Stdio.eprintln("site serve FOLDER | site write FOLDER TO")
+            std.sys.Stdio.eprintln("site serve FOLDER")
             return 2
         }
         let pages = load(from, c)?

@@ -239,8 +239,8 @@ pub fn check(o: Odoo, all: Vec<Plan>, sku: str, qty: i64) -> Vec<(str, str)> nee
     let names: Vec<str> = []
     for b in boms { names.push(b.at("code").text()) }
     [
-        ("BOM 版本（由新到舊）", joined(names, "、")), ("逐項一致", if same { "是" } else { "否" }), ("品項數", "${lines.len()}"), ("每台銷售包裝（公克）", packfit.plain(rounded(sales, 2))), ("每台包材費（元）", packfit.plain(rounded(cost, 2))),
-        ("製令", m[0].at("name").text()), ("製令採用 BOM", m[0].at("bom_id").link_name()), ("製令狀態", m[0].at("state").text()), ("${qty} 台用料", joined(need, "、")),
+        ("BOM 版本（由新到舊）", packfit.joined(names, "、")), ("逐項一致", if same { "是" } else { "否" }), ("品項數", "${lines.len()}"), ("每台銷售包裝（公克）", packfit.plain(rounded(sales, 2))), ("每台包材費（元）", packfit.plain(rounded(cost, 2))),
+        ("製令", m[0].at("name").text()), ("製令採用 BOM", m[0].at("bom_id").link_name()), ("製令狀態", m[0].at("state").text()), ("${qty} 台用料", packfit.joined(need, "、")),
     ]
 }
 

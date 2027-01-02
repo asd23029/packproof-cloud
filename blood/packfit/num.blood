@@ -110,3 +110,13 @@ pub fn number(s: str) -> Option<f64> {
     let v = std.num.parse_f64(t.strip_prefix("+") ?? t) catch { _ => { return .None } }
     if std.f64.is_finite(v) { .Some(v) } else { .None }
 }
+
+/// The parts in one line.
+pub fn joined(parts: [str], between: str) -> str {
+    let out = ""
+    for i in 0..parts.len() {
+        if i > 0 { out.push(between) }
+        out.push(parts[i])
+    }
+    out
+}

@@ -1,0 +1,159 @@
+/// Measuring from a photo, tried on scenes whose size is known: a box with an A4 sheet in front of it.
+namespace packfit
+
+const WIDE: u64 = 1500
+const HIGH: u64 = 2000
+
+priv fn minus(a: [f64; 3], b: [f64; 3]) -> [f64; 3] { [a[0] - b[0], a[1] - b[1], a[2] - b[2]] }
+priv fn crossed(a: [f64; 3], b: [f64; 3]) -> [f64; 3] { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
+/// Where a camera at 95 cm in front and 80 cm up sees a point, in pixels.
+priv fn seen(p: [f64; 3], tall: f64) -> Spot {
+    let eye: [f64; 3] = [12.0, -95.0, 80.0]
+    let z = unit(minus([0.0, -3.0, tall / 3.0], eye))
+    let x = unit(crossed(z, [0.0, 0.0, 1.0]))
+    let y = crossed(z, x)
+    let d = minus(p, eye)
+    Spot { x: 750.0 + 1500.0 * dot(x, d) / dot(z, d), y: 1000.0 + 1500.0 * dot(y, d) / dot(z, d) }
+}
+struct Scene { marks: Marks, lid: [Spot; 4], left: [Spot; 4], right: [Spot; 4] }
+priv fn scene(l: f64, w: f64, h: f64, sheet: f64) -> Scene {
+    let (c, s, a, b) = (std.f64.cos(0.7), std.f64.sin(0.7), std.f64.cos(sheet), std.f64.sin(sheet))
+    let at: fn([f64; 3], [f64; 3], f64, f64) -> Spot = { k, size, c, s => seen([0.0 - c * size[0] * k[0] + s * size[1] * k[1], s * size[0] * k[0] + c * size[1] * k[1], size[2] * k[2]], size[2]) }
+    let size: [f64; 3] = [l, w, h]
+    let (front, left, right, top) = (at([0.0, 0.0, 0.0], size, c, s), at([1.0, 0.0, 0.0], size, c, s), at([0.0, 1.0, 0.0], size, c, s), at([0.0, 0.0, 1.0], size, c, s))
+    let (top_left, top_right, back) = (at([1.0, 0.0, 1.0], size, c, s), at([0.0, 1.0, 1.0], size, c, s), at([1.0, 1.0, 1.0], size, c, s))
+    let paper: Vec<Spot> = []
+    for (x, y) in [(-1.0f64, -1.0f64), (1.0f64, 1.0f64), (1.0f64, -1.0f64), (-1.0f64, 1.0f64)] { paper.push(seen([a * x * 14.85 - b * y * 10.5, b * x * 14.85 + a * y * 10.5 - 21.0, 0.0], h)) }
+    Scene {
+        marks: Marks {
+            paper: move paper, vague: [false, false, false, false], r#box: [.Some(front), .Some(left), .Some(right), .Some(top), .None, .None, .None, .None],
+            firm: [false; 8], width: 1500.0, height: 2000.0, focal: 0.0, loose: 0.0,
+        }
+        lid: [top, top_left, back, top_right], left: [front, left, top_left, top], right: [front, right, top_right, top]
+    }
+}
+priv fn near(r: Option<Measured>, l: f64, w: f64, h: f64, slack: f64) -> bool {
+    let .Some(m) = r else { return false }
+    std.f64.abs(m.exact[0] - l) < slack && std.f64.abs(m.exact[1] - w) < slack && std.f64.abs(m.exact[2] - h) < slack
+}
+
+test "exact marks give the size, whichever way the sheet lies" {
+    for turn in [0.0f64, 0.4f64, 1.5707963f64, -0.8f64] {
+        let s = scene(30.0, 20.0, 40.0, turn)
+        s.marks.focal = 1500.0 * 43.27 / 2500.0
+        assert near(measure(s.marks), 30.0, 20.0, 40.0, 0.05)
+    }
+    assert near(measure(scene(45.0, 12.0, 9.0, 0.2).marks), 45.0, 12.0, 9.0, 0.25)
+}
+test "length is the longer side, and sizes are no finer than the photo allows" {
+    let s = scene(18.0, 33.0, 25.0, 0.2)
+    s.marks.loose = 6.0
+    let r = measure(s.marks)
+    assert near(r, 33.0, 18.0, 25.0, 0.4)
+    let .Some(m) = r else { assert false; return }
+    for x in [m.l, m.w, m.h] { assert x * 2.0 == std.f64.floor(x * 2.0) }
+}
+test "marks that cannot be a box are refused" {
+    let s = scene(30.0, 20.0, 40.0, 0.2)
+    s.marks.r#box = [s.marks.r#box[0], .None, .None, .None, .None, .None, .None, .None]
+    assert measure(s.marks).is_none()
+    let flat = scene(30.0, 20.0, 40.0, 0.2)
+    flat.marks.paper = [Spot { x: 10.0, y: 10.0 }, Spot { x: 20.0, y: 20.0 }, Spot { x: 30.0, y: 30.0 }, Spot { x: 40.0, y: 40.0 }]
+    assert measure(flat.marks).is_none()
+}
+
+priv fn noise(mut seed: u64) -> f64 {
+    seed = (seed * 1664525 + 1013904223) % 4294967296
+    (seed.to_f64() / 4294967296.0 - 0.5) * 8.0
+}
+/// A face in one grey. Its corners go round, in either direction.
+priv fn fill(mut px: Vec<u8>, mut seed: u64, q: [Spot], level: f64) {
+    let (x0, y0, x1, y1) = (q[0].x, q[0].y, q[0].x, q[0].y)
+    for p in q {
+        x0 = std.f64.min(x0, p.x)
+        y0 = std.f64.min(y0, p.y)
+        x1 = std.f64.max(x1, p.x)
+        y1 = std.f64.max(y1, p.y)
+    }
+    for y in std.f64.floor(y0).to_u64()..y1.to_u64() + 1 {
+        for x in std.f64.floor(x0).to_u64()..x1.to_u64() + 1 {
+            let (plus, less) = (false, false)
+            for i in 0..4u64 {
+                let (p, n) = (q[i], q[(i + 1) % 4])
+                let side = (n.x - p.x) * (y.to_f64() - p.y) - (n.y - p.y) * (x.to_f64() - p.x)
+                if side > 0.0 { plus = true }
+                if side < 0.0 { less = true }
+            }
+            if plus && less { continue }
+            let v = (level + noise(mut seed)).to_u8()
+            for k in 0..3u64 { px[4 * (y * WIDE + x) + k] = v }
+        }
+    }
+}
+/// The scene in flat greys with a little noise.
+priv fn painted(s: Scene) -> Photo {
+    let px: Vec<u8> = Vec.with_capacity(WIDE * HIGH * 4)
+    let seed: u64 = 9
+    for _ in 0..WIDE * HIGH {
+        let v = (120.0 + noise(mut seed)).to_u8()
+        px.push(v)
+        px.push(v)
+        px.push(v)
+        px.push(255)
+    }
+    let m = s.marks.paper
+    fill(mut px, mut seed, [m[0], m[2], m[1], m[3]], 235.0)
+    fill(mut px, mut seed, s.left, 190.0)
+    fill(mut px, mut seed, s.right, 70.0)
+    fill(mut px, mut seed, s.lid, 215.0)
+    Photo { width: WIDE, height: HIGH, pixels: move px }
+}
+const OFF: [(f64, f64); 4] = [(14.0, -9.0), (-11.0, 8.0), (7.0, 13.0), (-12.0, -10.0)]
+priv fn shaken(p: Spot, i: u64) -> Spot { Spot { x: p.x + OFF[i].0, y: p.y + OFF[i].1 } }
+
+test "unsteady marks are pulled onto the outline in the photo" {
+    let s = scene(30.0, 20.0, 40.0, 0.2)
+    let photo = painted(s)
+    let marks: Vec<Spot> = []
+    for i in 0..4u64 { marks.push(shaken(s.marks.paper[i], i)) }
+    let (corners, vague) = fit_sheet(photo, marks, 40.0)
+    assert !(vague.any { v => v })
+    for c in corners { assert s.marks.paper.any { p => p.to(c) < 1.5 } }
+    for i in 0..4u64 { if s.marks.r#box[i] is .Some(p) { s.marks.r#box[i] = .Some(shaken(p, i)) } }
+    s.marks.paper = corners.clone()
+    s.marks.loose = 16.0
+    let r = fit_box(photo, s.marks, 40.0)
+    assert near(r, 30.0, 20.0, 40.0, 0.4)
+    assert match r { .Some(m) => m.sure && m.match_ > 0.97, .None => false }
+}
+test "without edges in the photo the result is marked as uncertain" {
+    let s = scene(30.0, 20.0, 40.0, 0.2)
+    let px: Vec<u8> = Vec.with_capacity(WIDE * HIGH * 4)
+    for _ in 0..WIDE * HIGH * 4 { px.push(128) }
+    let blank = Photo { width: WIDE, height: HIGH, pixels: move px }
+    let (_, vague) = fit_sheet(blank, s.marks.paper, 40.0)
+    assert vague.len() == 4 && vague.all { v => v }
+    s.marks.vague = vague.clone()
+    s.marks.loose = 16.0
+    assert match fit_box(blank, s.marks, 40.0) { .Some(m) => !m.sure && m.error > 2.0, .None => false }
+}
+test "a corner placed by hand stays where it was put" {
+    let s = scene(30.0, 20.0, 40.0, 0.2)
+    let photo = painted(s)
+    if s.marks.r#box[3] is .Some(p) { s.marks.r#box[3] = .Some(Spot { x: p.x, y: p.y + 60.0 }) }
+    s.marks.firm = [true; 8]
+    s.marks.loose = 16.0
+    assert match fit_box(photo, s.marks, 30.0) { .Some(m) => m.exact[2] < 38.5, .None => false }
+}
+test "the focal length is read from the camera data of a JPEG" {
+    let head: Vec<u8> = [0xff, 0xd8, 0xff, 0xe1, 0, 52]
+    let body: [u8; 50] = [
+        0x45, 0x78, 0x69, 0x66, 0, 0, 0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0, 0x69, 0x87, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0,
+        1, 0, 0x05, 0xa4, 3, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0,
+    ]
+    for b in body { head.push(b) }
+    for b in [0xffu8, 0xda, 0, 2] { head.push(b) }
+    assert focal_length(head) == 26.0
+    assert focal_length([0xff, 0xd8, 0xff, 0xda, 0, 2, 0, 0]) == 0.0
+    assert focal_length([1, 2]) == 0.0
+}

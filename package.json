@@ -3,6 +3,12 @@
   "private": true,
   "type": "module",
   "license": "UNLICENSED",
-  "scripts": { "test": "node --test test/*.test.mjs", "start": "python3 -m http.server 8080 --directory web" },
+  "scripts": {
+    "pretest": "deploy/build.sh bridge",
+    "test": "npm run test:node",
+    "test:node": "node --test test/*.test.mjs",
+    "prestart": "deploy/build.sh web",
+    "start": "python3 -m http.server 8080 --directory web"
+  },
   "devDependencies": { "@electric-sql/pglite": "0.6.4" }
 }
