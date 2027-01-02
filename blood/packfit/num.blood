@@ -86,3 +86,27 @@ test "figures as printed" {
     assert plain(0.25) == "0.25" && plain(1712.0) == "1712"
     assert round(-0.5) == 0.0 && round(2.5) == 3.0
 }
+
+/// Text without the spaces around it, the wide ones of Chinese input included.
+pub fn trimmed(s: str) -> str {
+    let out = s.clone()
+    loop {
+        let t = out.trim()
+        for c in ["\u{3000}", "\u{a0}", "\u{feff}"] {
+            if t.starts_with(c) { t = t.strip_prefix(c) ?? "" }
+            if t.ends_with(c) { t = t.strip_suffix(c) ?? "" }
+        }
+        if t.len() == out.len() { return t }
+        out = move t
+    }
+}
+
+/// A number somebody typed; an empty field counts as 0, anything that is not a number as nothing.
+pub fn number(s: str) -> Option<f64> {
+    let t = trimmed(s)
+    if t.is_empty() { return .Some(0.0) }
+    let bytes: [u8] = t
+    for b in bytes { if !(b >= '0' && b <= '9' || b == '.' || b == '-' || b == '+' || b == 'e' || b == 'E') { return .None } }
+    let v = std.num.parse_f64(t.strip_prefix("+") ?? t) catch { _ => { return .None } }
+    if std.f64.is_finite(v) { .Some(v) } else { .None }
+}

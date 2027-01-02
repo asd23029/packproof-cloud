@@ -1,6 +1,6 @@
 // Checks the Blood program against the JavaScript it replaced, number by number: every scheme, the 1,000 random
 // orders of table 13 and all 737 small orders. The JavaScript is read from the last commit that still had it.
-//   node test/compare.mjs [bridge.wasm]
+//   node test/compare.mjs [part …]        parts: schemes, orders, files, measure, pages
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,12 +11,13 @@ import { openBridge } from './bridge.mjs';
 const LAST_JS = '8b9380a', dir = mkdtempSync(join(tmpdir(), 'packfit-js-'));
 execFileSync('tar', ['-x', '-C', dir], { input: execFileSync('git', ['archive', LAST_JS, 'web', 'package.json'], { maxBuffer: 64e6 }) });
 const js = (name) => import(join(dir, 'web/js', name));
-const E = await js('engine.js'), D = await js('data.js'), blood = await openBridge(process.argv[2]);
+const E = await js('engine.js'), D = await js('data.js'), blood = await openBridge(), wanted = process.argv.slice(2);
+const part = (name) => !wanted.length || wanted.includes(name);
 
-let checks = 0, wrong = 0;
+let checks = 0, wrong = 0, slack = 1e-9;
 /** Numbers may differ in the last binary digits, nothing else may. */
 function differ(a, b, path = '') {
-  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a)) || (a !== a && b !== b) ? '' : `${path}: ${a} ≠ ${b}`;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= slack * Math.max(1, Math.abs(a)) || (a !== a && b !== b) ? '' : `${path}: ${a} ≠ ${b}`;
   if (a && b && typeof a === 'object' && typeof b === 'object') {
     for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) { const d = differ(a[k], b[k], `${path}.${k}`); if (d) return d; }
     return '';
@@ -25,10 +26,15 @@ function differ(a, b, path = '') {
 }
 function same(name, a, b) { checks++; const d = differ(a, b); if (d) { wrong++; if (wrong < 20) console.error(`✗ ${name}${d}`); } }
 const section = (title, from) => console.log(`${title}：${checks - from} 項比對`);
+const clean = (p) => JSON.parse(JSON.stringify(p));
+let seed = 7;
+const pick = (n) => { seed = (seed * 1664525 + 1013904223) % 4294967296; return Math.floor((seed / 4294967296) * n); };
+let from = 0;
+const utf8 = new TextEncoder(), json = (x) => utf8.encode(JSON.stringify(x));
 
 // ------------------------------------------------------------------ data and evaluation
-let from = checks;
-const clean = (p) => JSON.parse(JSON.stringify(p));
+if (part('schemes')) {
+from = checks;
 same('scenario', clean(D.scenario()), blood('scenario'));
 same('liner', clean(D.linerCase()), blood('liner'));
 const old = (p) => p.schemes.map((s) => {
@@ -40,8 +46,7 @@ const old = (p) => p.schemes.map((s) => {
 });
 const evaluated = (name, p) => same(name, old(p), blood('evaluate', clean(p)));
 evaluated('scenario ', D.scenario()); evaluated('liner ', D.linerCase());
-let seed = 7;
-const pick = (n) => { seed = (seed * 1664525 + 1013904223) % 4294967296; return Math.floor((seed / 4294967296) * n); };
+seed = 7;
 for (let i = 0; i < 300; i++) {                                     // changed projects: other rates, limits, sizes, materials and food contact
   const p = D.scenario();
   p.freight.container = 50000 + pick(150000); p.freight.plan = pick(2) ? 'lot' : 'full'; p.skus[0].lot = pick(3) * pick(3000);
@@ -53,8 +58,10 @@ for (let i = 0; i < 300; i++) {                                     // changed p
   evaluated(`changed project ${i} `, p);
 }
 section('方案試算、PPWR 檢核、節省與文件', from);
+}
 
 // ------------------------------------------------------------------ packing
+if (part('orders')) {
 from = checks;
 const p = D.scenario(), CODES = ['DF-12', 'PS-220', 'SP-02'];
 const found = (order) => E.cartonCandidates(p, E.orderLines(p, CODES.map((c, i) => [c, order[i]])).filter((x) => x.qty)).map((c) => ({ code: c.carton.code, fits: c.fits, why: c.why?.text ?? '', gross: c.gross, void: c.void, total: c.total, pallet: c.pallet,
@@ -74,6 +81,87 @@ section(`1,000 筆隨機訂單（Blood ${t[0]}，JavaScript ${t[1]}）`, from);
 from = checks;
 orders(small); orders([[2, 6, 24], [1, 30, 20], [0, 60, 0], [0, 0, 200], [3, 200, 200], [0, 30, 60], [1, 10, 120]]);
 section('小訂單全部組合與大量訂單', from);
+}
+
+// ------------------------------------------------------------------ Excel and CSV
+if (part('files')) {
+from = checks;
+const X = await js('xlsx.js'), R = await js('erp.js'), { unzipSync, strFromU8 } = await import(join(dir, 'web/vendor/fflate.js'));
+const files = (bytes) => Object.fromEntries(Object.entries(unzipSync(bytes)).map(([k, v]) => [k, strFromU8(v)]));
+const realDate = Date;                                              // both programs are asked on the same day
+globalThis.Date = class extends realDate { constructor(...a) { super(...(a.length ? a : ['2026-12-29T02:03:04.005Z'])); } };
+const both = (name, bytes, q, { keep = false, may = true, materials = false } = {}) => {
+  let a;
+  try { const r = R.applyImport(q, R.readWorkbook(bytes, materials ? q.materials : null), { keep, mayApprove: may, by: 'boss' }); a = clean({ project: r.project, approved: r.approved, waiting: r.waiting }); } catch (e) { if (!(e instanceof R.ImportProblem)) throw e; a = { problem: e.message }; }
+  same(name, a, blood('import', Buffer.concat([json({ project: q, keep, may, materials }), Buffer.from('\n'), bytes])));
+};
+const edited = (q, change) => { const book = X.readXlsx(R.exportWorkbook(q)); change(book); return X.writeXlsx(Object.entries(book).map(([name, rows]) => ({ name, rows }))); };
+for (const [name, q] of [['scenario ', D.scenario()], ['liner ', D.linerCase()]]) {
+  same(`${name}export `, files(R.exportWorkbook(q)), files(blood.raw('export', json(q))));
+  same(`${name}csv `, R.writeBackCsv(q), new TextDecoder('utf-8', { ignoreBOM: true }).decode(blood.raw('csv', json(q))));
+  q.schemes.forEach((s, index) => {
+    same(`${name}customer ${s.id} `, files(R.customerSheet(q, s, [['版本', 'V1']])), files(blood.raw('customer', json({ project: q, index }))));
+    same(`${name}documents ${s.id} `, files(R.documentIndex(q, s)), files(blood.raw('index', json({ project: q, index }))));
+  });
+  for (const keep of [false, true]) for (const may of [false, true]) both(`${name}import `, R.exportWorkbook(q), q, { keep, may });
+  both(`${name}own export `, blood.raw('export', json(q)), q);
+  // one cell after the other is emptied or replaced
+  for (const [sheet, rows] of Object.entries(X.readXlsx(R.exportWorkbook(q))).slice(0, 6)) rows[0].forEach((title, c) => {
+    for (const v of ['', '很重', -1, 0, '　12 ', '2026/1/5', 46380, true, '是', '<&">', 1.5]) both(`${name}${sheet} ${title} = ${v} `, edited(q, (b) => { if (b[sheet][1]) b[sheet][1][c] = v; }), q, { keep: true });
+    both(`${name}${sheet} without ${title} `, edited(q, (b) => { b[sheet] = b[sheet].map((r) => r.filter((_, i) => i !== c)); }), q);
+  });
+  for (const sheet of ['料號主檔', '材質', '出貨批號']) for (const materials of [false, true]) both(`${name}without ${sheet} `, edited(q, (b) => { delete b[sheet]; }), q, { materials });
+  both(`${name}twice `, edited(q, (b) => { b.外箱規格.push(b.外箱規格[1]); }), q);
+}
+both('no workbook ', new Uint8Array([1, 2, 3]), D.scenario());
+globalThis.Date = realDate;
+section('Excel 與 CSV', from);
+}
+
+// ------------------------------------------------------------------ photo measuring
+if (part('measure')) {
+from = checks; seed = 5; slack = 1e-5;
+const M = await js('measure.js'), W = 1500, H = 2000, KEYS = ['front', 'left', 'right', 'top', 'topLeft', 'topRight', 'back', 'topBack'];
+const sub = (a, b) => a.map((x, i) => x - b[i]), dot = (a, b) => a.reduce((t, x, i) => t + x * b[i], 0), cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = (a) => a.map((x) => x / Math.hypot(...a));
+const camera = (eye, look, f) => { const z = unit(sub(look, eye)), x = unit(cross(z, [0, 0, 1])), y = cross(z, x); return (p) => { const d = sub(p, eye); return [W / 2 + (f * dot(x, d)) / dot(z, d), H / 2 + (f * dot(y, d)) / dot(z, d)]; }; };
+/** A box of l × w × h with an A4 sheet in front of it, as the corners a camera would see. */
+const scene = ({ l, w, h, turn, sheet, eye }) => {
+  const see = camera(eye, [0, -3, h / 3], 1500), c = Math.cos(turn), s = Math.sin(turn), p = (i, j, k) => see([-c * l * i + s * w * j, s * l * i + c * w * j, h * k]), a = Math.cos(sheet), b = Math.sin(sheet);
+  return { paper: [[-1, -1], [1, 1], [1, -1], [-1, 1]].map(([x, y]) => see([a * x * 14.85 - b * y * 10.5, -21 + b * x * 14.85 + a * y * 10.5, 0])), box: { front: p(0, 0, 0), left: p(1, 0, 0), right: p(0, 1, 0), top: p(0, 0, 1) },
+    lid: [p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)], sideL: [p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)], sideR: [p(0, 0, 0), p(0, 1, 0), p(0, 1, 1), p(0, 0, 1)] };
+};
+/** The scene in flat greys with a little noise, four bytes a pixel. */
+const paint = (s) => {
+  const px = new Uint8Array(4 * W * H).fill(255), put = (i, v) => { v = Math.round(v + (pick(9) - 4)); px[i * 4] = v; px[i * 4 + 1] = v; px[i * 4 + 2] = v; };
+  for (let i = 0; i < W * H; i++) put(i, 120);
+  for (const [poly, level] of [[s.paper, 235], [s.sideL, 190], [s.sideR, 70], [s.lid, 215]]) {
+    const m = poly.reduce((t, p) => [t[0] + p[0] / 4, t[1] + p[1] / 4], [0, 0]), q = [...poly].sort((a, b) => Math.atan2(a[1] - m[1], a[0] - m[0]) - Math.atan2(b[1] - m[1], b[0] - m[0])), xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
+    for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(H - 1, Math.max(...ys)); y++) for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(W - 1, Math.max(...xs)); x++) if (q.every((p, i) => { const n = q[(i + 1) % 4]; return (n[0] - p[0]) * (y - p[1]) - (n[1] - p[1]) * (x - p[0]) >= 0; })) put(y * W + x, level);
+  }
+  return px;
+};
+const ask = (m, pixels, reach = 0, sheet = false) => blood('measure', Buffer.concat([json({ paper: m.paper, vague: m.paper.map((p) => !!m.vague?.has(p)), box: KEYS.map((k) => m.box[k] ?? null), firm: KEYS.map((k) => !!m.firm?.has(k)), width: W, height: H, focal: m.focal ?? 0, loose: m.loose ?? 0, reach, sheet }), Buffer.from('\n'), pixels ?? Buffer.alloc(0)]));
+const told = (r) => r && { l: r.l, w: r.w, h: r.h, exact: r.exact, error: r.error, corners: KEYS.map((k) => r.corners[k]), lid: r.lid, share: r.match ?? 1, sure: r.sure ?? true };
+const any = () => ({ l: 8 + pick(40), w: 8 + pick(30), h: 5 + pick(40), turn: 0.3 + pick(90) / 100, sheet: pick(628) / 100, eye: [pick(40) - 20, -85 - pick(40), 60 + pick(50)] });
+const shake = (by) => (p) => [p[0] + pick(by) - by / 2, p[1] + pick(by) - by / 2];
+for (let i = 0; i < 300; i++) {
+  const s = scene(any()), off = shake([1, 8, 30, 300][i % 4]), m = { paper: s.paper.map(off), box: Object.fromEntries(Object.entries(s.box).map(([k, p]) => [k, off(p)])), width: W, height: H, loose: [0, 6, 16][i % 3], focal: i % 2 ? 36 : 0, firm: new Set(KEYS.filter(() => !pick(3))) };
+  m.vague = new Set(m.paper.filter(() => !pick(3)));
+  same(`marks ${i} `, told(M.measure(m)), ask(m));
+}
+for (let i = 0; i < 6; i++) {
+  const s = scene(any()), px = paint(s), grey = (x, y) => { const j = 4 * (Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))); return 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2]; }, off = shake(24), reach = 40, given = s.paper.map(off);
+  const a = M.fitSheet(grey, given, reach), m = { paper: a.corners, vague: a.vague, box: Object.fromEntries(Object.entries(s.box).map(([k, p]) => [k, off(p)])), width: W, height: H, loose: 16, firm: new Set(i % 3 === 2 ? ['top'] : []) };
+  same(`sheet ${i} `, { corners: a.corners, vague: a.corners.map((c) => a.vague.has(c)) }, ask({ paper: given, box: {} }, px, reach, true));
+  same(`photo ${i} `, told(M.fitBox({ ...m, grey, reach })), ask(m, px, reach));
+}
+const photo = new Uint8Array(readFileSync(join(dir, 'web/img/sample.jpg')));
+same('focal of the sample ', M.focalLength(photo), blood('focal', photo));
+const u16 = (v) => [v & 255, v >> 8], u32 = (v) => [...u16(v & 65535), ...u16(v >>> 16)], tiff = [0x49, 0x49, 42, 0, ...u32(8), ...u16(1), ...u16(0x8769), ...u16(4), ...u32(1), ...u32(26), ...u32(0), ...u16(1), ...u16(0xa405), ...u16(3), ...u32(1), ...u16(26), 0, 0, ...u32(0)], exif = [0x45, 0x78, 0x69, 0x66, 0, 0, ...tiff], full = [0xff, 0xd8, 0xff, 0xe1, (exif.length + 2) >> 8, (exif.length + 2) & 255, ...exif, 0xff, 0xda, 0, 2];
+for (let n = 0; n <= full.length; n++) same(`focal of ${n} bytes `, M.focalLength(new Uint8Array(full.slice(0, n))), blood('focal', new Uint8Array(full.slice(0, n))));
+slack = 1e-9;
+section('拍照量測', from);
+}
 
 console.log(wrong ? `${wrong} 項不同` : `全部相同，共 ${checks} 項`);
 process.exitCode = wrong ? 1 : 0;

@@ -55,6 +55,30 @@ struct Order { project: packfit.Project, orders: Vec<Vec<u64>>, codes: Vec<str> 
 @derive(std.Json)
 struct Packing { lines: Vec<packfit.Line>, size: packfit.Dims, tries: u64 }
 
+@derive(std.Json)
+struct OneScheme { project: packfit.Project, index: u64 }
+
+@derive(std.Json)
+struct Import { project: packfit.Project, keep: bool, may: bool, materials: bool }
+@derive(std.Json)
+struct Refused { problem: str }
+@derive(std.Json)
+struct Done { project: packfit.Project, approved: u64, waiting: u64 }
+
+@derive(std.Json)
+struct Shot { paper: Vec<Vec<f64>>, vague: Vec<bool>, r#box: Vec<Option<Vec<f64>>>, firm: Vec<bool>, width: f64, height: f64, focal: f64, loose: f64, reach: f64, sheet: bool }
+@derive(std.Json)
+struct Paper { corners: Vec<Vec<f64>>, vague: Vec<bool> }
+@derive(std.Json)
+struct Size { l: f64, w: f64, h: f64, exact: Vec<f64>, error: f64, corners: Vec<Vec<f64>>, lid: bool, share: f64, sure: bool }
+priv fn spot(p: Vec<f64>) -> packfit.Spot { packfit.Spot { x: p[0], y: p[1] } }
+priv fn measured(r: Option<packfit.Measured>) -> Option<Size> {
+    let .Some(m) = r else { return .None }
+    let corners: Vec<Vec<f64>> = []
+    for c in m.corners { corners.push([c.x, c.y]) }
+    .Some(Size { l: m.l, w: m.w, h: m.h, exact: [m.exact[0], m.exact[1], m.exact[2]], error: m.error, corners: move corners, lid: m.lid, share: m.match_, sure: m.sure })
+}
+
 priv fn boxes(ps: Vec<packfit.Placement>) -> Vec<Box> { ps.map { p => Box { l: p.l, w: p.w, h: p.h, x: p.x, y: p.y, z: p.z } } }
 
 priv fn run(mut cache: packfit.Cache, op: str, input: [u8]) -> Vec<u8> fails { std.json.Bad, packfit.NotAProject } {
@@ -85,6 +109,44 @@ priv fn run(mut cache: packfit.Cache, op: str, input: [u8]) -> Vec<u8> fails { s
         "pack" => {
             let q = std.json.decode_bytes<Packing>(input)?
             text(std.json.encode(packfit.pack_mixed(q.lines, q.size, q.tries, 99).is_some()))
+        }
+        "export" => packfit.export_workbook(std.json.decode_bytes<packfit.Project>(input)?)
+        "csv" => text(packfit.write_back_csv(std.json.decode_bytes<packfit.Project>(input)?))
+        "customer" => {
+            let o = std.json.decode_bytes<OneScheme>(input)?
+            packfit.customer_sheet(o.project, o.project.schemes[o.index], [("版本", "V1")])
+        }
+        "index" => {
+            let o = std.json.decode_bytes<OneScheme>(input)?
+            packfit.document_index(o.project, o.project.schemes[o.index], "2026-12-29")
+        }
+        "import" => {                                                    // the options end with a line break, the file follows
+            let cut: u64 = 0
+            while input[cut] != '\n' { cut += 1 }
+            let o = std.json.decode_bytes<Import>(input[0..cut])?
+            let parts = packfit.read_workbook(input[cut + 1..input.len()], if o.materials { .Some(o.project.materials.clone()) } else { .None }) catch {
+                packfit.ImportProblem { text: why } => { return text(std.json.encode(Refused { problem: why })) }
+            }
+            let r = packfit.apply_import(o.project, parts, o.keep, o.may, "boss", now())?
+            text(std.json.encode(Done { project: r.project.clone(), approved: r.approved, waiting: r.waiting }))
+        }
+        "focal" => text(packfit.plain(packfit.focal_length(input)))
+        "measure" => {                                                   // the marks end with a line break, the pixels follow
+            let cut: u64 = 0
+            while input[cut] != '\n' { cut += 1 }
+            let q = std.json.decode_bytes<Shot>(input[0..cut])?
+            let marks = packfit.Marks { paper: q.paper.map { p => spot(p) }, vague: q.vague.clone(), r#box: [.None; 8], firm: [false; 8], width: q.width, height: q.height, focal: q.focal, loose: q.loose }
+            for i in 0..8u64 {
+                if q.r#box[i] is .Some(p) { marks.r#box[i] = .Some(spot(p)) }
+                marks.firm[i] = q.firm[i]
+            }
+            if q.reach == 0.0 { return text(std.json.encode(measured(packfit.measure(marks)))) }
+            let photo = packfit.Photo { width: q.width.to_u64(), height: q.height.to_u64(), pixels: input[cut + 1..input.len()].to_vec() }
+            if q.sheet {
+                let (corners, vague) = packfit.fit_sheet(photo, marks.paper, q.reach)
+                return text(std.json.encode(Paper { corners: corners.map { c => [c.x, c.y] }, vague: move vague }))
+            }
+            text(std.json.encode(measured(packfit.fit_box(photo, marks, q.reach))))
         }
         _ => text("{\"failed\":\"op\"}")
     }
