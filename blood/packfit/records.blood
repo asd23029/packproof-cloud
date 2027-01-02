@@ -1,0 +1,253 @@
+/// Changes, approvals, shipped batches and supporting documents.
+namespace packfit
+
+/// The day and the moment something happens, given by the caller.
+@derive(Eq)
+pub struct Now {
+    /// Local date, 2026-12-24.
+    pub today: str
+    /// Moment in UTC, 2026-12-24T01:30:00.000Z.
+    pub at: str
+}
+
+// ------------------------------------------------------------------ change impact
+
+/// What changes on a packaging material; the fields left empty stay as they are.
+@derive(Eq)
+pub struct Change {
+    pub supplier: Option<str>
+    pub material: Option<str>
+    pub weight: Option<f64>
+    pub cost: Option<f64>
+}
+pub fn Change.none() -> Change { Change { supplier: .None, material: .None, weight: .None, cost: .None } }
+pub fn Change.is_none(c: Change) -> bool { c == Change.none() }
+
+/// v1 becomes v2; a version without a number counts as the first.
+priv fn bump(v: str) -> str {
+    let digits = ""
+    let bytes: [u8] = v
+    for b in bytes { if b >= '0' && b <= '9' { digits.push_byte(b) } }
+    let n = std.num.parse_u64(digits) ?? 1
+    "v${(if n == 0 { 1 } else { n }) + 1}"
+}
+
+/// Apply a change to every BOM line with `item`; approved schemes go back to review. Returns scheme ids.
+pub fn apply_change(mut p: Project, item: str, change: Change) -> Vec<str> {
+    let touched: Vec<str> = []
+    for i in 0..p.schemes.len() {
+        let hit = false
+        for c in mut p.schemes[i].components {
+            if c.item != item { continue }
+            hit = true
+            // A certificate belongs to the supplier and material it was issued for.
+            if change.supplier.is_some() || change.material.is_some() { c.report = "" }
+            if change.supplier is .Some(v) { c.supplier = v.clone() }
+            if change.material is .Some(v) { c.material = v.clone() }
+            if change.weight is .Some(v) { c.weight = v }
+            if change.cost is .Some(v) { c.cost = v }
+            c.version = bump(c.version)
+        }
+        if !hit { continue }
+        touched.push(p.schemes[i].id.clone())
+        if change.weight.is_some() || change.material.is_some() { retest(mut p, i) }
+        if p.schemes[i].status == .Approved { p.schemes[i].status = .NeedsReview }
+    }
+    touched
+}
+
+/// Every scheme that uses `item`, before and after the change. The project itself stays as it is.
+pub fn preview_change(p: Project, item: str, change: Change) -> Vec<(Ev, Ev)> {
+    let after = p.clone()
+    let out: Vec<(Ev, Ev)> = []
+    for id in apply_change(mut after, item, change) {
+        if p.scheme_at(id) is .Some(i) { out.push((evaluate(p, p.schemes[i]), evaluate(after, after.schemes[i]))) }
+    }
+    out
+}
+
+/// The drop test no longer covers this scheme: it and its report have to be renewed.
+pub fn retest(mut p: Project, i: u64) {
+    p.schemes[i].drop_test = false
+    let id = p.schemes[i].id.clone()
+    if p.docs.get_cloned(id) is .Some(held) {
+        let _ = held.shift_remove("drop")
+        p.docs.insert(move id, move held)
+    }
+}
+
+// ------------------------------------------------------------------ approvals and shipped batches
+
+pub fn Project.last_approval(p: Project, scheme: str) -> Option<u64> {
+    let hit: Option<u64> = .None
+    for i in 0..p.approvals.len() { if p.approvals[i].data.scheme == scheme { hit = .Some(i) } }
+    hit
+}
+/// The newest approval of an item, whichever scheme it was for.
+pub fn Project.last_of_sku(p: Project, sku: str) -> Option<u64> {
+    let hit: Option<u64> = .None
+    for i in 0..p.approvals.len() { if p.approvals[i].data.sku == sku { hit = .Some(i) } }
+    hit
+}
+pub fn Project.approval_count(p: Project, scheme: str) -> u64 {
+    let n: u64 = 0
+    for a in p.approvals { if a.data.scheme == scheme { n += 1 } }
+    n
+}
+
+/// Reasons that keep a scheme from being approved; empty when it can be.
+pub fn blockers(ev: Ev) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in ev.checks { if c.state == .Fail { out.push("${c.title}：${c.detail}") } }
+    if !ev.scheme.drop_test { out.push("尚未通過落摔測試") }
+    if !ev.scheme.carton.is_empty() && ev.units == 0.0 { out.push("彩盒放不進外箱") }
+    if ev.scheme.components.is_empty() || ev.weight == 0.0 { out.push("BOM 沒有重量") }
+    out
+}
+
+/// Item codes used with more than one weight, material or price in the same version: an ERP keeps one of each per code.
+pub fn item_conflicts(schemes: Vec<Scheme>) -> Vec<str> {
+    let seen: Map<str, str> = Map.new()
+    let out: Vec<str> = []
+    for s in schemes {
+        for c in s.components {
+            let key = "${c.item}\n${c.version}"
+            let spec = "${plain(c.weight)}|${c.material}|${plain(c.cost)}"
+            if seen.get_cloned(key) is .Some(was) && was != spec && !out.contains(c.item) { out.push(c.item.clone()) }
+            seen.insert(move key, move spec)
+        }
+    }
+    out
+}
+
+/// Earliest date a new approval of this item may take effect: only the first may lie in the past.
+pub fn earliest(p: Project, sku: str, now: Now) -> str {
+    if p.last_of_sku(sku).is_some() { now.today.clone() } else { "2000-01-01" }
+}
+
+/// Freeze the scheme as its next version. Earlier versions stay in `approvals` untouched. Returns the new version.
+pub fn approve(mut p: Project, id: str, effective: str, note: str, by: str, now: Now) -> f64 {
+    let .Some(at) = p.scheme_at(id) else { return 0.0 }
+    let sku = p.schemes[at].sku.clone()
+    for i in 0..p.schemes.len() {
+        if i != at && p.schemes[i].sku == sku && p.schemes[i].status != .Draft { p.schemes[i].status = .Draft }
+    }
+    p.schemes[at].status = .Approved
+    let ev = evaluate(p, p.schemes[at])
+    let used: Vec<str> = ev.scheme.components.map { c => c.material.clone() }
+    if ev.carton is .Some(c) { used.push(c.material.clone()) }
+    let version = (p.approval_count(id) + 1).to_f64()
+    let result = Outcome {
+        weight: to_fixed(ev.weight, 2), share: to_fixed(ev.share, 4), void: ev.void.map { move v => to_fixed(v, 4) }, units: ev.units,
+        per_container: ev.per_container, packaging: to_fixed(ev.packaging, 2), freight: to_fixed(ev.freight, 2), total: to_fixed(ev.total, 2),
+    }
+    let data = ApprovalData {
+        sku: move sku, scheme: id.clone(), version, effective: effective.clone(), note: note.clone(), by: by.clone(), at: now.at.clone(),
+        snapshot: Snapshot {
+            scheme: ev.scheme.clone(), sku: ev.sku.clone(), carton: ev.carton.clone(), materials: p.materials.filter { m => used.contains(m.code) },
+            docs: p.docs.get_cloned(id) ?? Map.new(), rules: p.rules.clone(), result,
+        },
+    }
+    p.approvals.push(Approval.of(move data))
+    version
+}
+
+/// The approved version of an item in force on a date (latest effective date, then latest approval).
+pub fn version_at(p: Project, sku: str, date: str) -> Option<u64> {
+    let hit: Option<u64> = .None
+    for i in 0..p.approvals.len() {
+        let a = p.approvals[i].data
+        if a.sku != sku || a.effective.cmp(date) is .Greater { continue }
+        let newer = match hit { .None => true, .Some(h) => !(a.effective.cmp(p.approvals[h].data.effective) is .Less) }
+        if newer { hit = .Some(i) }
+    }
+    hit
+}
+
+/// A project that holds only one approved snapshot, so old versions are shown with their own data.
+pub fn snapshot_project(p: Project, a: Approval) -> Project {
+    let s = a.data.snapshot
+    let docs: Map<str, Map<str, Doc>> = Map.new()
+    docs.insert(a.data.scheme.clone(), s.docs.clone())
+    let cartons: Vec<Carton> = []
+    if s.carton is .Some(c) { cartons.push(c.clone()) }
+    Project {
+        company: p.company.clone(), sample: p.sample, freight: p.freight.clone(), fees: p.fees, skus: [s.sku.clone()], materials: s.materials.clone(),
+        cartons: move cartons, schemes: [s.scheme.clone()], docs: move docs, approvals: [a.clone()], batches: [], log: [], rules: s.rules.clone(),
+    }
+}
+
+// ------------------------------------------------------------------ supporting documents
+
+@derive(Copy, Eq)
+pub enum Held { Ok, Missing, Expired }
+
+/// A document a scheme needs, with what is on file.
+pub struct Need {
+    pub key: str
+    pub title: str
+    pub scope: str
+    pub article: str
+    pub no: str
+    pub date: str
+    pub expires: str
+    pub link: str
+    pub state: Held
+}
+
+priv fn need(key: str, title: str, scope: str, article: str, move held: Option<Doc>, move no: Option<str>, today: str) -> Need {
+    let d = held ?? Doc { link: .None }
+    let no = no ?? d.no.clone()
+    let state: Held = if no.is_empty() { .Missing } else if !d.expires.is_empty() && d.expires.cmp(today) is .Less { .Expired } else { .Ok }
+    Need {
+        key: key.clone(), title: title.clone(), scope: scope.clone(), article: article.clone(), no: move no, date: d.date.clone(),
+        expires: d.expires.clone(), link: d.link ?? "", state,
+    }
+}
+
+/// Documents a scheme needs, each with what is on file and whether it is missing or out of date.
+pub fn documents(p: Project, s: Scheme, today: str) -> Vec<Need> {
+    let held: Map<str, Doc> = p.docs.get_cloned(s.id) ?? Map.new()
+    let out: Vec<Need> = []
+    for c in s.components {
+        let key = "item:${c.item}"
+        out.push(need(key, "材質證明", "${c.item} ${c.name} ${c.version}", "", held.get_cloned(key), .Some(c.report.clone()), today))
+    }
+    let add: Vec<(str, str, str)> = [("drop", "落摔測試報告", "")]
+    if (plastic_parts(p, s).any { x => x.due }) { add.push(("recycled", "塑膠再生料來源證明", "第 7 條")) }
+    if p.sku(s.sku) is .Some(k) && k.food { add.push(("pfas", "PFAS 檢測報告", "第 5 條")) }
+    add.push(("technical", "技術文件", "第 15 條"))
+    add.push(("declaration", "歐盟符合性聲明", "第 39 條"))
+    for (key, title, article) in add { out.push(need(key, title, s.name, article, held.get_cloned(key), .None, today)) }
+    out
+}
+
+// ------------------------------------------------------------------ project files
+
+/// The file is not a PackFit project.
+pub struct NotAProject {}
+
+/// Check a project just read and fill in what older or hand-made files lack.
+pub fn migrate(move p: Project, now: Now) -> Project fails { NotAProject } {
+    for s in p.schemes {
+        if p.sku(s.sku).is_none() { fail NotAProject {} }
+        if !s.carton.is_empty() && p.carton(s.carton).is_none() { fail NotAProject {} }
+        for c in s.components { if p.material(c.material).is_none() { fail NotAProject {} } }
+    }
+    for c in p.cartons { if p.material(c.material).is_none() { fail NotAProject {} } }
+    // Schemes marked approved without a record get one, so every approved scheme has a version.
+    let missing: Vec<str> = []
+    for s in p.schemes {
+        if s.status != .Approved { continue }
+        let same = match p.last_approval(s.id) { .Some(i) => p.approvals[i].data.snapshot.scheme == s, .None => false }
+        if !same { missing.push(s.id.clone()) }
+    }
+    for id in missing { let _ = approve(mut p, id, now.today, "載入時建立", "", now) }
+    move p
+}
+
+/// Read a project file. An empty list of anything but the log is fine, a missing one is not.
+pub fn read_project(text: str, now: Now) -> Project fails { NotAProject } {
+    let p = std.json.decode<Project>(text) catch { std.json.Bad { .. } => { fail NotAProject {} } }
+    migrate(move p, now)?
+}

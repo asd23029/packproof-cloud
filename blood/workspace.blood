@@ -1,0 +1,2 @@
+/// PackFit in Blood. `packfit` holds every rule and page, the other members wrap it.
+Workspace { members: ["packfit", "bridge"] }

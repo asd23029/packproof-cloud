@@ -1,0 +1,314 @@
+/// Locks the figures printed in the submission. If one of these fails, the site and the paper disagree.
+namespace packfit
+
+pub fn eval_of(p: Project, id: str) -> Ev { evaluate(p, p.schemes[p.scheme_at(id) ?? 99]) }
+priv fn base_ev(p: Project) -> Ev { eval_of(p, "DF-12-S0") }
+pub fn r(x: f64, d: u64) -> str { n(x, d) }
+priv fn n(x: f64, d: u64) -> str { std.text.fmt_f64_fixed(x + 1e-9, d) }
+priv fn row(xs: Vec<f64>, d: u64) -> str { std.text.join(xs.map { x => n(x, d) }, " ") }
+priv fn detail(e: Ev, title: str) -> str {
+    for c in e.checks { if c.title == title { return c.detail.clone() } }
+    "沒有這一項"
+}
+pub const TODAY: str = "2026-12-29"
+pub fn test_now() -> Now { Now { today: TODAY, at: "2026-12-29T02:03:04.005Z" } }
+
+test "table 8: specification and unit cost of the four schemes" {
+    let p = scenario()
+    let want: [(str, str); 4] = [
+        ("DF-12-S0", "400 63.8 false 36.8 1712 50.0 52.6 102.6"), ("DF-12-S1", "400 63.8 false 12.2 2376 50.0 37.9 87.9"),
+        ("DF-12-S2", "410 98.8 true 36.8 1712 61.0 52.6 113.6"), ("DF-12-S3", "340 98.5 true 13.1 2948 42.0 30.5 72.5"),
+    ]
+    for (id, w) in want {
+        let e = eval_of(p, id)
+        assert "${plain(e.weight)} ${n(e.share * 100.0, 1)} ${e.pass} ${n((e.void ?? 9.0) * 100.0, 1)} ${plain(e.per_container)} ${row([e.packaging, e.freight, e.total], 1)}" == w
+        assert e.units == 4.0
+    }
+    let all = p.schemes_for("DF-12").map { s => evaluate(p, s) }
+    assert best_scheme(all) == .Some(3)
+}
+
+test "producer fees in the Netherlands, 2026 rates" {
+    let p = scenario()
+    assert row([eval_of(p, "DF-12-S0").epr / 35.4, eval_of(p, "DF-12-S1").epr / 35.4, eval_of(p, "DF-12-S2").epr / 35.4, eval_of(p, "DF-12-S3").epr / 35.4], 2) == "0.21 0.21 0.04 0.04"
+}
+
+test "table 9: three sources of the saving" {
+    let p = scenario()
+    let s = savings(p, base_ev(p), eval_of(p, "DF-12-S3"))
+    assert row([s.carton, s.r#box, s.price, s.total], 2) == "14.69 7.35 8.00 30.04"
+    assert row([s.carton * 20000.0, s.r#box * 20000.0, s.price * 20000.0, s.total * 20000.0], 0) == "293826 146992 160000 600818"
+    let a = savings(p, base_ev(p), eval_of(p, "DF-12-S1"))
+    assert row([a.carton, a.r#box, a.price], 2) == "14.69 0.00 0.00"
+}
+
+test "table 10: stacking and pallet layers" {
+    let p = scenario()
+    for (id, w) in [("DF-12-S0", "1800 100.0 8"), ("DF-12-S1", "2304 89.1 8"), ("DF-12-S2", "1800 111.0 8"), ("DF-12-S3", "3024 71.8 16")] {
+        let .Some(x) = loading(p, eval_of(p, id)) else { assert false; return }
+        assert "${plain(x.stacked)} ${n(x.total, 1)} ${plain(x.pallet)}" == w
+    }
+}
+
+test "table 12: three mixed orders" {
+    let p = scenario()
+    let cache = Cache {}
+    let want: [str; 3] = ["60×40×42 58.9 38.2 140 4", "40×40×42 68.6 29.1 93 6", "60×40×42 61.7 42.4 140 4"]
+    let (before, after, money) = (0.0f64, 0.0f64, 0.0f64)
+    let i: u64 = 0
+    for o in sample_orders() {
+        let all = carton_candidates(p, mut cache, order_lines(p, o.lines))
+        let best = all[first_fit(all) ?? 99]
+        let fixed = all[all.find_index { c => c.carton.code == FIXED_CARTON } ?? 99]
+        assert fixed.fits() && n(fixed.freight, 0) == "210" && fixed.pallet == 2.0
+        assert "${dim_label(best.carton.size)} ${n(fixed.void * 100.0, 1)} ${n(best.void * 100.0, 1)} ${n(best.freight, 0)} ${plain(best.pallet)}" == want[i]
+        before += fixed.void
+        after += best.void
+        money += best.freight
+        i += 1
+    }
+    assert "${n(before / 0.03, 1)} ${n(after / 0.03, 1)} ${n(money / 3.0, 0)}" == "63.1 36.5 124"
+}
+
+test "table 14: PPWR pre-assessment" {
+    let p = scenario()
+    let free = "各塑膠件重量占比均低於 5%，免適用"
+    let proof = "彩盒覆膜、EPS 緩衝須附來源證明"
+    let rows: [(str, [str; 4]); 4] = [
+        ("DF-12-S0", ["基準 400 公克", "沿用既有報告", "待備妥", proof.clone()]), ("DF-12-S1", ["不變", "待更換外箱後重測", "待外箱定案後更新", proof]),
+        ("DF-12-S2", ["每台增加 10 公克包材", "待打樣後進行測試", "待換料定案後更新", free.clone()]), ("DF-12-S3", ["每台減少 60 公克包材", "待打樣後進行測試", "待包裝設計定案後更新", free]),
+    ]
+    for (id, want) in rows {
+        let e = eval_of(p, id)
+        assert !e.blocked
+        assert detail(e, "包裝減量") == want[0]
+        assert detail(e, "落摔測試") == want[1]
+        assert detail(e, "技術文件與符合性聲明") == want[2]
+        assert detail(e, "再生塑膠含量要求") == want[3]
+    }
+}
+
+priv fn freight_row(p: Project, id: str) -> str {
+    let x = shipping(p, base_ev(p), eval_of(p, id))
+    "${n(x.from, 1)} ${n(x.to, 1)} ${row([x.pack, x.schedule], 0)}"
+}
+test "table 24: only filled lots save freight" {
+    let p = scenario()
+    assert freight_row(p, "DF-12-S1") == "11.7 8.4 293826 0"
+    assert freight_row(p, "DF-12-S2") == "11.7 11.7 0 0"
+    assert freight_row(p, "DF-12-S3") == "11.7 6.8 440818 0"
+    p.freight.plan = "lot"
+    assert freight_row(p, "DF-12-S3") == "11.7 11.7 0 0"                 // a smaller carton alone changes nothing
+    p.skus[0].lot = .Some(5000.0)
+    assert freight_row(p, "DF-12-S1") == "12.0 12.0 0 28598"
+    assert freight_row(p, "DF-12-S3") == "12.0 8.0 360000 28598"
+    p.skus[0].lot = .Some(1000.0)
+    assert freight_row(p, "DF-12-S3") == "20.0 20.0 0 748598"            // better scheduling is not a packaging saving
+    p.freight.plan = "full"
+    assert freight_row(p, "DF-12-S3") == "11.7 6.8 440818 748598"
+    for (plan, lot) in [("full", 1712.0f64), ("lot", 1712.0f64), ("lot", 1000.0f64), ("lot", 1800.0f64), ("lot", 5000.0f64)] {
+        p.freight.plan = plan.clone()
+        p.skus[0].lot = .Some(lot)
+        for id in ["DF-12-S1", "DF-12-S2", "DF-12-S3"] {                 // the saving per unit, the yearly total and the containers agree
+            let (b, e) = (base_ev(p), eval_of(p, id))
+            let x = shipping(p, b, e)
+            assert std.f64.abs(first_year(p, b, e).annual - x.pack - x.material) < 0.01
+        }
+    }
+}
+
+test "plastic parts under 5% of the packaging need no recycled content" {
+    let p = scenario()
+    assert !(documents(p, p.schemes[3], TODAY).any { d => d.key == "recycled" })     // PE bag 15 g of 340 g
+    p.schemes[3].components[2].weight = 18.0                                         // 18 g of 343 g is 5.2%
+    assert documents(p, p.schemes[3], TODAY).any { d => d.key == "recycled" }
+    assert plastic_parts(p, p.schemes[0]).any { x => x.item == "PK-LM-DF12" && x.due }   // exactly 5% is not under 5%
+}
+
+test "table 16: the liner changes supplier" {
+    let p = scenario()
+    let change = Change { supplier: .Some("供應商乙"), material: .None, weight: .Some(96.0), cost: .Some(7.2) }
+    let hits = preview_change(p, "PK-IN-DF12", change)
+    assert hits.len() == 1
+    let was = hits[0].0
+    let now = hits[0].1
+    assert "${plain(was.weight)} ${plain(now.weight)} ${row([was.total, now.total, now.share * 100.0], 1)}" == "340 346 72.5 71.7 98.6"
+    assert p.schemes[3].components[1].version == "v1"                    // a preview does not change the project
+    p.schemes[3].status = .Approved
+    p.schemes[3].drop_test = true
+    p.schemes[3].components[1].report = "MC-1"
+    assert apply_change(mut p, "PK-IN-DF12", change) == ["DF-12-S3"]
+    let s = p.schemes[3]
+    assert s.status == .NeedsReview && !s.drop_test && s.components[1].version == "v2" && s.components[1].report == ""
+}
+
+test "tables 23 and 25: phased first year and the years after, under three freight rates" {
+    let rows: [(f64, str); 3] = [(78200.0, "27.15 543022 -31411 447022 6483"), (90000.0, "30.04 600818 11934 504818 5859"), (161300.0, "47.50 950045 273843 854045 3706")]
+    for (rate, want) in rows {
+        let p = scenario()
+        p.freight.container = rate
+        let b = base_ev(p)
+        let f = first_year(p, b, eval_of(p, "DF-12-S3"))
+        let a = first_year(p, b, eval_of(p, "DF-12-S1"))
+        let first = a.annual * 3.0 / 12.0 + f.annual * 7.0 / 12.0 - f.fee - 236000.0      // scheme A in months 3 to 5, C from month 6; samples, dies, plates, two drop tests
+        assert "${n(f.per, 2)} ${row([f.annual, first, f.next, f.break_even ?? 0.0], 0)}" == want
+    }
+}
+
+priv fn candidates(p: Project, mut cache: Cache, fan: u64, psu: u64, plug: u64) -> Vec<Candidate> {
+    let lines: Vec<(str, u64)> = []
+    for (code, q) in [("DF-12", fan), ("PS-220", psu), ("SP-02", plug)] { if q > 0 { lines.push((code.clone(), q)) } }
+    carton_candidates(p, mut cache, order_lines(p, lines))
+}
+test "table 11: every carton of order A passes or says why not" {
+    let p = scenario()
+    let cache = Cache {}
+    let all = candidates(p, mut cache, 2, 6, 10)
+    let got: Vec<str> = all.map { c => "${dim_label(c.carton.size)} ${n(c.gross ?? 0.0, 1)} ${plain(round(c.cost) + round(c.freight))} ${match c.why { .Some(w) => w.text.clone(), .None => "可用" }}" }
+    assert got == [
+        "40×30×42 14.5 104 容量不足", "40×40×42 14.8 138 容量不足", "58×38×40 15.0 170 高度不足 2 公分",
+        "60×40×42 15.1 195 可用", "62×42×42 15.2 215 可用", "66×46×50 15.5 274 可用",
+    ]
+    assert explain(all) == "另外 3 種更便宜的外箱都放不下。"
+    assert explain(candidates(p, mut cache, 0, 0, 2)) == "這是最便宜的一種外箱。"
+    let heavy = candidates(p, mut cache, 0, 30, 0)                       // they fit, but nobody should lift 36 kg
+    assert !(heavy.any { c => c.fits() }) && heavy[5].placements.is_some()
+    assert match heavy[5].why { .Some(w) => w.text == "超過 25 公斤", .None => false }
+    assert boxes_needed(p, order_lines(p, [("PS-220", 30)])) == 2.0
+    p.rules.max_gross = 40.0
+    assert candidates(p, mut cache, 0, 30, 0).any { c => c.fits() }      // the limit is project data
+    p.skus[1].weight = 0.0
+    assert candidates(p, mut cache, 0, 30, 0)[5].gross.is_none()         // unknown weight is not passed off as light
+    p.cartons[3].cost = 200.0
+    let dear = candidates(p, mut cache, 2, 6, 10)
+    assert dim_label(dear[first_fit(dear) ?? 99].carton.size) == "62×42×42"   // the carton price counts too
+}
+
+priv fn over(a: f64, al: f64, b: f64, bl: f64) -> f64 { std.f64.min(a + al, b + bl) - std.f64.max(a, b) }
+/// Inside the carton, no overlap, fully supported, nothing on a product that cannot carry.
+priv fn legal(c: Candidate, count: u64) -> bool {
+    let .Some(ps) = c.placements else { return false }
+    let inner = usable(c.carton.size)
+    if ps.len() != count { return false }
+    for i in 0..ps.len() {
+        let a = ps[i]
+        if a.x < -1e-6 || a.y < -1e-6 || a.z < -1e-6 || a.x + a.l > inner.l + 1e-6 || a.y + a.w > inner.w + 1e-6 || a.z + a.h > inner.h + 1e-6 { return false }
+        if a.label == "DF-12" && a.h != 40.0 { return false }
+        let carried: f64 = if a.z < 1e-6 { a.l * a.w } else { 0.0 }
+        for j in 0..ps.len() {
+            if i == j { continue }
+            let b = ps[j]
+            let (l, w, h) = (over(a.x, a.l, b.x, b.l), over(a.y, a.w, b.y, b.w), over(a.z, a.h, b.z, b.h))
+            if l > 1e-6 && w > 1e-6 && h > 1e-6 { return false }
+            if l > 1e-6 && w > 1e-6 && std.f64.abs(b.z + b.h - a.z) < 1e-6 {
+                if b.top_clear { return false }
+                carried += l * w
+            }
+        }
+        if carried < a.l * a.w - 1e-3 { return false }
+    }
+    true
+}
+test "packing rules hold for every order and carton" {
+    let p = scenario()
+    let cache = Cache {}
+    let fitted: u64 = 0
+    for (fan, psu, plug) in [(2u64, 6u64, 10u64), (1, 10, 16), (2, 4, 8), (2, 6, 24), (1, 30, 20), (0, 60, 0), (0, 0, 200), (0, 30, 60), (1, 10, 120)] {
+        for c in candidates(p, mut cache, fan, psu, plug) {
+            if c.fits() {
+                fitted += 1
+                assert legal(c, fan + psu + plug)
+            }
+        }
+    }
+    assert fitted > 10
+}
+
+test "edge cases" {
+    let p = scenario()
+    let d: fn(f64, f64, f64) -> Dims = { l, w, h => Dims { l, w, h } }
+    assert dim_label(fit_carton(d(28.0, 18.0, 38.0), 4)) == "58×38×40"
+    assert dim_label(fit_carton(d(30.0, 20.0, 40.0), 4)) == "62×42×42"
+    let plug = eval_of(p, "SP-02-S0")
+    assert plug.units == 0.0 && plug.void.is_none() && plug.freight == 0.0 && loading(p, plug).is_none()
+    p.skus[2].food = true
+    assert eval_of(p, "SP-02-S0").blocked
+    p.schemes[0].carton = "CT-4030"
+    let small = eval_of(p, "DF-12-S0")
+    assert small.units == 1.0 && small.blocked && detail(small, "包裝空隙率") == "52.4%，超過法規上限 50%"
+}
+
+test "figure 5: every batch is answered with the version it shipped with" {
+    let p = liner_case()
+    let got: Vec<str> = []
+    for b in p.batches {
+        let a = p.approvals[version_at(p, b.sku, b.date) ?? 99]
+        let q = snapshot_project(p, a)
+        let e = evaluate(q, q.schemes[0])
+        let drop = a.data.snapshot.docs.get_cloned("drop") ?? Doc { link: .None }
+        got.push("${b.no} ${plain(a.data.version)} ${plain(e.weight)} ${n(e.total, 1)} ${a.data.snapshot.scheme.components[1].supplier} ${drop.no}")
+    }
+    assert got == [
+        "B01 1 340 72.5 供應商甲 DT-2026-041", "B02 1 340 72.5 供應商甲 DT-2026-041", "B03 1 340 72.5 供應商甲 DT-2026-041",
+        "B04 2 346 71.7 供應商乙 DT-2026-057", "B05 2 346 71.7 供應商乙 DT-2026-057",
+    ]
+    assert p.approvals[version_at(p, "DF-12", "2026-09-30") ?? 99].data.scheme == "DF-12-S0"
+    assert version_at(p, "DF-12", "2025-12-31").is_none()
+}
+
+test "approving freezes the specification" {
+    let p = scenario()
+    assert blockers(eval_of(p, "DF-12-S3")) == ["尚未通過落摔測試"]
+    p.schemes[3].drop_test = true
+    assert blockers(eval_of(p, "DF-12-S3")).is_empty()
+    let _ = approve(mut p, "DF-12-S3", "2027-01-04", "", "", test_now())
+    let a = p.approvals[p.approvals.len() - 1].clone()
+    assert a.data.snapshot.scheme == p.schemes[3]
+    assert p.schemes_for("DF-12").map { s => s.status.key() } == ["draft", "draft", "draft", "approved"]
+    p.schemes[3].components[0].weight = 1.0
+    p.cartons[2].size.l = 99.0
+    p.rules.max_void = 0.01
+    let q = snapshot_project(p, a)
+    let e = evaluate(q, q.schemes[0])
+    assert e.weight == 340.0 && n((e.void ?? 9.0) * 100.0, 1) == "13.1" && !e.blocked
+    assert earliest(p, "DF-12", Now { today: "2027-02-01", at: "" }) == "2027-02-01"
+}
+
+test "thresholds are project data" {
+    let p = scenario()
+    p.rules.max_void = 0.3
+    p.rules.recyclable_screen = 0.6
+    let e = eval_of(p, "DF-12-S0")
+    assert detail(e, "包裝空隙率") == "36.8%，超過設定上限 30%" && detail(e, "可回收材料占比") == "63.8%，高於內部標準 60%" && e.blocked
+}
+
+test "supporting documents: missing, expired and on file" {
+    let p = scenario()
+    p.schemes[0].components[0].report = "MC-1"
+    let held = p.docs.get_cloned("DF-12-S0") ?? Map.new()
+    held.insert("recycled", Doc { no: "RC-9", date: "2025-01-01", expires: "2026-01-01", link: .None })
+    p.docs.insert("DF-12-S0", move held)
+    let list = documents(p, p.schemes[0], "2026-12-24")
+    assert list.len() == 10
+    for (key, want) in [("item:PK-BX-DF12", Held.Ok), ("item:PK-EPS-DF12", Held.Missing), ("drop", Held.Ok), ("recycled", Held.Expired), ("declaration", Held.Missing)] {
+        assert list.any { d => d.key == key && d.state == want }
+    }
+    p.skus[0].food = true
+    assert documents(p, p.schemes[0], TODAY).any { d => d.key == "pfas" }
+}
+
+test "older project files are completed, broken ones refused" {
+    let p = scenario()
+    p.approvals = []
+    let m = migrate(p.clone(), test_now())?
+    assert m.approvals.map { a => a.data.scheme.clone() } == ["DF-12-S0", "PS-220-S0", "SP-02-S0"]
+    assert (try { let _ = read_project("{\"skus\":[]}", test_now())?; "read" } catch { NotAProject { .. } => "refused" }) == "refused"
+    p.schemes[0].components[0].material = "NOPE"
+    assert (try { let _ = migrate(move p, test_now())?; "read" } catch { NotAProject { .. } => "refused" }) == "refused"
+}
+
+test "approvals are written back exactly as they were read" {
+    let text = "{\"company\":\"甲\",\"skus\":[],\"materials\":[],\"cartons\":[],\"schemes\":[],\"approvals\":[{ \"sku\":\"a\",\"extra\":[1, 2.50],\"scheme\":\"b\",\"version\":1,\"effective\":\"2026-01-01\",\"snapshot\":{\"scheme\":{\"id\":\"b\",\"sku\":\"a\",\"box\":{\"l\":1,\"w\":1,\"h\":1},\"components\":[]},\"sku\":{\"sku\":\"a\",\"size\":{\"l\":1,\"w\":1,\"h\":1}},\"carton\":null,\"materials\":[],\"result\":{\"weight\":1,\"share\":1,\"void\":null,\"units\":0,\"perContainer\":0,\"packaging\":0,\"freight\":0,\"total\":0}}}]}"
+    let p = read_project(text, test_now())?
+    assert std.json.encode(p).contains("\"extra\":[1, 2.50]")
+}

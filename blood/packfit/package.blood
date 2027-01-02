@@ -1,0 +1,5 @@
+/// Packing, PPWR checks, data exchange, photo measuring and every page. Pure code: no access to the host.
+Package {
+    name: "packfit"
+    caps: []
+}

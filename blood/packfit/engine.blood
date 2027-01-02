@@ -1,0 +1,514 @@
+/// PackFit calculation engine: packaging BOM roll-up, carton packing, PPWR pre-assessment, unit cost.
+namespace packfit
+
+/// Same rows as table 1 of the submission: date, what starts, where it is written.
+pub const MILESTONES: [(str, str, str); 8] = [
+    ("2026-08-12", "技術文件與符合性聲明", "第 15、39 條"),
+    ("2026-08-12", "食品接觸包裝的 PFAS 限值", "第 5 條"),
+    ("2028-08-12", "統一材質標示", "第 12 條，隨細則順延"),
+    ("2030-01-01", "可回收設計分級", "第 6 條"),
+    ("2030-01-01", "塑膠再生料最低含量", "第 7 條"),
+    ("2030-01-01", "空隙率上限 50%", "第 24 條"),
+    ("2030-01-01", "包裝減重與減積", "第 10 條"),
+    ("2038-01-01", "可回收性能達 A 或 B 級", "第 6 條"),
+]
+
+pub const LAYERS: [Layer; 3] = [Layer.Sales, Layer.Grouped, Layer.Transport]
+pub const STATUSES: [Status; 3] = [Status.Draft, Status.Approved, Status.NeedsReview]
+pub const FAMILIES: [(str, str); 6] = [
+    ("paper", "紙"), ("pulp", "紙漿"), ("plastic", "塑膠"), ("eps", "發泡塑膠"), ("composite", "複合材"), ("other", "其他"),
+]
+
+pub fn Layer.key(x: Layer) -> str {
+    match x { .Sales => "sales", .Grouped => "grouped", .Transport => "transport" }
+}
+pub fn Layer.label(x: Layer) -> str {
+    match x { .Sales => "銷售包裝", .Grouped => "集合包裝", .Transport => "運輸包裝" }
+}
+pub fn Layer.index(x: Layer) -> u64 {
+    match x { .Sales => 0, .Grouped => 1, .Transport => 2 }
+}
+pub fn Status.key(x: Status) -> str {
+    match x { .Draft => "draft", .Approved => "approved", .NeedsReview => "needs_review" }
+}
+pub fn Status.label(x: Status) -> str {
+    match x { .Draft => "草稿", .Approved => "已核准", .NeedsReview => "待重新確認" }
+}
+
+pub const EPS: f64 = 1e-6
+/// Reserved on every axis of a carton.
+pub const CLEARANCE: f64 = 2.0
+/// EUR pallet.
+const PALLET: [f64; 2] = [120.0, 80.0]
+/// 40' high-cube container, inside.
+const CONTAINER: [f64; 3] = [1203.0, 235.0, 269.0]
+
+pub fn litres(d: Dims) -> f64 { d.l * d.w * d.h / 1000.0 }
+pub fn dim_label(d: Dims) -> str { "${plain(d.l)}×${plain(d.w)}×${plain(d.h)}" }
+pub fn usable(d: Dims) -> Dims {
+    Dims { l: std.f64.max(d.l - CLEARANCE, 0.0), w: std.f64.max(d.w - CLEARANCE, 0.0), h: std.f64.max(d.h - CLEARANCE, 0.0) }
+}
+pub fn void_ratio(outer: f64, content: f64) -> f64 { std.f64.max(0.0, (outer - content) / outer) }
+
+// ------------------------------------------------------------------ geometry
+
+pub struct Placement {
+    pub label: str
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub l: f64
+    pub w: f64
+    pub h: f64
+    pub top_clear: bool = false
+}
+
+/// The distinct ways to put a box down.
+pub fn orientations(d: Dims, upright: bool) -> Vec<Dims> {
+    let out: Vec<Dims> = []
+    let all: [Dims; 6] = [
+        Dims { l: d.l, w: d.w, h: d.h }, Dims { l: d.l, w: d.h, h: d.w }, Dims { l: d.w, w: d.l, h: d.h },
+        Dims { l: d.w, w: d.h, h: d.l }, Dims { l: d.h, w: d.l, h: d.w }, Dims { l: d.h, w: d.w, h: d.l },
+    ]
+    for o in all {
+        if (!upright || o.h == d.h) && !out.contains(o) { out.push(o) }
+    }
+    out
+}
+
+@derive(Copy)
+pub struct Grid {
+    pub count: f64
+    pub o: Dims
+    pub i: f64
+    pub j: f64
+    pub k: f64
+}
+
+/// Most identical boxes in a uniform grid inside `inner`.
+pub fn grid_fit(item: Dims, inner: Dims, upright: bool) -> Grid {
+    let best = Grid { count: 0.0, o: item, i: 0.0, j: 0.0, k: 0.0 }
+    for o in orientations(item, upright) {
+        let (i, j, k) = (floor_div(inner.l, o.l), floor_div(inner.w, o.w), floor_div(inner.h, o.h))
+        if i * j * k > best.count { best = Grid { count: i * j * k, o, i, j, k } }
+    }
+    best
+}
+
+pub fn grid_placements(item: Dims, inner: Dims, count: f64, label: str, upright: bool) -> Vec<Placement> {
+    let g = grid_fit(item, inner, upright)
+    let limit = std.f64.min(g.count, count).to_u64()
+    let out: Vec<Placement> = []
+    for k in 0..g.k.to_u64() {
+        for j in 0..g.j.to_u64() {
+            for i in 0..g.i.to_u64() {
+                if out.len() < limit {
+                    out.push(Placement {
+                        label: label.clone(), x: i.to_f64() * g.o.l, y: j.to_f64() * g.o.w, z: k.to_f64() * g.o.h,
+                        l: g.o.l, w: g.o.w, h: g.o.h,
+                    })
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn tenth(v: f64) -> f64 { round(v * 10.0) / 10.0 }
+
+/// Smallest carton for `units` upright boxes in a grid, clearance included.
+pub fn fit_carton(item: Dims, units: u64) -> Dims {
+    let best: Option<(f64, Dims)> = .None
+    for a in 1..=units {
+        if units % a != 0 { continue }
+        for b in 1..=units / a {
+            if units / a % b != 0 { continue }
+            let c = units / a / b
+            for turned in 0..2u64 {
+                let (p, q) = if turned == 0 { (item.l, item.w) } else { (item.w, item.l) }
+                let l = tenth(a.to_f64() * p + CLEARANCE)
+                let w = tenth(b.to_f64() * q + CLEARANCE)
+                let d = Dims { l: std.f64.max(l, w), w: std.f64.min(l, w), h: tenth(c.to_f64() * item.h + CLEARANCE) }
+                let v = litres(d)
+                let better = match best {
+                    .None => true
+                    .Some(b) => v < b.0 - EPS || std.f64.abs(v - b.0) <= EPS && d.h < b.1.h
+                }
+                if better { best = .Some((v, d)) }
+            }
+        }
+    }
+    match best { .Some(b) => b.1, .None => usable(item) }
+}
+
+/// Boxes of footprint a×b in one layer, mixing the two horizontal directions.
+pub fn per_layer(length: f64, width: f64, a: f64, b: f64) -> f64 {
+    let best: f64 = 0.0
+    for i in 0..=floor_div(length, a).to_u64() {
+        let n = i.to_f64()
+        best = std.f64.max(best, n * floor_div(width, b) + floor_div(length - n * a, b) * floor_div(width, a))
+    }
+    best
+}
+pub fn pallet_layer(c: Dims) -> f64 { per_layer(PALLET[0], PALLET[1], c.l, c.w) }
+pub fn stacked_cartons(c: Dims) -> f64 { per_layer(CONTAINER[0], CONTAINER[1], c.l, c.w) * floor_div(CONTAINER[2], c.h) }
+
+// ------------------------------------------------------------------ project lookups
+
+pub fn Project.sku(p: Project, code: str) -> Option<view Sku> {
+    for i in 0..p.skus.len() { if p.skus[i].sku == code { return p.skus.get_view(i) } }
+    .None
+}
+pub fn Project.material(p: Project, code: str) -> Option<view Material> {
+    for i in 0..p.materials.len() { if p.materials[i].code == code { return p.materials.get_view(i) } }
+    .None
+}
+pub fn Project.carton(p: Project, code: str) -> Option<view Carton> {
+    for i in 0..p.cartons.len() { if p.cartons[i].code == code { return p.cartons.get_view(i) } }
+    .None
+}
+pub fn Project.scheme_at(p: Project, id: str) -> Option<u64> { p.schemes.find_index { s => s.id == id } }
+pub fn Project.scheme(p: Project, id: str) -> Option<view Scheme> {
+    match p.scheme_at(id) { .Some(i) => p.schemes.get_view(i), .None => .None }
+}
+pub fn Project.schemes_for(p: Project, sku: str) -> Vec<Scheme> { p.schemes.filter { s => s.sku == sku } }
+
+/// The scheme in use, which the other schemes of the item are compared with.
+pub fn Project.baseline_at(p: Project, sku: str) -> Option<u64> {
+    let first: Option<u64> = .None
+    for i in 0..p.schemes.len() {
+        if p.schemes[i].sku != sku { continue }
+        if p.schemes[i].status != .Draft { return .Some(i) }
+        if first.is_none() { first = .Some(i) }
+    }
+    first
+}
+pub fn Project.baseline(p: Project, sku: str) -> Option<view Scheme> {
+    match p.baseline_at(sku) { .Some(i) => p.schemes.get_view(i), .None => .None }
+}
+pub fn Project.recyclable(p: Project, code: str) -> bool {
+    match p.material(code) { .Some(m) => m.recyclable, .None => false }
+}
+pub fn Project.family(p: Project, code: str) -> str {
+    match p.material(code) { .Some(m) => m.family.clone(), .None => "other" }
+}
+pub fn Project.epr(p: Project, code: str) -> f64 {
+    match p.material(code) { .Some(m) => m.epr, .None => 0.0 }
+}
+
+// ------------------------------------------------------------------ evaluation
+
+pub struct LayerSum {
+    pub weight: f64 = 0.0
+    pub recyclable: f64 = 0.0
+    pub families: Map<str, f64> = Map.new()
+}
+
+/// Weight of each layer, in the order of `LAYERS`.
+pub fn rollup(p: Project, s: Scheme) -> Vec<LayerSum> {
+    let out: Vec<LayerSum> = [LayerSum {}, LayerSum {}, LayerSum {}]
+    for c in s.components {
+        let i = c.layer.index()
+        let w = c.weight * c.qty
+        out[i].weight += w
+        if p.recyclable(c.material) { out[i].recyclable += w }
+        let family = p.family(c.material)
+        let sum = (out[i].families.get(family) ?? 0.0) + w
+        out[i].families.insert(move family, sum)
+    }
+    out
+}
+
+@derive(Copy, Eq)
+pub enum State { Ok, Todo, Fail, Info }
+
+pub fn State.key(x: State) -> str {
+    match x { .Ok => "ok", .Todo => "todo", .Fail => "fail", .Info => "info" }
+}
+
+pub struct Check {
+    pub state: State
+    pub title: str
+    pub detail: str
+    pub article: str
+}
+
+/// One scheme with everything that follows from it.
+pub struct Ev {
+    pub scheme: Scheme
+    pub sku: Sku
+    pub carton: Option<Carton>
+    pub layers: Vec<LayerSum>
+    pub weight: f64
+    pub share: f64
+    pub pass: bool
+    pub units: f64
+    pub void: Option<f64>
+    pub per_container: f64
+    pub placements: Vec<Placement>
+    pub packaging: f64
+    pub freight: f64
+    pub epr: f64
+    pub total: f64
+    pub checks: Vec<Check>
+    pub blocked: bool
+}
+
+priv fn blank_sku(code: str) -> Sku {
+    Sku { sku: code.clone(), name: code.clone(), size: Dims { l: 0.0, w: 0.0, h: 0.0 }, lot: .None }
+}
+
+pub fn evaluate(p: Project, s: Scheme) -> Ev {
+    let sku = match p.sku(s.sku) { .Some(k) => k.to_owned(), .None => blank_sku(s.sku) }
+    let layers = rollup(p, s)
+    let weight = layers[0].weight
+    let share = if weight != 0.0 { layers[0].recyclable / weight } else { 0.0 }
+    let carton: Option<Carton> = if s.carton.is_empty() { .None } else {
+        match p.carton(s.carton) { .Some(c) => .Some(c.to_owned()), .None => .None }
+    }
+    let units: f64 = 0.0
+    let ratio: Option<f64> = .None
+    let per_container: f64 = 0.0
+    let placements: Vec<Placement> = []
+    let carton_cost: f64 = 0.0
+    let epr: f64 = 0.0
+    if carton is .Some(c) {
+        let inner = usable(c.size)
+        let count = grid_fit(s.r#box, inner, sku.upright).count
+        units = std.f64.min(if s.units != 0.0 { s.units } else { count }, count)
+        if units != 0.0 {
+            ratio = .Some(void_ratio(litres(c.size), units * litres(s.r#box)))
+            placements = grid_placements(s.r#box, inner, units, s.sku, sku.upright)
+            per_container = std.f64.floor(p.freight.m3 * 1000.0 / litres(c.size)) * units
+            carton_cost = c.cost / units
+            let w = c.weight / units
+            layers[2].weight += w
+            if p.recyclable(c.material) { layers[2].recyclable += w }
+            epr += w / 1000.0 * p.epr(c.material)
+        }
+    }
+    let packaging = carton_cost
+    for c in s.components {
+        let per = if c.layer == .Transport && units != 0.0 { units } else { 1.0 }
+        packaging += c.cost * c.qty / per
+        epr += c.weight * c.qty / 1000.0 * p.epr(c.material) / per
+    }
+    let freight = unit_freight(p, sku, per_container)
+    let ev = Ev {
+        scheme: s.clone(), sku: move sku, carton: move carton, layers: move layers, weight, share,
+        pass: share >= p.rules.recyclable_screen - 1e-9, units, void: ratio, per_container, placements: move placements,
+        packaging, freight, epr, total: packaging + freight, checks: [], blocked: false,
+    }
+    let checks = run_checks(p, ev)
+    ev.blocked = checks.any { c => c.state == .Fail }
+    ev.checks = move checks
+    ev
+}
+
+/// The sales packaging lines of a scheme, in an order that does not depend on how they were entered.
+priv fn sales_lines(s: Scheme) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in s.components {
+        if c.layer == .Sales { out.push("${c.item}\n${c.material}\n${plain(c.weight)}\n${plain(c.qty)}") }
+    }
+    out.sort()
+    out
+}
+priv fn grams(v: f64) -> str { "${short(v, 1)} 公克" }
+
+priv fn run_checks(p: Project, ev: Ev) -> Vec<Check> {
+    let s = ev.scheme
+    let rules = p.rules
+    let base = match p.baseline(s.sku) { .Some(b) => b.to_owned(), .None => s.clone() }
+    let cap = pct_short(rules.max_void)
+    let floor = pct_short(rules.recyclable_screen)
+    let in_use = s.id == base.id
+    let box_changed = s.r#box != base.r#box
+    let bom_changed = sales_lines(s) != sales_lines(base)
+    let carton_changed = s.carton != base.carton
+    let out: Vec<Check> = []
+
+    match ev.void {
+        .None => out.push(Check { state: .Todo, title: "包裝空隙率", detail: if s.carton.is_empty() { "依訂單選箱" } else { "彩盒放不進外箱" }, article: "第 24 條，最早 2030 年" })
+        .Some(v) => {
+            let ok = v <= rules.max_void + 1e-9
+            let whose = if rules.max_void == 0.5 { "法規" } else { "設定" }
+            out.push(Check { state: if ok { .Ok } else { .Fail }, title: "包裝空隙率", detail: "${pct(v)}，${if ok { "低於" } else { "超過" }}${whose}上限 ${cap}", article: "第 24 條，最早 2030 年" })
+        }
+    }
+    out.push(Check { state: if ev.pass { .Ok } else { .Todo }, title: "可回收材料占比", detail: "${pct(ev.share)}，${if ev.pass { "高於" } else { "低於" }}內部標準 ${floor}", article: "" })
+    let watch: Vec<str> = []
+    for (family, name) in [("eps", "EPS"), ("composite", "覆膜")] {
+        let w = ev.layers[0].families.get(family) ?? 0.0
+        if w != 0.0 { watch.push("${name} ${grams(w)}") }
+    }
+    out.push(Check { state: if watch.is_empty() { .Ok } else { .Todo }, title: "EPS 與覆膜使用情形", detail: if watch.is_empty() { "未使用" } else { std.text.join(watch, "、") }, article: "" })
+    let plastic = plastic_parts(p, s)
+    let due = plastic.filter { x => x.due }
+    if due.len() > 0 {
+        let names: Vec<str> = due.map { x => x.name.clone() }
+        out.push(Check { state: .Todo, title: "再生塑膠含量要求", detail: "${std.text.join(names, "、")}須附來源證明", article: "第 7 條，最早 2030 年" })
+    } else {
+        out.push(Check { state: .Ok, title: "再生塑膠含量要求", detail: if plastic.is_empty() { "無塑膠件" } else { "各塑膠件重量占比均低於 ${pct_short(rules.plastic_part)}，免適用" }, article: "第 7 條，最早 2030 年" })
+    }
+
+    let base_weight = rollup(p, base)[0].weight
+    let diff = ev.weight - base_weight
+    if in_use {
+        out.push(Check { state: .Info, title: "包裝減量", detail: "基準 ${grams(base_weight)}", article: "第 10 條，2030 年起" })
+    } else if std.f64.abs(diff) < 1e-9 {
+        out.push(Check { state: .Info, title: "包裝減量", detail: "不變", article: "第 10 條，2030 年起" })
+    } else {
+        out.push(Check { state: if diff < 0.0 { .Ok } else { .Todo }, title: "包裝減量", detail: "每台${if diff < 0.0 { "減少" } else { "增加" }} ${grams(std.f64.abs(diff))}包材", article: "第 10 條，2030 年起" })
+    }
+
+    if ev.sku.food {
+        let has = s.components.view_of().any({ c => c.layer == .Sales && std.text.ascii_lower_str(c.report).contains("pfas") })
+        out.push(Check { state: if has { .Ok } else { .Fail }, title: "PFAS 限值", detail: if has { "已附報告" } else { "須附檢測報告" }, article: "第 5 條，已適用" })
+    }
+    if s.drop_test {
+        out.push(Check { state: .Ok, title: "落摔測試", detail: if in_use { "沿用既有報告" } else { "已通過" }, article: "" })
+    } else {
+        out.push(Check { state: .Todo, title: "落摔測試", detail: if box_changed || bom_changed || in_use { "待打樣後進行測試" } else { "待更換外箱後重測" }, article: "" })
+    }
+    out.push(Check { state: .Todo, title: "包裝材質標示", detail: "待相關細則公布後確認", article: "第 12 條，最早 2029 年" })
+    let file = if in_use { "待備妥" } else if box_changed { "待包裝設計定案後更新" } else if bom_changed { "待換料定案後更新" } else if carton_changed { "待外箱定案後更新" } else { "待備妥" }
+    out.push(Check { state: .Todo, title: "技術文件與符合性聲明", detail: file, article: "第 15、39 條，已適用" })
+    out
+}
+
+pub struct PlasticPart {
+    pub item: str
+    pub name: str
+    pub share: f64
+    pub due: bool
+}
+
+/// Plastic parts of the sales packaging, and which of them are heavy enough to need recycled content.
+pub fn plastic_parts(p: Project, s: Scheme) -> Vec<PlasticPart> {
+    let all: f64 = 0.0
+    for c in s.components { if c.layer == .Sales { all += c.weight * c.qty } }
+    let out: Vec<PlasticPart> = []
+    for c in s.components {
+        let family = p.family(c.material)
+        if c.layer != .Sales || !(family == "plastic" || family == "eps" || family == "composite") || !(c.weight * c.qty > 0.0) { continue }
+        let share = c.weight * c.qty / all
+        out.push(PlasticPart { item: c.item.clone(), name: c.name.clone(), share, due: share >= p.rules.plastic_part - 1e-9 })
+    }
+    out
+}
+
+/// Lowest total cost among schemes that pass the screen and have no failed check.
+pub fn best_scheme(evs: Vec<Ev>) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..evs.len() {
+        if !evs[i].pass || evs[i].blocked || evs[i].units == 0.0 { continue }
+        let better = match best { .None => true, .Some(b) => evs[i].total < evs[b].total }
+        if better { best = .Some(i) }
+    }
+    best
+}
+
+@derive(Copy)
+pub struct Saving {
+    pub carton: f64
+    pub r#box: f64
+    pub price: f64
+    pub total: f64
+}
+
+/// Split the saving per unit against the scheme in use (`b`) into carton, sales box and packaging price.
+/// When the sales box changes, the carton part is what a carton fitted to the current box would save.
+pub fn savings(p: Project, b: Ev, ev: Ev) -> Saving {
+    let carton = b.freight - ev.freight
+    let boxed: f64 = 0.0
+    if ev.scheme.r#box != b.scheme.r#box && b.units != 0.0 {
+        let fitted = std.f64.floor(p.freight.m3 * 1000.0 / litres(fit_carton(b.scheme.r#box, b.units.to_u64()))) * b.units
+        let freight = unit_freight(p, ev.sku, fitted)
+        carton = b.freight - freight
+        boxed = freight - ev.freight
+    }
+    Saving { carton, r#box: boxed, price: b.packaging - ev.packaging, total: b.total - ev.total }
+}
+
+/// The scheme in use, evaluated.
+pub fn base_of(p: Project, ev: Ev) -> Ev {
+    match p.baseline(ev.scheme.sku) { .Some(b) => evaluate(p, b), .None => ev.clone() }
+}
+
+/// Sea freight for one unit. Containers are paid for whole. With the plan 'lot' every shipment is the item's own
+/// lot, however empty the last container leaves; otherwise lots fill a container and the rest goes with the next.
+pub fn unit_freight(p: Project, sku: Sku, per: f64) -> f64 {
+    let lot = if p.freight.plan == "lot" { sku.lot ?? 0.0 } else { 0.0 }
+    if per > 0.0 {
+        p.freight.container * (if lot > 0.0 { std.f64.ceil(lot / per - EPS) / lot } else { 1.0 / per })
+    } else { 0.0 }
+}
+
+@derive(Copy)
+pub struct Shipping {
+    pub lot: f64
+    pub by_lot: bool
+    pub kept: f64
+    pub full: f64
+    pub from: f64
+    pub to: f64
+    pub pack: f64
+    pub material: f64
+    pub was: f64
+    pub filled: f64
+    pub schedule: f64
+}
+
+priv fn kept_by_lot(annual: f64, lot: f64, per: f64) -> f64 { annual / lot * std.f64.ceil(lot / per - EPS) }
+
+/// Containers a year on average, with the saving split by cause. `from` and `to` are the scheme in use (`base`) and
+/// `ev` under the chosen plan, so `pack` is what the packaging alone saves. `schedule` is what filling the containers
+/// saves with the packaging of today.
+pub fn shipping(p: Project, base: Ev, ev: Ev) -> Shipping {
+    let annual = ev.sku.annual
+    let own = ev.sku.lot ?? 0.0
+    let lot = if own != 0.0 { own } else { base.per_container }
+    let rate = p.freight.container
+    let (kept, was) = (kept_by_lot(annual, lot, ev.per_container), kept_by_lot(annual, lot, base.per_container))
+    let (full, filled) = (annual / ev.per_container, annual / base.per_container)
+    let by_lot = p.freight.plan == "lot" && own != 0.0
+    let (from, to) = if by_lot { (was, kept) } else { (filled, full) }
+    Shipping {
+        lot, by_lot, kept, full, from, to, pack: (from - to) * rate,
+        material: (base.packaging - ev.packaging) * annual, was, filled, schedule: (was - filled) * rate,
+    }
+}
+
+@derive(Copy)
+pub struct Loading {
+    pub stacked: f64
+    pub total: f64
+    pub pallet: f64
+}
+
+/// Container loading by regular stacking and units per pallet layer.
+pub fn loading(p: Project, ev: Ev) -> Option<Loading> {
+    let .Some(c) = ev.carton else { return .None }
+    if ev.units == 0.0 { return .None }
+    let stacked = stacked_cartons(c.size) * ev.units
+    .Some(Loading { stacked, total: ev.packaging + unit_freight(p, ev.sku, stacked), pallet: pallet_layer(c.size) * ev.units })
+}
+
+@derive(Copy)
+pub struct FirstYear {
+    pub per: f64
+    pub annual: f64
+    pub fee: f64
+    pub next: f64
+    pub break_even: Option<f64>
+}
+
+/// Result of switching to `ev`: annual saving, yearly saving once only the subscription is left to pay, units that pay
+/// back the system fees.
+pub fn first_year(p: Project, base: Ev, ev: Ev) -> FirstYear {
+    let per = savings(p, base, ev).total
+    let annual = per * ev.sku.annual
+    let fee = p.fees.subscription + p.fees.setup
+    FirstYear { per, annual, fee, next: annual - p.fees.subscription, break_even: if per > 0.0 { .Some(std.f64.ceil(fee / per)) } else { .None } }
+}

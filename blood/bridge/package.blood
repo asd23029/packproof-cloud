@@ -1,0 +1,8 @@
+/// Opens the calculations to test/compare.mjs, which checks them against the JavaScript they replace. Not shipped.
+Package {
+    name: "bridge"
+    entry: "bridge.noop"
+    deps: [Dep { name: "packfit", caps: [] }]
+    caps: []
+    ffi: Ffi { symbols: ["bridge_*"] }
+}

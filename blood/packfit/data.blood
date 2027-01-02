@@ -1,0 +1,146 @@
+/// Scenario data of A 公司. Same figures as the submission (tables 6 to 14); change both together.
+namespace packfit
+
+/// Where the scenario's figures come from: parameter, value used, published figure, source, link.
+pub const SOURCES: [[str; 5]; 16] = [
+    ["DF-12 風扇", "彩盒 30×20×40 公分，淨重 2.1 公斤", "12 吋風扇包裝盒 37.5×16.5×38.6 公分，淨重 2.1 公斤", "風速達科技", "https://www.fanmotor.com.tw/productdoc/%E7%84%A1%E6%89%87%E8%91%89%E9%A2%A8%E6%89%87-%E5%BF%83%E5%BD%A2.pdf"],
+    ["DF-12 包裝重量", "400 公克", "歐洲市售 12 吋桌扇淨重 1.70、毛重 2.10 公斤", "Tristar 產品資料表", "https://static.elongroup.se/Document/Article/148728/faktablad-klimatprodukter-tristar-ve-5930.pdf"],
+    ["電源供應器", "產品 21×8.5×4.6 公分，1.1 公斤", "GST220A 為 21×8.5×4.6 公分，1.1 公斤", "明緯 MEAN WELL", "https://www.meanwell.com/Upload/PDF/GST220A/GST220A-SPEC.PDF"],
+    ["智慧插座", "產品 6.8×3.8×3.5 公分，83 公克", "友訊 DSP-W118 為 6.8×3.8×3.5 公分，83 公克", "3CTown", "https://www.3ctown.com.tw/product_show.php?product_code=0000000070816"],
+    ["智慧插座彩盒", "9×7×6 公分", "TRETAKT 智慧插座包裝 9×7×6 公分", "IKEA", "https://www.ikea.gr/en/products/tretakt-smart-plug/80540349/"],
+    ["外箱單價", "66×46×50 公分 64 元，60×40×42 公分 55 元", "70×45×50 公分 75 元，60×40×40 公分 65 元", "正欣紙器", "https://www.chinshin.com.tw/index.php?action=product"],
+    ["外箱大量採購", "較零買低約 15%", "500 個以上的單價平均低約 15%", "安成紙器", "https://www.boxes.com.tw/item.html"],
+    ["外箱重量", "每平方公尺 880 公克", "50×30×50 公分五層紙箱 1,120 公克，換算每平方公尺 875 公克", "建辰紙業", "https://www.ch3911.com.tw/index.php?route=product/product&product_id=362"],
+    ["每箱毛重上限", "25 公斤", "25 公斤以內可用紙箱，超過時建議改用棧板或木箱", "DHL Express（2026 年）", "https://www.dhl.com/discover/content/dam/slovakia/Packing%20Guide%20-%20Large%20and%20Palletised%20Goods%202026.pdf"],
+    ["緩衝材單價", "EPS 9 元，紙漿模塑 21 元", "EPS 15 至 30 元，紙漿模塑 35 至 80 元，為 2.3 至 2.7 倍", "圓廣印刷", "https://www.rtadv.com/zhijiang-mosu-baozhuang-zhinan/"],
+    ["40 呎高櫃內徑", "12.03×2.35×2.69 公尺", "12.032×2.352×2.69 公尺", "長榮海運", "https://www.evergreen-shipping.com.ph/container-specifications"],
+    ["每櫃可用體積", "65 立方公尺", "40 呎高櫃實用約 67 立方公尺", "民生國際物流", "https://www.mingsung.com.tw/resources/container-specifications"],
+    ["每櫃海運費", "90,000 元，約 2,717 美元", "歐洲線年約喊價每 40 呎櫃 2,500 至 2,800 美元", "工商時報", "https://www.ctee.com.tw/news/20261127701241-430503"],
+    ["海運費情境", "78,200 元、161,300 元", "上海至鹿特丹 2,361、4,869 美元", "Drewry", "https://www.drewry.co.uk/world-container-index-assessed-by-drewry"],
+    ["EPR 費率", "紙類 0.6、硬質塑膠 43.2、軟質塑膠 46.7 元", "每公斤 0.017、1.22、1.32 歐元，以 35.4 元換算", "Verpact（荷蘭，2026 年）", "https://www.verpact.nl/en/rates"],
+    ["年度訂閱費", "96,000 元", "每人每月 19 美元，13 人一年約 98,000 元", "Ragic", "https://www.ragic.com/intl/zh-TW/pricing"],
+]
+
+pub struct Sample {
+    pub name: str
+    pub lines: Vec<(str, u64)>
+}
+pub fn sample_orders() -> Vec<Sample> {
+    [
+        Sample { name: "訂單甲", lines: [("DF-12", 2), ("PS-220", 6), ("SP-02", 10)] },
+        Sample { name: "訂單乙", lines: [("DF-12", 1), ("PS-220", 10), ("SP-02", 16)] },
+        Sample { name: "訂單丙", lines: [("DF-12", 2), ("PS-220", 4), ("SP-02", 8)] },
+    ]
+}
+pub const FIXED_CARTON: str = "CT-STD"
+pub const FREIGHT_CASES: [(f64, str); 3] = [(78200.0, "2025/12/11"), (90000.0, "基準"), (161300.0, "2026/12/17")]
+
+priv fn part(item: str, name: str, material: str, weight: f64, cost: f64, supplier: str) -> Component {
+    Component { item: item.clone(), name: name.clone(), material: material.clone(), weight, cost, supplier: supplier.clone() }
+}
+priv fn dims(l: f64, w: f64, h: f64) -> Dims { Dims { l, w, h } }
+
+priv fn current() -> Vec<Component> {
+    [
+        part("PK-BX-DF12", "彩盒（紙）", "PAPER", 210.0, 16.0, "甲包材"), part("PK-LM-DF12", "彩盒覆膜", "LAM", 20.0, 2.0, "甲包材"),
+        part("PK-EPS-DF12", "EPS 緩衝", "EPS", 120.0, 9.0, "乙塑膠"), part("PK-PE-01", "PE 袋", "PE", 15.0, 2.0, "乙塑膠"),
+        part("PK-SP-DF12", "紙隔板", "PAPER", 30.0, 3.0, "甲包材"), part("PK-TP-01", "膠帶與標籤", "TAPE", 5.0, 2.0, "甲包材"),
+    ]
+}
+priv fn material(code: str, name: str, family: str, recyclable: bool, epr: f64) -> Material {
+    Material { code: code.clone(), name: name.clone(), family: family.clone(), recyclable, epr }
+}
+priv fn carton(code: str, name: str, size: Dims, weight: f64, cost: f64) -> Carton {
+    Carton { code: code.clone(), name: name.clone(), size, weight, cost }
+}
+priv fn batch(no: str, sku: str, date: str, qty: f64, customer: str) -> Batch {
+    Batch { no: no.clone(), sku: sku.clone(), date: date.clone(), qty, customer: customer.clone() }
+}
+priv fn drop_report(mut p: Project, scheme: str, no: str, date: str) {
+    let held: Map<str, Doc> = p.docs.get_cloned(scheme) ?? Map.new()
+    held.insert("drop", Doc { no: no.clone(), date: date.clone(), link: .None })
+    p.docs.insert(scheme.clone(), move held)
+}
+
+pub fn scenario() -> Project {
+    let p = Project {
+        company: "A 公司｜模擬案例", sample: true, freight: Freight {}, fees: Fees { subscription: 96000.0, setup: 80000.0 },
+        skus: [
+            Sku { sku: "DF-12", name: "12 吋桌上型風扇", size: dims(27.0, 17.0, 36.0), weight: 2100.0, annual: 20000.0, channel: "經銷商", upright: true, top_clear: true, lot: .Some(1712.0) },
+            Sku { sku: "PS-220", name: "電源供應器", size: dims(21.0, 8.5, 4.6), weight: 1100.0, annual: 30000.0, channel: "經銷商與電商", lot: .Some(0.0) },
+            Sku { sku: "SP-02", name: "智慧插座", size: dims(6.8, 3.8, 3.5), weight: 83.0, annual: 50000.0, channel: "電商", lot: .Some(0.0) },
+        ],
+        materials: [
+            material("PAPER", "紙板", "paper", true, 0.6), material("CORR", "瓦楞紙板", "paper", true, 0.6), material("PULP", "紙漿模塑", "pulp", true, 0.6),
+            material("PE", "聚乙烯薄膜", "plastic", true, 46.7), material("PP", "聚丙烯", "plastic", true, 43.2), material("LAM", "覆膜（PP 複合層）", "composite", false, 46.7),
+            material("EPS", "發泡聚苯乙烯", "eps", false, 43.2), material("TAPE", "膠帶與標籤", "other", false, 46.7),
+        ],
+        cartons: [
+            carton("CT-STD", "固定外箱", dims(66.0, 46.0, 50.0), 1890.0, 64.0), carton("CT-DF12A", "方案 A 外箱", dims(62.0, 42.0, 42.0), 1540.0, 64.0),
+            carton("CT-DF12C", "方案 C 外箱", dims(58.0, 38.0, 40.0), 1320.0, 48.0), carton("CT-6040", "60×40 模組箱", dims(60.0, 40.0, 42.0), 1440.0, 55.0),
+            carton("CT-4040", "40×40 模組箱", dims(40.0, 40.0, 42.0), 1150.0, 45.0), carton("CT-4030", "40×30 模組箱", dims(40.0, 30.0, 42.0), 890.0, 34.0),
+        ],
+        schemes: [
+            Scheme { id: "DF-12-S0", sku: "DF-12", name: "現行方案", r#box: dims(30.0, 20.0, 40.0), components: current(), carton: "CT-STD", units: 4.0, status: .Approved, drop_test: true },
+            Scheme { id: "DF-12-S1", sku: "DF-12", name: "方案 A 只縮外箱", r#box: dims(30.0, 20.0, 40.0), components: current(), carton: "CT-DF12A", units: 4.0 },
+            Scheme {
+                id: "DF-12-S2", sku: "DF-12", name: "方案 B 只換材質", r#box: dims(30.0, 20.0, 40.0), carton: "CT-STD", units: 4.0,
+                components: [
+                    part("PK-BX-DF12N", "彩盒（未覆膜）", "PAPER", 220.0, 17.0, "甲包材"), part("PK-PU-DF12", "紙漿模塑緩衝", "PULP", 140.0, 21.0, "丁紙模"),
+                    part("PK-PE-01", "PE 袋", "PE", 15.0, 2.0, "乙塑膠"), part("PK-SP-DF12", "紙隔板", "PAPER", 30.0, 3.0, "甲包材"), part("PK-TP-01", "膠帶與標籤", "TAPE", 5.0, 2.0, "甲包材"),
+                ],
+            },
+            Scheme {
+                id: "DF-12-S3", sku: "DF-12", name: "方案 C 全部調整", r#box: dims(28.0, 18.0, 38.0), carton: "CT-DF12C", units: 4.0,
+                components: [
+                    part("PK-BX-DF12S", "縮小彩盒（未覆膜）", "PAPER", 200.0, 15.0, "甲包材"), part("PK-IN-DF12", "瓦楞折疊內襯", "CORR", 90.0, 8.0, "供應商甲"),
+                    part("PK-PE-01", "PE 袋", "PE", 15.0, 2.0, "乙塑膠"), part("PK-SP-DF12", "紙隔板", "PAPER", 30.0, 3.0, "甲包材"), part("PK-TP-01", "膠帶與標籤", "TAPE", 5.0, 2.0, "甲包材"),
+                ],
+            },
+            Scheme {
+                id: "PS-220-S0", sku: "PS-220", name: "現行方案", r#box: dims(22.0, 10.0, 8.0), status: .Approved, drop_test: true,
+                components: [
+                    part("PK-BX-PS220", "彩盒（紙）", "PAPER", 85.0, 4.0, "甲包材"), part("PK-PE-02", "小 PE 袋", "PE", 6.0, 1.0, "乙塑膠"),
+                    part("PK-SP-PS220", "紙隔板", "PAPER", 12.0, 1.0, "甲包材"), part("PK-TP-02", "小標籤", "TAPE", 2.0, 1.0, "甲包材"),
+                ],
+            },
+            Scheme {
+                id: "SP-02-S0", sku: "SP-02", name: "現行方案", r#box: dims(9.0, 7.0, 6.0), status: .Approved, drop_test: true,
+                components: [
+                    part("PK-BX-SP02", "彩盒（紙）", "PAPER", 45.0, 2.5, "甲包材"), part("PK-BL-SP02", "吸塑內托", "PP", 12.0, 1.5, "乙塑膠"), part("PK-TP-02", "小標籤", "TAPE", 2.0, 1.0, "甲包材"),
+                ],
+            },
+        ],
+    }
+    // The specifications in use when the case starts, and what has been shipped with them.
+    for id in ["DF-12-S0", "PS-220-S0", "SP-02-S0"] {
+        let _ = approve(mut p, id, "2026-01-05", "沿用既有規格", "包裝課主管", Now { today: "2026-01-05", at: "2026-01-05T01:30:00.000Z" })
+    }
+    drop_report(mut p, "DF-12-S0", "DT-2025-118", "2025-11-20")
+    p.batches = [
+        batch("DF2610-02", "DF-12", "2026-10-15", 1712.0, "德國經銷商"), batch("DF2611-01", "DF-12", "2026-11-12", 1712.0, "荷蘭經銷商"),
+        batch("PS2611-04", "PS-220", "2026-11-18", 600.0, "德國經銷商"),
+    ]
+    p
+}
+
+/// Scheme C is in production when the liner changes supplier.
+pub fn liner_case() -> Project {
+    let p = scenario()
+    let id = "DF-12-S3"
+    let i = p.scheme_at(id) ?? 0
+    p.schemes[i].drop_test = true
+    drop_report(mut p, id, "DT-2026-041", "2026-09-18")
+    p.schemes[i].components[1].report = "MC-甲-0902"
+    let _ = approve(mut p, id, "2026-10-01", "方案 C 量產", "包裝課主管", Now { today: "2026-09-25", at: "2026-09-25T02:00:00.000Z" })
+    let _ = apply_change(mut p, "PK-IN-DF12", Change { supplier: .Some("供應商乙"), material: .None, weight: .Some(96.0), cost: .Some(7.2) })
+    p.schemes[i].drop_test = true
+    drop_report(mut p, id, "DT-2026-057", "2026-11-06")
+    p.schemes[i].components[1].report = "MC-乙-1103"
+    let _ = approve(mut p, id, "2026-11-16", "內襯改向供應商乙訂購", "包裝課主管", Now { today: "2026-11-10", at: "2026-11-10T02:00:00.000Z" })
+    p.batches = []
+    for (no, date) in [("B01", "2026-10-12"), ("B02", "2026-10-26"), ("B03", "2026-11-09"), ("B04", "2026-11-20"), ("B05", "2026-12-07")] {
+        p.batches.push(batch(no, "DF-12", date, 1712.0, "德國經銷商"))
+    }
+    p
+}

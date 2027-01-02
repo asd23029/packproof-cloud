@@ -1,0 +1,107 @@
+/// One call takes JSON and leaves JSON (or a file) in a buffer, a second call copies it out.
+namespace bridge
+
+struct Desk {
+    out: Vec<u8>
+    cache: packfit.Cache
+}
+
+@export("bridge_noop")
+pub fn noop() -> u32 { 0 }
+
+@export("bridge_open")
+pub fn open() -> u64 {
+    std.hot.box_new(Desk { out: [], cache: packfit.Cache {} })
+}
+
+@export("bridge_call")
+pub fn call(desk: u64, op: [u8], input: [u8]) -> u32 {
+    let d: Desk = std.hot.box_take(desk)
+    let name = std.text.from_utf8_lossy(op)
+    d.out = try { run(mut d.cache, name, input)? } catch {
+        std.json.Bad { .. } => std.bytes.of_str("{\"failed\":\"json\"}")
+        packfit.NotAProject { .. } => std.bytes.of_str("{\"failed\":\"project\"}")
+    }
+    let n = d.out.len().to_u32()
+    std.hot.box_put(desk, move d)
+    n
+}
+
+@export("bridge_read")
+pub fn read(desk: u64, mut out: [u8]) {
+    let d: Desk = std.hot.box_take(desk)
+    for i in 0..std.num.min(out.len(), d.out.len()) { out[i] = d.out[i] }
+    std.hot.box_put(desk, move d)
+}
+
+priv fn now() -> packfit.Now { packfit.Now { today: "2026-12-29", at: "2026-12-29T02:03:04.005Z" } }
+priv fn text(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+
+@derive(std.Json)
+struct Box { l: f64, w: f64, h: f64, x: f64, y: f64, z: f64 }
+
+@derive(std.Json)
+struct Found { code: str, fits: bool, why: str, gross: Option<f64>, void: f64, total: f64, pallet: f64, boxes: Option<Vec<Box>> }
+
+@derive(std.Json)
+struct Result {
+    id: str, weight: f64, share: f64, pass: bool, units: f64, void: Option<f64>, per: f64, packaging: f64, freight: f64, epr: f64, total: f64
+    checks: Vec<Vec<str>>, saving: Vec<f64>, load: Option<Vec<f64>>, ship: Vec<f64>, year: Vec<Option<f64>>, blockers: Vec<str>, documents: Vec<Vec<str>>
+}
+
+@derive(std.Json)
+struct Order { project: packfit.Project, orders: Vec<Vec<u64>>, codes: Vec<str> }
+
+@derive(std.Json)
+struct Packing { lines: Vec<packfit.Line>, size: packfit.Dims, tries: u64 }
+
+priv fn boxes(ps: Vec<packfit.Placement>) -> Vec<Box> { ps.map { p => Box { l: p.l, w: p.w, h: p.h, x: p.x, y: p.y, z: p.z } } }
+
+priv fn run(mut cache: packfit.Cache, op: str, input: [u8]) -> Vec<u8> fails { std.json.Bad, packfit.NotAProject } {
+    match op {
+        "scenario" => text(std.json.encode(packfit.scenario()))
+        "liner" => text(std.json.encode(packfit.liner_case()))
+        "migrate" => text(std.json.encode(packfit.read_project(std.text.from_utf8_lossy(input), now())?))
+        "evaluate" => {
+            let p = std.json.decode_bytes<packfit.Project>(input)?
+            text(std.json.encode(p.schemes.map { s => result(p, s) }))
+        }
+        "orders" => {
+            let o = std.json.decode_bytes<Order>(input)?
+            let out: Vec<Vec<Found>> = []
+            for q in o.orders {
+                let order: Vec<(str, u64)> = []
+                for i in 0..q.len() { if q[i] > 0 { order.push((o.codes[i].clone(), q[i])) } }
+                let all = packfit.carton_candidates(o.project, mut cache, packfit.order_lines(o.project, order))
+                out.push(all.map { c =>
+                    Found {
+                        code: c.carton.code.clone(), fits: c.fits(), why: match c.why { .Some(w) => w.text.clone(), .None => "" }, gross: c.gross, void: c.void,
+                        total: c.total, pallet: c.pallet, boxes: match c.placements { .Some(ps) => .Some(boxes(ps)), .None => .None },
+                    }
+                })
+            }
+            text(std.json.encode(out))
+        }
+        "pack" => {
+            let q = std.json.decode_bytes<Packing>(input)?
+            text(std.json.encode(packfit.pack_mixed(q.lines, q.size, q.tries, 99).is_some()))
+        }
+        _ => text("{\"failed\":\"op\"}")
+    }
+}
+
+priv fn result(p: packfit.Project, s: packfit.Scheme) -> Result {
+    let e = packfit.evaluate(p, s)
+    let b = packfit.base_of(p, e)
+    let v = packfit.savings(p, b, e)
+    let y = packfit.first_year(p, b, e)
+    let x = packfit.shipping(p, b, e)
+    Result {
+        id: s.id.clone(), weight: e.weight, share: e.share, pass: e.pass, units: e.units, void: e.void, per: e.per_container, packaging: e.packaging, freight: e.freight,
+        epr: e.epr, total: e.total, checks: e.checks.map { c => [c.state.key(), c.title.clone(), c.detail.clone(), c.article.clone()] },
+        saving: [v.carton, v.r#box, v.price, v.total], load: match packfit.loading(p, e) { .Some(l) => .Some([l.stacked, l.total, l.pallet]), .None => .None },
+        ship: if b.units == 0.0 || e.units == 0.0 { [] } else { [x.lot, x.kept, x.full, x.from, x.to, x.pack, x.material, x.was, x.filled, x.schedule] },
+        year: [.Some(y.per), .Some(y.annual), .Some(y.fee), .Some(y.next), y.break_even], blockers: packfit.blockers(e),
+        documents: packfit.documents(p, s, "2026-12-29").map { d => [d.key.clone(), d.title.clone(), d.scope.clone(), d.article.clone(), d.no.clone(), match d.state { .Ok => "ok", .Missing => "missing", .Expired => "expired" }] },
+    }
+}

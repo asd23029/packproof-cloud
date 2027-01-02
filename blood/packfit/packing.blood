@@ -1,0 +1,381 @@
+/// Trial packing of mixed orders, and which carton to use for one.
+namespace packfit
+
+/// One kind of goods in an order.
+@derive(std.Json, Eq)
+pub struct Line {
+    pub label: str
+    pub r#box: Dims
+    pub qty: u64
+    pub upright: bool = false
+    @std.Json(rename: "topClear") pub top_clear: bool = false
+    pub weight: f64 = 0.0
+}
+
+/// mulberry32, so a result can be reproduced.
+struct Dice { seed: u32 }
+
+@overflow(wrap)
+priv fn Dice.roll(mut d: Dice) -> f64 {
+    d.seed += 0x6d2b79f5
+    let a = d.seed
+    let t: u32 = (a ^ (a >> 15)) * (1 | a)
+    t = (t + (t ^ (t >> 7)) * (61 | t)) ^ t
+    (t ^ (t >> 14)).to_f64() / 4294967296.0
+}
+
+priv fn hits(a: Placement, x: f64, y: f64, z: f64, o: Dims) -> bool {
+    x < a.x + a.l - EPS && a.x < x + o.l - EPS && y < a.y + a.w - EPS && a.y < y + o.w - EPS && z < a.z + a.h - EPS && a.z < z + o.h - EPS
+}
+
+/// On the floor, or carried in full by boxes that may be loaded.
+priv fn supported(placed: Vec<Placement>, x: f64, y: f64, z: f64, o: Dims) -> bool {
+    if z < EPS { return true }
+    let area: f64 = 0.0
+    for p in placed {
+        if std.f64.abs(p.z + p.h - z) > EPS { continue }
+        let ox = std.f64.min(x + o.l, p.x + p.l) - std.f64.max(x, p.x)
+        let oy = std.f64.min(y + o.w, p.y + p.w) - std.f64.max(y, p.y)
+        if ox > EPS && oy > EPS {
+            if p.top_clear { return false }
+            area += ox * oy
+        }
+    }
+    area >= o.l * o.w - 1e-3
+}
+
+@derive(Copy, Eq)
+struct Point { x: f64, y: f64, z: f64 }
+
+priv fn free(placed: Vec<Placement>, q: Point) -> bool {
+    for p in placed {
+        if q.x >= p.x - EPS && q.x < p.x + p.l - EPS && q.y >= p.y - EPS && q.y < p.y + p.w - EPS && q.z >= p.z - EPS && q.z < p.z + p.h - EPS { return false }
+    }
+    true
+}
+
+/// Boxes one by one, in the given sequence, each at the lowest free corner.
+priv fn place(lines: Vec<Line>, turns: Vec<Vec<Dims>>, sequence: Vec<u64>, inner: Dims, mut dice: Dice) -> Option<Vec<Placement>> {
+    let placed: Vec<Placement> = []
+    let points: Vec<Point> = [Point { x: 0.0, y: 0.0, z: 0.0 }]
+    for which in sequence {
+        let best: Option<(Point, Dims)> = .None
+        let (k0, k1, k2): (f64, f64, f64) = (0.0, 0.0, 0.0)
+        for at in points {
+            for o in turns[which] {
+                if at.x + o.l > inner.l + EPS || at.y + o.w > inner.w + EPS || at.z + o.h > inner.h + EPS { continue }
+                if placed.view_of().any({ p => hits(p, at.x, at.y, at.z, o) }) { continue }
+                if !supported(placed, at.x, at.y, at.z, o) { continue }
+                let a = if dice.roll() < 0.5 { at.z + o.h } else { at.z }
+                let b = at.x + at.y
+                let c = dice.roll()
+                if best.is_none() || a < k0 || a == k0 && (b < k1 || b == k1 && c < k2) {
+                    best = .Some((at, o))
+                    k0 = a
+                    k1 = b
+                    k2 = c
+                }
+            }
+        }
+        let .Some((n, o)) = best else { return .None }
+        let next = points.clone()
+        next.push(Point { x: n.x + o.l, y: n.y, z: n.z })
+        next.push(Point { x: n.x, y: n.y + o.w, z: n.z })
+        next.push(Point { x: n.x, y: n.y, z: n.z + o.h })
+        for p in placed {
+            next.push(Point { x: p.x + p.l, y: n.y, z: n.z })
+            next.push(Point { x: n.x, y: p.y + p.w, z: n.z })
+            next.push(Point { x: p.x + p.l, y: p.y, z: n.z })
+            next.push(Point { x: p.x, y: p.y + p.w, z: n.z })
+        }
+        placed.push(Placement { label: lines[which].label.clone(), x: n.x, y: n.y, z: n.z, l: o.l, w: o.w, h: o.h, top_clear: lines[which].top_clear })
+        points.clear()
+        for q in next {
+            if !points.contains(q) && free(placed, q) { points.push(q) }
+        }
+    }
+    .Some(move placed)
+}
+
+@derive(Copy)
+struct Space { x: f64, y: f64, z: f64, l: f64, w: f64, h: f64 }
+
+@derive(Copy)
+struct Brick { line: u64, o: Dims, i: f64, j: f64, k: f64, full: f64 }
+
+priv fn at_least_one(v: f64) -> f64 { std.f64.max(1.0, std.f64.floor(v)) }
+
+/// Many boxes at once: fill the carton with solid bricks of equal boxes and cut what is left into smaller
+/// spaces. Every brick is complete, so whatever stands on it is carried in full. `order` says which goods
+/// go first; `tall`, `deep` and `up` pick between equally valid ways to shape a brick and to cut.
+priv fn bricks(lines: Vec<Line>, turns: Vec<Vec<Dims>>, order: Vec<u64>, inner: Dims, tall: bool, deep: bool, up: bool) -> Option<Vec<Placement>> {
+    let left: Vec<f64> = lines.map { ln => ln.qty.to_f64() }
+    let out: Vec<Placement> = []
+    let spaces: Vec<Space> = [Space { x: 0.0, y: 0.0, z: 0.0, l: inner.l, w: inner.w, h: inner.h }]
+    let open = left.fold(0.0f64) { t, x => t + x }
+    while open > 0.0 {
+        let s = spaces.pop() ?? break
+        let best: Option<Brick> = .None
+        for line in order {
+            let n = left[line]
+            if n == 0.0 { continue }
+            for o in turns[line] {
+                let i = floor_div(s.l, o.l)
+                let j = floor_div(s.w, o.w)
+                let k = floor_div(s.h, o.h)
+                if lines[line].top_clear { k = std.f64.min(1.0, k) }
+                if i == 0.0 || j == 0.0 || k == 0.0 { continue }
+                if i * j * k > n {
+                    // Not enough left for a full brick: a smaller one, high or flat.
+                    if tall {
+                        k = std.f64.min(k, n)
+                        j = std.f64.min(j, at_least_one(n / k))
+                        i = std.f64.min(i, at_least_one(n / (k * j)))
+                    } else {
+                        i = std.f64.min(i, n)
+                        j = std.f64.min(j, at_least_one(n / i))
+                        k = std.f64.min(k, at_least_one(n / (i * j)))
+                    }
+                }
+                let full = i * j * k * o.l * o.w * o.h
+                let better = match best { .None => true, .Some(b) => full > b.full }
+                if better { best = .Some(Brick { line, o, i, j, k, full }) }
+            }
+            // The goods named first come first.
+            if best.is_some() { break }
+        }
+        let .Some(b) = best else { continue }
+        let o = b.o
+        let (l, w, h) = (b.i * o.l, b.j * o.w, b.k * o.h)
+        for c in 0..b.k.to_u64() {
+            for j in 0..b.j.to_u64() {
+                for i in 0..b.i.to_u64() {
+                    out.push(Placement {
+                        label: lines[b.line].label.clone(), x: s.x + i.to_f64() * o.l, y: s.y + j.to_f64() * o.w, z: s.z + c.to_f64() * o.h,
+                        l: o.l, w: o.w, h: o.h, top_clear: lines[b.line].top_clear,
+                    })
+                }
+            }
+        }
+        left[b.line] -= b.i * b.j * b.k
+        open -= b.i * b.j * b.k
+        let side = Space { x: s.x + l, y: s.y, z: s.z, l: s.l - l, w: if deep { s.w } else { w }, h: s.h }
+        let front = Space { x: s.x, y: s.y + w, z: s.z, l: if deep { l } else { s.l }, w: s.w - w, h: s.h }
+        let above = Space { x: s.x, y: s.y, z: s.z + h, l, w, h: if lines[b.line].top_clear { 0.0 } else { s.h - h } }
+        let cut: [Space; 3] = if up { [side, front, above] } else { [above, side, front] }
+        for q in cut {
+            if q.l > EPS && q.w > EPS && q.h > EPS { spaces.push(q) }
+        }
+    }
+    if open > 0.0 { .None } else { .Some(move out) }
+}
+
+const MANY: u64 = 30
+
+priv fn volume(ln: Line) -> f64 { litres(ln.r#box) }
+
+priv fn pack_many(lines: Vec<Line>, turns: Vec<Vec<Dims>>, inner: Dims, mut dice: Dice) -> Option<Vec<Placement>> {
+    let some: Vec<u64> = []
+    for i in 0..lines.len() { if lines[i].qty > 0 { some.push(i) } }
+    for n in 0..24u64 {
+        let order = some.clone()
+        let weigh: Vec<f64> = lines.map { ln =>
+            match n {
+                0 => volume(ln)
+                1 => volume(ln) * ln.qty.to_f64()
+                2 => ln.r#box.h
+                _ => (if ln.top_clear { 0.0 } else { 1.0 }) + volume(ln) / 1e6
+            }
+        }
+        // After the four sensible orders, twenty random ones.
+        if n >= 4 { for i in some { weigh[i] = -dice.roll() } }
+        order.sort_by { a, b => weigh[b].cmp(weigh[a]) }
+        for v in 0..8u64 {
+            let r = bricks(lines, turns, order, inner, v & 1 != 0, v & 2 != 0, v & 4 != 0)
+            if r.is_some() { return r }
+        }
+    }
+    .None
+}
+
+priv fn too_big(ln: Line, inner: Dims) -> bool {
+    !orientations(ln.r#box, ln.upright).any { o => o.l <= inner.l + EPS && o.w <= inner.w + EPS && o.h <= inner.h + EPS }
+}
+
+/// Trial packing of a mixed order (problem definition: Martello, Pisinger & Vigo, 2000).
+/// Every box rests on the floor or is fully supported; `upright` boxes stay standing and nothing rests
+/// on `top_clear` boxes. Solid bricks of equal boxes are tried first: quick, and easy to follow when
+/// packing by hand. If none works, boxes are placed one by one, large ones first, in varied sequences.
+/// Past 30 boxes those slow tries are cut down, so that no order holds up the page. Returns placements
+/// in loading order, or nothing.
+pub fn pack_mixed(lines: Vec<Line>, carton: Dims, tries: u64, seed: u32) -> Option<Vec<Placement>> {
+    let inner = usable(carton)
+    let items: Vec<u64> = []
+    let content: f64 = 0.0
+    for i in 0..lines.len() {
+        for _ in 0..lines[i].qty {
+            items.push(i)
+            content += volume(lines[i])
+        }
+        if lines[i].qty > 0 && too_big(lines[i], inner) { return .None }
+    }
+    if content > litres(inner) + EPS { return .None }
+    let dice = Dice { seed }
+    let turns: Vec<Vec<Dims>> = lines.map { ln => orientations(ln.r#box, ln.upright) }
+    let solid = pack_many(lines, turns, inner, mut dice)
+    if solid.is_some() { return solid }
+    let limit = if items.len() > MANY { std.num.min(tries, 20000 / (items.len() * items.len())) } else { tries }
+    for t in 0..limit {
+        let keyed: Vec<(f64, u64)> = []
+        for i in items {
+            let k = if t == 0 { 1.0 } else { 0.3 + 1.4 * dice.roll() }
+            keyed.push((-volume(lines[i]) * k, i))
+        }
+        keyed.sort_by { a, b => a.0.cmp(b.0) }
+        let sequence: Vec<u64> = keyed.map { x => x.1 }
+        let placed = place(lines, turns, sequence, inner, mut dice)
+        if placed.is_some() { return placed }
+    }
+    .None
+}
+
+/// Packings already worked out, so that a page drawn again does not pack again.
+pub struct Cache {
+    kept: Map<str, Option<Vec<Placement>>> = Map.new()
+}
+
+pub fn Cache.pack(mut c: Cache, lines: Vec<Line>, carton: Dims) -> Option<Vec<Placement>> {
+    let key = "${std.json.encode(lines)}${std.json.encode(carton)}"
+    if c.kept.get_cloned(key) is .Some(hit) { return hit }
+    if c.kept.len() > 300 { c.kept.clear() }
+    let found = pack_mixed(lines, carton, 120, 1)
+    c.kept.insert(move key, found.clone())
+    found
+}
+
+pub fn order_content(lines: Vec<Line>) -> f64 {
+    let t: f64 = 0.0
+    for ln in lines { t += volume(ln) * ln.qty.to_f64() }
+    t
+}
+
+/// The first check a carton failed. Only `Trial` depends on the search; the others are certain.
+@derive(Copy, Eq)
+pub enum Reason { Size, Volume, Trial, Weight }
+
+pub struct Why {
+    pub code: Reason
+    pub text: str
+}
+
+pub struct Candidate {
+    pub carton: Carton
+    pub placements: Option<Vec<Placement>>
+    pub why: Option<Why>
+    /// Kilograms; nothing when some goods have no known weight.
+    pub gross: Option<f64>
+    pub void: f64
+    pub freight: f64
+    pub cost: f64
+    pub total: f64
+    pub pallet: f64
+}
+pub fn Candidate.fits(c: Candidate) -> bool { c.why.is_none() }
+pub fn Candidate.failed(c: Candidate, code: Reason) -> bool {
+    match c.why { .Some(w) => w.code == code, .None => false }
+}
+
+pub fn carton_freight(p: Project, size: Dims) -> f64 { p.freight.container * litres(size) / (p.freight.m3 * 1000.0) }
+
+/// One carton checked against one order: does every item go in, is there enough room, is it light enough
+/// to lift, and can it really be packed.
+pub fn try_carton(p: Project, mut cache: Cache, lines: Vec<Line>, carton: Carton) -> Candidate {
+    let inner = usable(carton.size)
+    let content = order_content(lines)
+    let limit = p.rules.max_gross
+    let known = true
+    let grams: f64 = 0.0
+    let stuck: Option<u64> = .None
+    for i in 0..lines.len() {
+        let ln = lines[i]
+        if ln.qty == 0 { continue }
+        if ln.weight == 0.0 { known = false }
+        grams += ln.weight * ln.qty.to_f64()
+        if stuck.is_none() && too_big(ln, inner) { stuck = .Some(i) }
+    }
+    let gross: Option<f64> = if known { .Some((grams + carton.weight) / 1000.0) } else { .None }
+    let why: Option<Why> = .None
+    let placements: Option<Vec<Placement>> = .None
+    if stuck is .Some(i) {
+        let b = lines[i].r#box
+        why = .Some(Why { code: .Size, text: if lines[i].upright && b.h > inner.h { "高度不足 ${short(b.h - inner.h, 1)} 公分" } else { "單件太大" } })
+    } else if content > litres(inner) + EPS {
+        why = .Some(Why { code: .Volume, text: "容量不足" })
+    } else {
+        placements = cache.pack(lines, carton.size)
+        if placements.is_none() {
+            why = .Some(Why { code: .Trial, text: "排不進去" })
+        } else if (gross ?? 0.0) > limit {
+            why = .Some(Why { code: .Weight, text: "超過 ${plain(limit)} 公斤" })
+        }
+    }
+    let freight = carton_freight(p, carton.size)
+    Candidate {
+        carton: carton.clone(), placements: move placements, why: move why, gross, void: void_ratio(litres(carton.size), content),
+        freight, cost: carton.cost, total: freight + carton.cost, pallet: pallet_layer(carton.size),
+    }
+}
+
+/// All shared cartons checked against this order, lowest carton price plus freight first.
+pub fn carton_candidates(p: Project, mut cache: Cache, lines: Vec<Line>) -> Vec<Candidate> {
+    let out: Vec<Candidate> = []
+    for c in p.cartons {
+        if !c.custom { out.push(try_carton(p, mut cache, lines, c)) }
+    }
+    out.sort_by { a, b =>
+        match a.total.cmp(b.total) {
+            .Equal => litres(a.carton.size).cmp(litres(b.carton.size))
+            other => other
+        }
+    }
+    out
+}
+
+pub fn first_fit(all: Vec<Candidate>) -> Option<u64> { all.find_index { c => c.fits() } }
+
+/// The fewest cartons that keep every one of them under the weight limit.
+pub fn boxes_needed(p: Project, lines: Vec<Line>) -> f64 {
+    let lightest = std.f64.INFINITY
+    for c in p.cartons { if !c.custom { lightest = std.f64.min(lightest, c.weight) } }
+    let grams: f64 = 0.0
+    for ln in lines { grams += ln.weight * ln.qty.to_f64() }
+    std.f64.ceil(grams / std.f64.max(1.0, p.rules.max_gross * 1000.0 - lightest))
+}
+
+/// Why the first carton that works is the one to use.
+pub fn explain(all: Vec<Candidate>) -> str {
+    let .Some(i) = first_fit(all) else { return "" }
+    if i == 0 { return "這是最便宜的一種外箱。" }
+    let (trial, heavy) = (false, false)
+    for c in all.view_of()[0..i] {
+        if c.failed(.Trial) { trial = true }
+        if c.failed(.Weight) { heavy = true }
+    }
+    "另外 ${i} 種更便宜的外箱${if trial { "試排後" } else { "" }}都${if heavy { "超重或" } else { "" }}放不下。"
+}
+
+/// Goods of an order with the box, weight and handling of the scheme in use. Items without a scheme are left out.
+pub fn order_lines(p: Project, order: Vec<(str, u64)>) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for (code, qty) in order {
+        let .Some(sku) = p.sku(code) else { continue }
+        let .Some(base) = p.baseline(code) else { continue }
+        let pack: f64 = 0.0
+        for c in base.components { if c.layer == .Sales { pack += c.weight * c.qty } }
+        out.push(Line {
+            label: code.clone(), r#box: base.r#box, qty, upright: sku.upright, top_clear: sku.top_clear,
+            weight: if sku.weight != 0.0 { sku.weight + pack } else { 0.0 },
+        })
+    }
+    out
+}
