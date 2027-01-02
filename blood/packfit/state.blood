@@ -1,0 +1,141 @@
+/// What the person has open and chosen. The project itself is part of it.
+namespace packfit
+
+@derive(Copy, Eq)
+pub enum Saved { Saved, Dirty, Saving, Offline, Expired, Conflict }
+
+/// The company workspace that is open.
+@derive(Eq)
+pub struct Team {
+    pub id: str
+    pub name: str
+    pub role: str
+    pub revision: f64
+    pub state: Saved
+    /// Moment of the last save; empty when unknown.
+    pub at: str
+}
+@derive(std.Json, Eq)
+pub struct User { pub id: str, pub email: str }
+@derive(Eq)
+pub struct Impact { pub item: str, pub draft: Change }
+
+@derive(std.Json)
+pub struct AuditLine { pub at: str, pub email: str = "", pub text: str = "" }
+@derive(std.Json)
+pub struct Revision { pub revision: f64, pub saved_at: str, pub saved_email: str = "" }
+@derive(std.Json)
+pub struct Member { pub user_id: str, pub email: str = "", pub role: str, pub joined_at: str }
+@derive(std.Json)
+pub struct Invite { pub email: str, pub role: str, pub created_at: str }
+/// Lists that only the server has.
+pub enum Remote {
+    Nothing
+    History { audit: Vec<AuditLine>, revisions: Vec<Revision> }
+    Members { members: Vec<Member>, invites: Vec<Invite> }
+}
+
+pub struct Desk {
+    pub project: Project
+    pub team: Option<Team>
+    pub user: Option<User>
+    pub now: Now
+    /// Minutes east of UTC.
+    pub zone: i64
+    pub sku: str = ""
+    pub view: str = ""
+    pub bom: str = ""
+    pub doc: str = ""
+    pub customer: str = ""
+    pub batch: str = ""
+    pub find: str = ""
+    pub status: str = ""
+    pub shown: u64 = 50
+    pub order_name: str = ""
+    pub lines: Vec<(str, u64)> = []
+    pub fixed: str = ""
+    pub impact: Impact = Impact { item: "", draft: Change.none() }
+    pub error: str = ""
+    pub remote: Remote = Remote.Nothing
+}
+
+pub const ROLES: [(str, str); 4] = [("admin", "管理者"), ("manager", "主管"), ("editor", "編輯"), ("viewer", "檢視")]
+pub fn role_name(role: str) -> str {
+    for (k, v) in ROLES { if k == role { return v.clone() } }
+    ""
+}
+pub fn Desk.role(d: Desk) -> str { match d.team { .Some(t) => t.role.clone(), .None => "" } }
+pub fn Desk.can_edit(d: Desk) -> bool { d.team.is_none() || (["admin", "manager", "editor"].any { x => x == d.role() }) }
+pub fn Desk.can_approve(d: Desk) -> bool { d.team.is_none() || (["admin", "manager"].any { x => x == d.role() }) }
+pub fn Desk.is_admin(d: Desk) -> bool { d.role() == "admin" }
+
+/// Show another project: nothing chosen, nothing searched.
+pub fn Desk.open(mut d: Desk, move p: Project) {
+    d.project = move p
+    d.view = ""
+    d.impact = Impact { item: "", draft: Change.none() }
+    d.error = ""
+    d.batch = ""
+    d.clear_search()
+    d.settle()
+}
+pub fn Desk.clear_search(mut d: Desk) {
+    d.find = ""
+    d.status = ""
+    d.shown = 50
+}
+
+priv fn kept(p: Project, id: str, sku: str) -> str {
+    if p.scheme_at(id).is_some() { return id.clone() }
+    if p.baseline_at(sku) is .Some(i) { return p.schemes[i].id.clone() }
+    if p.schemes.is_empty() { "" } else { p.schemes[0].id.clone() }
+}
+/// Every item code of a packaging material with its newest line, in the order they first appear.
+pub fn packaging_items(p: Project) -> Vec<Component> {
+    let out: Vec<Component> = []
+    let at: Map<str, u64> = Map.new()
+    for s in p.schemes {
+        for c in s.components {
+            if at.get_cloned(c.item) is .Some(i) { out[i] = c.clone() } else {
+                at.insert(c.item.clone(), out.len())
+                out.push(c.clone())
+            }
+        }
+    }
+    out
+}
+
+/// Point selections that no longer exist at something that does.
+pub fn Desk.settle(mut d: Desk) {
+    if d.project.sku(d.sku).is_none() {
+        let next = if d.project.skus.is_empty() { "" } else { d.project.skus[0].sku.clone() }
+        for k in d.project.skus {
+            if d.project.schemes.view_of().any({ s => s.sku == k.sku }) {
+                next = k.sku.clone()
+                break
+            }
+        }
+        d.sku = move next
+    }
+    d.bom = kept(d.project, d.bom, d.sku)
+    d.doc = kept(d.project, d.doc, d.sku)
+    d.customer = kept(d.project, d.customer, d.sku)
+    if d.project.carton(d.fixed).is_none() { d.fixed = if d.project.cartons.is_empty() { "" } else { d.project.cartons[0].code.clone() } }
+    d.lines = d.lines.filter { x => d.project.sku(x.0).is_some() && d.project.baseline_at(x.0).is_some() }
+    let list = d.project.schemes_for(d.sku)
+    if !list.is_empty() && !(list.any { s => s.id == d.view }) {
+        let evs: Vec<Ev> = list.map { s => evaluate(d.project, s) }
+        d.view = list[best_scheme(evs) ?? 0].id.clone()
+    }
+    let items = packaging_items(d.project)
+    if !items.is_empty() && !(items.any { c => c.item == d.impact.item }) {
+        let liner = items.any { c => c.item == "PK-IN-DF12" }
+        d.impact = Impact { item: if liner { "PK-IN-DF12" } else { items[0].item.clone() }, draft: Change.none() }
+    }
+}
+
+/// Sample orders whose goods all exist in this project.
+pub fn presets(p: Project) -> Vec<Sample> {
+    sample_orders().filter { o => o.lines.all { x => p.sku(x.0).is_some() && p.baseline_at(x.0).is_some() } }
+}
+pub fn Project.item_name(p: Project, sku: str) -> str { match p.sku(sku) { .Some(k) => k.name.clone(), .None => sku.clone() } }

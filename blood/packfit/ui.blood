@@ -1,0 +1,69 @@
+/// Formatting and small components shared by the pages.
+namespace packfit
+
+/// Text that somebody typed, made safe for a page.
+pub fn esc(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    let bytes: [u8] = s
+    let from: u64 = 0
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        let safe = if b == '&' { "&amp;" } else if b == '<' { "&lt;" } else if b == '>' { "&gt;" } else if b == '"' { "&quot;" } else if b == '\'' { "&#39;" } else { "" }
+        if safe.is_empty() { continue }
+        out.push(s[from..i])
+        out.push(safe)
+        from = i + 1
+    }
+    out.push(s[from..s.len()])
+    out
+}
+pub fn cat(parts: Vec<str>) -> str { std.text.join(parts, "") }
+
+/// 2026-12-24 as 2026 年 12 月 24 日.
+pub fn zh_date(d: str) -> str {
+    if d.len() < 10 { return d.clone() }
+    "${d[0..4]} 年 ${std.num.parse_u64(d[5..7]) ?? 0} 月 ${std.num.parse_u64(d[8..10]) ?? 0} 日"
+}
+priv fn two_digits(n: i64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+/// A moment in UTC as the clock on the wall shows it: 2026/12/24 09:30. `zone` is minutes east of UTC.
+pub fn zh_time(at: str, zone: i64) -> str {
+    let t = std.time.parse_rfc3339(at) catch { _ => { return "" } }
+    let d = std.time.at_offset(t, zone * 60)
+    "${d.date.year}/${d.date.month.to_u64()}/${d.date.day.to_u64()} ${two_digits(d.time.hour.to_i64())}:${two_digits(d.time.minute.to_i64())}"
+}
+
+pub fn opts(list: Vec<(str, str)>, value: str) -> str {
+    let out = ""
+    for (v, t) in list { out.push("<option value=\"${esc(v)}\"${if v == value { " selected" } else { "" }}>${esc(t)}</option>") }
+    out
+}
+/// One choice in a row of buttons: value, text, small text.
+pub struct Choice { pub value: str, pub text: str, pub small: str = "" }
+pub fn choice(value: str, text: str, small: str) -> Choice { Choice { value: value.clone(), text: text.clone(), small: small.clone() } }
+
+pub fn seg(name: str, list: Vec<Choice>, value: str, label: str) -> str {
+    let out = "<fieldset class=\"seg\"><legend class=\"sr\">${label}</legend>"
+    for c in list {
+        out.push("<label><input type=\"radio\" name=\"${name}\" data-set=\"${name}\" value=\"${esc(c.value)}\"${if c.value == value { " checked" } else { "" }}>${esc(c.text)}${if c.small.is_empty() { "" } else { "<small>${esc(c.small)}</small>" }}</label>")
+    }
+    out.push("</fieldset>")
+    out
+}
+pub fn tag(state: str, text: str) -> str { "<span class=\"tag ${state}\">${text}</span>" }
+/// A drawn sign, the same on every system. It always stands beside text that says the same.
+pub fn icon(state: State) -> str {
+    let path = match state { .Ok => "M3.5 8.6l3 3 6-7", .Todo => "M8 3v6.2M8 12.6v.1", .Fail => "M4 4l8 8M12 4l-8 8", .Info => "M4 8h8" }
+    "<svg class=\"icon\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"${path}\"/></svg>"
+}
+pub fn pass_tag(ok: bool) -> str { if ok { tag("ok", "通過") } else { tag("todo", "待改善") } }
+/// A heading that starts with # stands over numbers.
+pub fn grid(head: [str], rows: Vec<str>, class: str) -> str {
+    let out = "<div class=\"scroll\"><table class=\"${class}\"><thead><tr>"
+    for h in head { if h.starts_with("#") { out.push("<th class=\"num\">${h[1..h.len()]}</th>") } else { out.push("<th>${h}</th>") } }
+    out.push("</tr></thead><tbody>")
+    for r in rows { out.push(r) }
+    out.push("</tbody></table></div>")
+    out
+}
+/// Grey rows that stand in for a list while the server answers.
+pub fn skeleton(text: str, rows: u64) -> str { "<div class=\"skeleton\" role=\"status\"><span class=\"sr\">${esc(text)}</span>${std.text.repeat("<i></i>", rows)}</div>" }

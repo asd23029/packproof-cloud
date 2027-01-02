@@ -79,6 +79,19 @@ priv fn measured(r: Option<packfit.Measured>) -> Option<Size> {
     .Some(Size { l: m.l, w: m.w, h: m.h, exact: [m.exact[0], m.exact[1], m.exact[2]], error: m.error, corners: move corners, lid: m.lid, share: m.match_, sure: m.sure })
 }
 
+@derive(std.Json)
+struct Piece { sku: str, qty: u64 }
+@derive(std.Json)
+struct Screen {
+    project: packfit.Project, tab: str, role: str = "", user: Option<packfit.User>, sku: str = "", view: str = "", bom: str = "", doc: str = "", customer: str = "", batch: str = "", find: str = "", status: str = ""
+    shown: u64 = 50, order: str = "", fixed: str = "", error: str = "", item: str = "", supplier: Option<str>, material: Option<str>, weight: Option<f64>, cost: Option<f64>, lines: Vec<Piece> = [], light: bool = false, loaded: bool = false
+    audit: Vec<packfit.AuditLine> = [], revisions: Vec<packfit.Revision> = [], members: Vec<packfit.Member> = [], invites: Vec<packfit.Invite> = []
+}
+@derive(std.Json)
+struct Drawn { id: str, group: str, carton: packfit.Dims, full: packfit.Dims, count: u64, steps: str }
+@derive(std.Json)
+struct Shown { html: str, views: Vec<Drawn> }
+
 priv fn boxes(ps: Vec<packfit.Placement>) -> Vec<Box> { ps.map { p => Box { l: p.l, w: p.w, h: p.h, x: p.x, y: p.y, z: p.z } } }
 
 priv fn run(mut cache: packfit.Cache, op: str, input: [u8]) -> Vec<u8> fails { std.json.Bad, packfit.NotAProject } {
@@ -147,6 +160,22 @@ priv fn run(mut cache: packfit.Cache, op: str, input: [u8]) -> Vec<u8> fails { s
                 return text(std.json.encode(Paper { corners: corners.map { c => [c.x, c.y] }, vague: move vague }))
             }
             text(std.json.encode(measured(packfit.fit_box(photo, marks, q.reach))))
+        }
+        "page" => {
+            let q = std.json.decode_bytes<Screen>(input)?
+            let d = packfit.Desk {
+                project: q.project.clone(), team: .None, user: q.user.clone(), now: now(), zone: 480, sku: q.sku.clone(), view: q.view.clone(), bom: q.bom.clone(), doc: q.doc.clone(), customer: q.customer.clone(),
+                batch: q.batch.clone(), find: q.find.clone(), status: q.status.clone(), shown: q.shown, order_name: q.order.clone(), fixed: q.fixed.clone(), error: q.error.clone(),
+                impact: packfit.Impact { item: q.item.clone(), draft: packfit.Change { supplier: q.supplier.clone(), material: q.material.clone(), weight: q.weight, cost: q.cost } },
+            }
+            for l in q.lines { d.lines.push((l.sku.clone(), l.qty)) }
+            if !q.role.is_empty() { d.team = .Some(packfit.Team { id: "t", name: "甲", role: q.role.clone(), revision: 1.0, state: .Saved, at: "" }) }
+            if q.tab == "history" && q.loaded { d.remote = packfit.Remote.History { audit: q.audit.clone(), revisions: q.revisions.clone() } }
+            if q.tab == "members" && q.loaded { d.remote = packfit.Remote.Members { members: q.members.clone(), invites: q.invites.clone() } }
+            d.settle()
+            let page = packfit.page(d, mut cache, q.tab)
+            let views: Vec<Drawn> = page.views.map { v => Drawn { id: v.id.clone(), group: v.group.clone(), carton: v.carton, full: v.full, count: v.boxes.len(), steps: packfit.paint(v, packfit.Angle {}, 420.0, 300.0, q.light) } }
+            text(std.json.encode(Shown { html: page.html.clone(), views: move views }))
         }
         _ => text("{\"failed\":\"op\"}")
     }

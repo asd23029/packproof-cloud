@@ -163,5 +163,59 @@ slack = 1e-9;
 section('拍照量測', from);
 }
 
+// ------------------------------------------------------------------ pages and drawings
+if (part('pages')) {
+from = checks; seed = 3;
+process.env.TZ = 'Asia/Taipei';
+const USER = { id: 'u1', email: 'boss@example.com' }, kept = { 'packfit-session': JSON.stringify({ user: USER }) };
+globalThis.localStorage = { getItem: (k) => kept[k] ?? null, setItem() {}, removeItem() {} };
+globalThis.fetch = async () => ({ status: 200, json: async () => ({ url: 'http://localhost:1', key: 'k' }) });
+const P = await js('pages.js'), St = await js('store.js'), W = await js('draw.js'), C = await js('cloud.js'), realDate = Date;
+await C.configure();
+globalThis.Date = class extends realDate { constructor(...a) { super(...(a.length ? a : ['2026-12-29T02:03:04.005Z'])); } };
+const theme = {}; globalThis.document = { documentElement: { dataset: theme } }; globalThis.window = { devicePixelRatio: 1 };
+const plain = (h) => h.replace(/\s+/g, ' ').replace(/> </g, '><').replace(/> /g, '>').replace(/ </g, '<').replace(/\d+\.\d{6,}/g, (x) => String(+(+x).toFixed(6)));
+/** What a drawing sends to the canvas, in the form Blood hands it over. */
+const strokes = (v) => {
+  const out = [], r = (x) => Math.round(x * 100) / 100; let path = [], dash = false, lw = 0, arc = null;
+  const c = { setTransform() {}, clearRect() {}, beginPath() { path = []; arc = null; this.done = false; }, moveTo(x, y) { path.push(r(x), r(y)); }, lineTo(x, y) { path.push(r(x), r(y)); }, closePath() { this.shape = ['p', '', '', 1.1, 0, ...path]; out.push(this.shape); },
+    setLineDash(d) { dash = d.length > 0; }, stroke() { this.shape[2] = this.strokeStyle; this.shape[4] = +dash; }, arc(x, y, q) { arc = [r(x), r(y), q]; }, fill() { if (arc) out.push(['d', this.fillStyle, ...arc]); else this.shape[1] = this.fillStyle; } };
+  W.mount3d({ clientWidth: 420, clientHeight: 300, getContext: () => c, isConnected: false }, { ...v, group: `${v.group}${Math.random()}` });
+  return [...out, 0];
+};
+const showPage = (name, q, tab, { role = '', user = null, loaded = false, remote = {}, light = false, ...set } = {}) => {
+  const S = St.S, zero = { sku: '', view: '', bom: '', doc: '', customer: '', batch: '', find: '', status: '', shown: 50, orderName: '', lines: {}, fixed: '', impact: null, error: '' };
+  Object.assign(S, zero, set, { project: structuredClone(q), team: role ? { id: 't', name: '甲', role } : null });
+  theme.theme = light ? 'light' : 'dark';
+  St.settle(); P.resetViews();
+  const draft = set.impact?.draft ?? {}, html = P.page[tab](loaded ? remote : undefined), list = P.views;
+  const got = blood('page', { project: clean(q), tab, role, user: USER, loaded, light, ...remote, sku: set.sku, view: set.view, bom: set.bom, doc: set.doc, customer: set.customer, batch: set.batch, find: set.find, status: set.status, shown: set.shown, order: set.orderName, fixed: set.fixed, error: set.error,
+    item: set.impact?.item, ...draft, lines: Object.entries(set.lines ?? {}).map(([sku, qty]) => ({ sku, qty })) });
+  const a = plain(html), b = plain(got.html ?? JSON.stringify(got));
+  let i = 0; while (i < a.length && a[i] === b[i]) i++;
+  same(`${name}${tab} `, a === b ? '' : a.slice(Math.max(0, i - 60), i + 80), a === b ? '' : b.slice(Math.max(0, i - 60), i + 80));
+  same(`${name}${tab} drawings `, list.map((v) => ({ id: v.id, count: v.placements.length })), got.views?.map((v) => ({ id: v.id, count: v.count })));
+  list.forEach((v, k) => { slack = 0.011; same(`${name}${tab} ${v.id} `, strokes(v), JSON.parse(got.views[k].steps)); slack = 1e-9; });
+};
+const TABS = Object.keys(P.page), lines = { 'DF-12': 2, 'PS-220': 6, 'SP-02': 10 };
+const odd = D.scenario(); odd.company = '<&">\''; odd.skus[0].name = "<b>'風扇'</b>"; odd.skus[1].food = true; odd.skus[2].annual = 0; odd.schemes[1].name = 'A & "B"'; odd.schemes[3].components[0].qty = 2; odd.schemes[0].status = 'needs_review'; odd.materials[0].family = '自訂'; odd.cartons[3].cost = 12.345; odd.rules.maxVoid = 0.333; odd.freight.container = 77777; odd.sample = false;
+const empty = { ...D.scenario(), skus: [], schemes: [], approvals: [], batches: [], docs: {}, log: [] }, bare = D.scenario(); bare.schemes = bare.schemes.filter((s) => s.sku !== 'DF-12'); bare.approvals = bare.approvals.filter((a) => a.sku !== 'DF-12');
+const many = D.scenario(); many.log = Array.from({ length: 9 }, (_, i) => ({ time: `2026-12-${20 + i}T18:0${i}:00.000Z`, text: `修改 <${i}>` })); for (let i = 0; i < 70; i++) { many.batches.push({ no: `X${i}`, sku: ['DF-12', 'SP-02', 'PS-220'][i % 3], date: `20${24 + (i % 4)}-0${1 + (i % 9)}-15`, qty: i, customer: '' }); many.skus.push({ ...many.skus[1], sku: `N${i}`, name: `品項${i}` }); }
+const lot = D.scenario(); lot.freight.plan = 'lot'; lot.skus[0].lot = 1000;
+const when = '2026-12-27T08:15:30.123456+00:00', remote = { audit: [{ at: when, email: 'a@b.c', text: '改 <x>' }], revisions: [{ revision: 7, saved_at: when, saved_email: 'a@b.c' }, { revision: 6, saved_at: when, saved_email: 'd@b.c' }], members: [{ user_id: 'u1', email: 'boss@example.com', role: 'admin', joined_at: when }, { user_id: 'u2', email: 'x@b.c', role: 'viewer', joined_at: when }], invites: [{ email: 'new@b.c', role: 'editor', created_at: when }] };
+for (const [name, q] of [['scenario ', D.scenario()], ['liner ', D.linerCase()], ['odd ', odd], ['empty ', empty], ['bare ', bare], ['many ', many], ['lot ', lot]]) for (const tab of TABS) {
+  showPage(name, q, tab, { lines });
+  for (const role of ['admin', 'manager', 'editor', 'viewer']) for (const loaded of [false, true]) if (loaded || role === 'viewer' || role === 'manager') showPage(`${name}${role} `, q, tab, { role, loaded, remote, lines });
+}
+for (const q of [D.scenario(), D.linerCase(), odd, lot]) for (const s of q.schemes) { showPage(`view ${s.id} `, q, 'schemes', { sku: s.sku, view: s.id, light: true }); showPage(`bom ${s.id} `, q, 'bom', { bom: s.id }); showPage(`doc ${s.id} `, q, 'documents', { doc: s.id }); }
+for (const find of ['風扇', 'df', 'ps-220', 'zz', ' 方案 a', 'X1']) for (const status of ['', 'draft', 'approved', 'todo', 'needs_review']) { showPage(`find ${find} ${status} `, many, 'dashboard', { find, status }); showPage(`find ${find} `, many, 'batches', { find, batch: 'X1' }); }
+for (const batch of ['B01', 'B05', 'X3', 'X4', 'X0', '']) { showPage(`batch ${batch} `, D.linerCase(), 'batches', { batch }); showPage(`batch ${batch} `, many, 'batches', { batch, shown: 100 }); }
+for (let i = 0; i < 60; i++) showPage(`order ${i} `, [D.scenario(), odd][i % 2], 'orders', { lines: { 'DF-12': pick(4), 'PS-220': pick(25) * pick(2), 'SP-02': pick(40) }, fixed: ['CT-STD', 'CT-4030', 'CT-6040'][i % 3], orderName: ['訂單甲', 'custom'][i % 2] });
+for (const draft of [{}, { supplier: '供應商乙', weight: 96, cost: 7.2 }, { material: 'EPS' }, { weight: 90 }, { weight: 500 }]) for (const item of ['PK-IN-DF12', 'PK-PE-01', 'PK-TP-02']) for (const q of [D.scenario(), D.linerCase()]) showPage(`impact ${item} `, q, 'impact', { impact: { item, draft } });
+showPage('error ', D.scenario(), 'erp', { error: '錯 <b>' });
+globalThis.Date = realDate;
+section('頁面與 3D 圖', from);
+}
+
 console.log(wrong ? `${wrong} 項不同` : `全部相同，共 ${checks} 項`);
-process.exitCode = wrong ? 1 : 0;
+process.exit(wrong ? 1 : 0);

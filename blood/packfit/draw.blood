@@ -1,0 +1,208 @@
+/// Drawings: top view of a carton (SVG) and a view in space that can be turned. The latter is a list of
+/// strokes and fills for the canvas; the browser only carries them out.
+namespace packfit
+
+pub const COLORS: [str; 7] = ["#257de0", "#f47230", "#00a884", "#8b6fd6", "#d9a406", "#c2496b", "#5b6b73"]
+/// The colour of each item, by its place in the project.
+pub fn color_of(p: Project, sku: str) -> str {
+    for i in 0..p.skus.len() { if p.skus[i].sku == sku { return COLORS[i % 7].clone() } }
+    COLORS[0].clone()
+}
+
+/// Top view to scale. `full` holds the largest length and width in the comparison, so drawings share one scale.
+pub fn top_view(carton: Dims, placements: Vec<Placement>, full: Dims, color: str) -> str {
+    let (l, w, y0) = (carton.l, carton.w, full.w - carton.w)
+    let out = "<svg class=\"topview\" viewBox=\"-1 -1 ${plain(full.l + 2.0)} ${plain(full.w + 2.0)}\" style=\"width:100%\" role=\"img\" aria-label=\"外箱俯視圖，長 ${plain(l)} 公分、寬 ${plain(w)} 公分\"><rect class=\"tray\" x=\"0\" y=\"${plain(y0)}\" width=\"${plain(l)}\" height=\"${plain(w)}\"/>"
+    for p in placements {
+        if p.z < 0.01 { out.push("<rect x=\"${plain(1.0 + p.x)}\" y=\"${plain(y0 + 1.0 + p.y)}\" width=\"${plain(p.l)}\" height=\"${plain(p.w)}\" fill=\"${color}\" stroke=\"${color}\"/>") }
+    }
+    out.push("</svg>")
+    out
+}
+
+/// A drawing in space that stands on the page under `id`. Drawings of one group turn together.
+pub struct View {
+    pub id: str
+    pub group: str
+    pub carton: Dims
+    /// The goods, each with the colour it is drawn in.
+    pub boxes: Vec<(Placement, str)>
+    /// The largest carton on the page: one scale for all.
+    pub full: Dims
+    /// Goods already loaded.
+    pub show: u64
+}
+pub fn view_of(id: str, group: str, carton: Dims, full: Dims, placements: Vec<Placement>, p: Project) -> View {
+    let boxes: Vec<(Placement, str)> = placements.map { b => (b.clone(), color_of(p, b.label)) }
+    View { id: id.clone(), group: group.clone(), carton, show: boxes.len(), boxes: move boxes, full }
+}
+
+@derive(Copy)
+pub struct Angle { pub yaw: f64 = 0.72, pub pitch: f64 = 0.55 }
+pub fn Angle.turned(a: Angle, yaw: f64, pitch: f64) -> Angle { Angle { yaw: a.yaw + yaw, pitch: std.f64.max(0.08, std.f64.min(1.45, a.pitch + pitch)) } }
+
+/// The carton is drawn in cardboard with its flaps open, so it reads as a box; lighter for the light theme and paper.
+struct Ink { wall: str, floor: str, flap: str, edge: str, dot: str, faces: [f64; 3], line: Option<str> }
+priv fn ink(light: bool) -> Ink {
+    if light { Ink { wall: "#efe4d3", floor: "#e2d3bd", flap: "#e9dac4", edge: "#85684a", dot: "#b09a7d", faces: [-0.12, -0.32, 0.28], line: .Some("rgba(255,255,255,.9)") } } else { Ink { wall: "#16120d", floor: "#1f1912", flap: "#2a2219", edge: "#b0987a", dot: "#5b4e3e", faces: [-0.74, -0.84, -0.6], line: .None } }
+}
+priv fn hex2(s: str, at: u64) -> f64 {
+    let n: u64 = 0
+    for i in at..at + 2 {
+        let b = s.byte(i)
+        n = n * 16 + (if b >= 'a' { b - 'a' + 10 } else { b - '0' }).to_u64()
+    }
+    n.to_f64()
+}
+priv fn shade(hex: str, k: f64) -> str {
+    let out = "rgb("
+    for i in 0..3u64 {
+        let v = hex2(hex, 1 + i * 2)
+        if i > 0 { out.push(",") }
+        out.push(plain(round(if k > 0.0 { v + (255.0 - v) * k } else { v * (1.0 + k) })))
+    }
+    out.push(")")
+    out
+}
+
+/// Back-to-front order of non-overlapping boxes seen from direction v (orthographic).
+pub fn paint_order(boxes: Vec<(Placement, str)>, v: [f64; 3]) -> Vec<u64> {
+    let n = boxes.len()
+    let after: Vec<Vec<u64>> = []
+    let wait: Vec<u64> = []
+    let depth: Vec<f64> = []
+    for b in boxes {
+        after.push([])
+        wait.push(0)
+        let p = b.0
+        depth.push((p.x + p.l / 2.0) * v[0] + (p.y + p.w / 2.0) * v[1] + (p.z + p.h / 2.0) * v[2])
+    }
+    for i in 0..n {
+        for j in i + 1..n {
+            let a = boxes[i].0
+            let b = boxes[j].0
+            let (i_first, j_first) = (false, false)
+            for k in 0..3u64 {
+                let (a0, a1) = match k { 0 => (a.x, a.x + a.l), 1 => (a.y, a.y + a.w), _ => (a.z, a.z + a.h) }
+                let (b0, b1) = match k { 0 => (b.x, b.x + b.l), 1 => (b.y, b.y + b.w), _ => (b.z, b.z + b.h) }
+                if a1 <= b0 + 1e-6 { if v[k] > 0.0 { i_first = true } else { j_first = true } }
+                if b1 <= a0 + 1e-6 { if v[k] > 0.0 { j_first = true } else { i_first = true } }
+            }
+            if i_first && !j_first {
+                after[i].push(j)
+                wait[j] += 1
+            }
+            if j_first && !i_first {
+                after[j].push(i)
+                wait[i] += 1
+            }
+        }
+    }
+    let done: Vec<bool> = boxes.map { b => false }
+    let out: Vec<u64> = []
+    while out.len() < n {
+        let next: Option<u64> = .None
+        for free in [true, false] {                                      // a ring of boxes has no free one: then take the farthest
+            for i in 0..n {
+                if done[i] || free && wait[i] > 0 { continue }
+                if (match next { .None => true, .Some(k) => depth[i] < depth[k] }) { next = .Some(i) }
+            }
+            if next.is_some() { break }
+        }
+        let .Some(i) = next else { break }
+        done[i] = true
+        out.push(i)
+        for j in after[i].clone() { if wait[j] > 0 { wait[j] -= 1 } }
+    }
+    out
+}
+
+/// A list of drawing steps as JSON: ["p", fill, line, width, dashed, x, y, …] is a closed shape,
+/// ["d", fill, x, y, radius] a dot.
+struct Steps { out: str }
+priv fn cut2(v: f64) -> str { plain(round(v * 100.0) / 100.0) }
+priv fn Steps.poly(mut s: Steps, ps: [[f64; 2]; 4], fill: str, line: str, dashed: bool) {
+    s.out.push("[\"p\",\"${fill}\",\"${line}\",1.1,${if dashed { "1" } else { "0" }}")
+    for p in ps { s.out.push(",${cut2(p[0])},${cut2(p[1])}") }
+    s.out.push("],")
+}
+
+const FLAP: f64 = 0.34
+
+/// Where a point of the carton lands on the canvas.
+@derive(Copy)
+struct Lens { l: f64, w: f64, h: f64, sy: f64, cy: f64, sp: f64, cp: f64, scale: f64, cx: f64, mid: f64 }
+priv fn Lens.at(k: Lens, x: f64, y: f64, z: f64) -> [f64; 2] {
+    let (a, b, d) = (x - k.l / 2.0, y - k.w / 2.0, z - k.h / 2.0)
+    [k.cx + (-k.sy * a + k.cy * b) * k.scale, k.mid - (-k.sp * k.cy * a - k.sp * k.sy * b + k.cp * d) * k.scale]
+}
+/// One side of a box: `axis` 0, 1, 2 is length, width, height; `max` the far side.
+priv fn Lens.face(k: Lens, b: Placement, axis: u64, max: bool) -> [[f64; 2]; 4] {
+    let (x0, x1, y0, y1, z0, z1) = (b.x, b.x + b.l, b.y, b.y + b.w, b.z, b.z + b.h)
+    if axis == 0 {
+        let x = if max { x1 } else { x0 }
+        return [k.at(x, y0, z0), k.at(x, y1, z0), k.at(x, y1, z1), k.at(x, y0, z1)]
+    }
+    if axis == 1 {
+        let y = if max { y1 } else { y0 }
+        return [k.at(x0, y, z0), k.at(x1, y, z0), k.at(x1, y, z1), k.at(x0, y, z1)]
+    }
+    let z = if max { z1 } else { z0 }
+    [k.at(x0, y0, z), k.at(x1, y0, z), k.at(x1, y1, z), k.at(x0, y1, z)]
+}
+/// One top flap, folded outwards.
+priv fn Lens.flap(k: Lens, axis: u64, max: bool) -> [[f64; 2]; 4] {
+    let f = std.f64.min(k.l, k.w) * FLAP
+    let (o, up, s) = (f * 0.86, f * 0.5, f * 0.3)
+    let d = if max { o } else { -o }
+    if axis == 0 {
+        let x = if max { k.l } else { 0.0 }
+        return [k.at(x, 0.0, k.h), k.at(x, k.w, k.h), k.at(x + d, k.w - s, k.h + up), k.at(x + d, s, k.h + up)]
+    }
+    let y = if max { k.w } else { 0.0 }
+    [k.at(0.0, y, k.h), k.at(k.l, y, k.h), k.at(k.l - s, y + d, k.h + up), k.at(s, y + d, k.h + up)]
+}
+
+/// The steps that draw a view on a canvas of this size.
+pub fn paint(view: View, at: Angle, width: f64, height: f64, light: bool) -> str {
+    let (l, w, h, f) = (view.carton.l, view.carton.w, view.carton.h, view.full)
+    let (cy, sy, cp, sp) = (std.f64.cos(at.yaw), std.f64.sin(at.yaw), std.f64.cos(at.pitch), std.f64.sin(at.pitch))
+    let v: [f64; 3] = [cp * cy, cp * sy, sp]
+    let lid = std.f64.min(f.l, f.w) * FLAP
+    let across = hypot(f.l, f.w)
+    let scale = std.f64.min(width / (across + lid * 1.3), height / (across * 0.52 + f.h * 0.86 + lid * 0.9)) * 0.97
+    let k = Lens { l, w, h, sy, cy, sp, cp, scale, cx: width / 2.0, mid: height / 2.0 + lid * 0.32 * scale }
+    let c = ink(light)
+    let s = Steps { out: "[" }
+    let outer = Placement { label: "", x: 0.0, y: 0.0, z: 0.0, l, w, h }
+    for a in [2u64, 0u64, 1u64] { s.poly(k.face(outer, a, v[a] < 0.0), if a == 2 { c.floor } else { c.wall }, c.edge, false) }
+    for a in 0..2u64 { s.poly(k.flap(a, v[a] < 0.0), c.flap, c.edge, false) }
+    if v[2] > 0.0 {
+        let x = 5.0f64
+        while x < l {
+            let y = 5.0f64
+            while y < w {
+                let q = k.at(x, y, 0.0)
+                s.out.push("[\"d\",\"${c.dot}\",${cut2(q[0])},${cut2(q[1])},0.9],")
+                y += 5.0
+            }
+            x += 5.0
+        }
+    }
+    let boxes: Vec<(Placement, str)> = []
+    for i in 0..std.num.min(view.show, view.boxes.len()) {
+        let b = view.boxes[i].0.clone()
+        b.x += 1.0
+        b.y += 1.0
+        boxes.push((move b, view.boxes[i].1.clone()))
+    }
+    for i in paint_order(boxes, v) {
+        let color = boxes[i].1
+        let line = match c.line { .Some(x) => x.clone(), .None => shade(color, 0.22) }
+        for a in 0..3u64 { s.poly(k.face(boxes[i].0, a, v[a] > 0.0), shade(color, c.faces[a]), line, false) }
+    }
+    for a in 0..3u64 { s.poly(k.face(outer, a, v[a] > 0.0), "", c.edge, true) }
+    for a in 0..2u64 { s.poly(k.flap(a, v[a] > 0.0), "", c.edge, false) }
+    s.out.push("0]")
+    s.out
+}
