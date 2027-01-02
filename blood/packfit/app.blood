@@ -1,0 +1,560 @@
+/// The whole program as one value. The browser hands in events, `App.handle` changes the state and leaves
+/// commands for the page in `App.out`. Nothing here waits: what a request is for is written down with it
+/// (see sync.blood), and what a dialog asked is kept until it is answered (see questions.blood).
+namespace packfit
+
+/// What has to happen once the changes at hand are saved.
+pub enum After { Leave, Remote { tab: str }, Approved { version: f64 }, Restored }
+
+/// A save without an answer yet. It is repeated unchanged, so the server can tell it from a new one.
+pub struct Sent { pub key: str, pub base: f64, pub data: str, pub notes: Vec<str> }
+
+pub struct App {
+    pub desk: Desk
+    /// A project is open; the start page is shown otherwise.
+    pub open: bool = false
+    /// Opened with the demonstration account.
+    pub demo: bool = false
+    pub start: Start
+    /// Trial work on this computer.
+    pub local: Option<Project> = .None
+    pub cache: Cache = Cache {}
+    pub out: Out = Out {}
+
+    // What the latest event said about the moment.
+    pub ms: f64 = 0.0
+    pub uuid: str = ""
+
+    // The page.
+    pub hash: str = ""
+    pub home: str = ""
+    pub origin: str = ""
+    pub light: bool = false
+    pub printing: bool = false
+    pub touch: bool = false
+    pub frame: bool = false
+    pub views: Vec<View> = []
+    pub angles: Map<str, Angle> = Map.new()
+    pub drawn: str = ""
+    pub camera: Option<Camera> = .None
+    /// The fieldset a photo is taken for.
+    pub field: str = ""
+    pub asked: Vec<(str, Question)> = []
+    pub asking: bool = false
+    pub next: u64 = 0
+
+    // Saving company data.
+    pub notes: Vec<str> = []
+    pub dirty: bool = false
+    pub running: bool = false
+    pub sent: Option<Sent> = .None
+    pub pause: f64 = 0.0
+    pub after: Vec<After> = []
+
+    // The network.
+    pub config: Option<Config> = .None
+    pub session: Option<Session> = .None
+    /// An access token the server no longer takes.
+    pub stale: str = ""
+    pub renewing: bool = false
+    pub queue: Vec<Call> = []
+    pub flying: Map<str, Call> = Map.new()
+    /// Counts the projects opened, so that late answers about an earlier one are dropped.
+    pub visit: u64 = 0
+    pub arriving: Option<(Org, Stored)> = .None
+    pub link: str = ""
+    /// Name and seed of a company being created, and the key of that request.
+    pub create: (str, str)
+}
+
+pub fn App.new() -> App {
+    let demo = scenario()
+    App {
+        desk: Desk { project: demo.clone(), team: .None, user: .None, now: Now { today: "", at: "" }, zone: 0 },
+        start: Start { demo: move demo }, create: ("", ""),
+    }
+}
+
+pub fn App.say(mut a: App, c: str, fields: [(str, str)]) { a.out.say(c, fields) }
+pub fn App.toast(mut a: App, text: str) { a.out.toast(text) }
+pub fn App.user_email(a: App) -> str { match a.session { .Some(s) => s.user.email.clone(), .None => "" } }
+/// Who signs a record.
+pub fn App.by(a: App) -> str {
+    let mail = a.user_email()
+    if a.desk.team.is_some() && !mail.is_empty() { mail } else { "試用者" }
+}
+
+// ------------------------------------------------------------------ files
+
+/// Hand a file to the person. Signs that file systems refuse become an underscore.
+pub fn App.file(mut a: App, name: str, type: str, bytes: [u8]) {
+    let clean = name.clone()
+    for bad in ["\\", "/", ":", "*", "?", "\"", "<", ">", "|"] { clean = clean.replace(bad, "_") }
+    a.out.say("download", [("name", move clean), ("type", type.clone()), ("data", std.enc.base64_str(bytes, .Standard))])
+}
+pub fn App.workbook(mut a: App, name: str, bytes: [u8]) { a.file(name, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes) }
+
+// ------------------------------------------------------------------ rendering
+
+const NO_TAB: str = "dashboard"
+pub fn App.tab(a: App) -> str {
+    let k = a.hash.strip_prefix("#/") ?? ""
+    for m in MENU { if m.1 == k { return m.1.clone() } }
+    NO_TAB.clone()
+}
+pub fn App.go(mut a: App, tab: str) {
+    if a.tab() == tab && !a.hash.is_empty() { return a.render(true) }
+    a.hash = "#/${tab}"
+    a.say("go", [("hash", a.hash.clone())])
+}
+/// Back to an address without a page.
+pub fn App.go_home(mut a: App) {
+    a.hash = ""
+    a.say("home", [("href", a.home.clone())])
+}
+
+priv fn clock(at: str, zone: i64) -> str {
+    let parts: Vec<str> = zh_time(at, zone).split(" ")
+    parts[parts.len() - 1].clone()
+}
+pub fn App.show_status(mut a: App) {
+    if !a.open { return }
+    let warn = false
+    let text = match a.desk.team {
+        .Some(t) => {
+            warn = t.state == .Offline || t.state == .Expired || t.state == .Conflict
+            match t.state {
+                .Saved => if t.at.is_empty() { "已儲存" } else { "已儲存（${clock(t.at, a.desk.zone)}）" }
+                .Dirty => "儲存中"
+                .Saving => "儲存中"
+                .Offline => "離線，連線後自動儲存"
+                .Expired => "登入過期，尚未儲存"
+                .Conflict => "資料有衝突"
+            }
+        }
+        .None => if a.demo { "${DEMO} 已登入，存在本機" } else { "試用中，存在本機" }
+    }
+    a.say("status", [("text", move text), ("warn", flag(warn))])
+}
+
+priv fn App.frame_html(a: App) -> str {
+    let menu = ""
+    let group = ""
+    for (g, k, t) in MENU {
+        if g != group {
+            group = g.clone()
+            menu.push("<p>${g}</p>")
+        }
+        if k != "members" || a.start.ready { menu.push("<a href=\"#/${k}\">${t}</a>") }
+    }
+    "<a class=\"skip\" href=\"#main\">跳到內容</a><div class=\"frame\"><header class=\"side\"><div class=\"name\">PackFit<small id=\"company\"></small></div><p id=\"status\" class=\"status\" role=\"status\"></p><button class=\"btn menu\" data-menu aria-expanded=\"false\" aria-controls=\"sheet\">選單</button><div class=\"sheet\" id=\"sheet\"><nav aria-label=\"功能\">${menu}</nav><div class=\"tools\"><p id=\"who\"></p><button class=\"btn quiet\" data-do=\"saveFile\">下載備份</button><label class=\"btn quiet\" id=\"load\">載入備份<input class=\"sr\" type=\"file\" accept=\".json\" data-file=\"project\"></label><button class=\"btn quiet\" data-do=\"reset\" id=\"reset\">重設資料</button><button class=\"btn quiet\" data-do=\"theme\" id=\"theme\"></button><button class=\"btn quiet\" data-do=\"leave\" id=\"leave\"></button></div></div></header><main id=\"main\" tabindex=\"-1\"></main></div>"
+}
+
+/// Show what the state says. `top` starts a page afresh; otherwise focus and scroll position stay.
+pub fn App.render(mut a: App, top: bool) {
+    if !a.open { return a.render_start(false) }
+    let tab = a.tab()
+    a.desk.settle()
+    let p = page(a.desk, mut a.cache, tab)
+    if !a.frame {
+        let html = a.frame_html()
+        a.say("root", [("html", move html)])
+        a.frame = true
+    }
+    let team = a.desk.team.is_some()
+    let who = if team { "${a.user_email()}，${role_name(a.desk.role())}" } else { "" }
+    a.say("page", [
+        ("html", p.html.clone()), ("tab", tab.clone()), ("title", "${title_of(tab)}｜PackFit"), ("company", a.desk.project.company.clone()), ("who", move who), ("local", flag(!team)),
+        ("theme", if a.light { "深色" } else { "淺色" }), ("leave", if team { "切換公司或登出" } else { "離開" }), ("top", flag(top)), ("beam", if tab == "schemes" { a.desk.sku.clone() } else { "" }),
+    ])
+    a.views = p.views.clone()
+    a.show_status()
+    a.say("mount", [])
+    if top && team && (tab == "history" || tab == "members") { a.load_remote(tab) }
+}
+
+/// `typed` keeps what the person has entered on the sign-in page.
+pub fn App.render_start(mut a: App, typed: bool) {
+    a.start.email = a.user_email()
+    a.start.kept = match a.local { .Some(p) => !p.log.is_empty(), .None => false }
+    let p = a.start.page(mut a.cache)
+    a.frame = false
+    a.say("title", [("text", "PackFit｜裝箱省成本，合規更輕鬆")])
+    a.say("root", [("html", p.html.clone()), ("typed", flag(typed))])
+    a.mount_start(p)
+}
+priv fn App.mount_start(mut a: App, p: StartPage) {
+    a.views = p.views.clone()
+    a.say("mount", [])
+    if a.drawn != p.drawn && a.views.len() > 0 {
+        let v = a.views[a.views.len() - 1]
+        let (id, n) = (v.id.clone(), v.boxes.len())
+        a.say("load", [("id", move id), ("total", "${n}")])
+    }
+    a.drawn = p.drawn.clone()
+}
+/// The field being typed in stays, everything that depends on it is replaced. The button itself stays too,
+/// or a tap that ends the typing would be lost.
+priv fn App.recount(mut a: App) {
+    let p = a.start.page(mut a.cache)
+    a.say("swap", [("at", ".stage"), ("html", p.stage.clone())])
+    a.say("swap", [("at", ".after"), ("html", p.after.clone())])
+    a.say("swap", [("at", ".reset"), ("html", p.reset.clone())])
+    a.say("disable", [("at", ".go .primary"), ("on", flag(p.stuck))])
+    a.mount_start(p)
+}
+
+/// The steps that draw one canvas at its present size.
+pub fn App.paint(mut a: App, id: str, w: f64, h: f64) -> str {
+    if id == "camera" {
+        let .Some(c) = std.mem.replace(mut a.camera, .None) else { return "[]" }
+        let steps = c.paint(w, h)
+        a.camera = .Some(move c)
+        return steps
+    }
+    let .Some(i) = a.views.find_index({ v => v.id == id }) else { return "[]" }
+    let at = a.angles.get_cloned(a.views[i].group) ?? Angle {}
+    paint(a.views[i], at, w, h, a.light || a.printing)
+}
+priv fn App.paint_group(mut a: App, group: str) {
+    let ids: Vec<str> = a.views.filter({ v => v.group == group }).map { v => v.id.clone() }
+    for id in ids { a.say("paint", [("id", id.clone())]) }
+}
+
+// ------------------------------------------------------------------ projects
+
+/// Record a change: `note` becomes an entry in the activity log.
+pub fn App.commit(mut a: App, note: str) {
+    if !note.is_empty() {
+        let time = a.desk.now.at.clone()
+        if !a.desk.project.log.is_empty() && a.desk.project.log[0].text == note { a.desk.project.log[0].time = move time } else {
+            a.desk.project.log.insert(0, LogLine { time: move time, text: note.clone() }) ?? ()
+        }
+        while a.desk.project.log.len() > 200 { let _ = a.desk.project.log.pop() ?? LogLine { time: "", text: "" } }
+        if a.notes.is_empty() || a.notes[a.notes.len() - 1] != note { a.notes.push(note.clone()) }
+    }
+    if a.desk.team.is_none() {
+        a.notes = []
+        a.out.store(LOCAL, std.json.encode(a.desk.project))
+        a.local = .Some(a.desk.project.clone())
+        return
+    }
+    a.dirty = true
+    a.keep_draft()
+    a.set_state(.Dirty)
+    a.schedule(900.0)
+}
+pub fn App.update(mut a: App, note: str) {
+    a.commit(note)
+    a.render(false)
+}
+pub fn App.open_local(mut a: App, move p: Project) {
+    a.close()
+    a.desk.open(move p)
+    a.open = true
+    a.out.store(LOCAL, std.json.encode(a.desk.project))
+    a.local = .Some(a.desk.project.clone())
+}
+pub fn App.close(mut a: App) {
+    a.say("timer", [("key", "flush"), ("ms", "")])
+    a.visit += 1
+    a.open = false
+    a.desk.team = .None
+    a.desk.remote = Remote.Nothing
+    a.dirty = false
+    a.running = false
+    a.notes = []
+    a.sent = .None
+    a.pause = 0.0
+    a.after = []
+}
+pub fn App.pick_order(mut a: App, name: str) {
+    for o in sample_orders() {
+        if o.name == name {
+            a.desk.order_name = name.clone()
+            a.desk.lines = o.lines.clone()
+        }
+    }
+}
+pub fn App.pick_first_order(mut a: App) {
+    let p = a.desk.project
+    let fixed = if p.carton(FIXED_CARTON).is_some() { FIXED_CARTON.clone() } else if p.cartons.is_empty() { "" } else { p.cartons[0].code.clone() }
+    let samples = presets(p)
+    let first: Vec<(str, u64)> = []
+    for s in p.skus {
+        if p.baseline_at(s.sku).is_some() {
+            first.push((s.sku.clone(), 1))
+            break
+        }
+    }
+    a.desk.fixed = move fixed
+    if samples.is_empty() {
+        a.desk.order_name = "custom"
+        a.desk.lines = move first
+    } else { a.pick_order(samples[0].name) }
+}
+/// The order chosen on the start page goes along into the trial.
+pub fn App.carry_order(mut a: App) {
+    let .Some(i) = a.start.order else { return }
+    let name = sample_orders()[i].name.clone()
+    if !(presets(a.desk.project).any { o => o.name == name }) { return }
+    a.desk.order_name = if a.start.typed.contains(i) { "custom" } else { move name }
+    a.desk.lines = a.start.lines_of(i)
+}
+pub fn free_id(p: Project, sku: str) -> str {
+    let i: u64 = 0
+    while true {
+        let id = "${sku}-S${i}"
+        if p.scheme_at(id).is_none() && !(p.approvals.any { a => a.data.scheme == id }) { return id }
+        i += 1
+    }
+    ""
+}
+pub fn free_code(used: Vec<str>, prefix: str) -> str {
+    let i: u64 = 1
+    while used.contains("${prefix}${i}") { i += 1 }
+    "${prefix}${i}"
+}
+pub fn Project.free_sku(p: Project) -> str {
+    let used: Vec<str> = p.skus.map { s => s.sku.clone() }
+    free_code(used, "P-")
+}
+pub fn new_scheme(p: Project, sku: str, name: str, r#box: Dims, carton: str) -> Scheme {
+    Scheme {
+        id: free_id(p, sku), sku: sku.clone(), name: name.clone(), r#box, carton: carton.clone(), units: 0.0,
+        components: [Component { item: "PK-BX-${sku}", name: "彩盒", material: p.materials[0].code.clone() }],
+    }
+}
+/// Goods measured with the camera become an item with a draft scheme, so every page can use them.
+pub fn App.add_photographed(mut a: App, sku: str, name: str, r#box: Dims, qty: u64, only: bool) {
+    let s = new_scheme(a.desk.project, sku, "現行方案", r#box, "")
+    a.desk.project.skus.push(Sku { sku: sku.clone(), name: name.clone(), size: r#box, lot: .None })
+    a.desk.project.schemes.push(move s)
+    if only { a.desk.lines = [] }
+    a.desk.set_line(sku, qty)
+    a.commit("拍照新增品項 ${sku} ${name}，${dim_label(r#box)} 公分")
+}
+/// Pieces of an item in the mixed order; a new item goes to the end.
+pub fn Desk.set_line(mut d: Desk, code: str, qty: u64) {
+    d.order_name = "custom"
+    for i in 0..d.lines.len() {
+        if d.lines[i].0 == code {
+            d.lines[i] = (code.clone(), qty)
+            return
+        }
+    }
+    d.lines.push((code.clone(), qty))
+}
+
+/// A changed scheme has to be approved again, and after a change to its build the drop test repeated.
+pub fn App.review(mut a: App, i: u64, tested: bool) {
+    if tested { retest(mut a.desk.project, i) }
+    if a.desk.project.schemes[i].status == .Approved {
+        a.desk.project.schemes[i].status = .NeedsReview
+        a.toast("方案須重新核准")
+    }
+}
+
+// ------------------------------------------------------------------ events
+
+/// Carry out what follows from one event. `bytes` are those of a file or a picture.
+pub fn App.handle(mut a: App, e: Event, bytes: [u8]) {
+    a.ms = e.ms
+    a.uuid = e.uuid.clone()
+    a.desk.now = Now { today: e.today.clone(), at: e.at.clone() }
+    a.desk.zone = e.zone
+    match e.kind {
+        "boot" => a.boot(e)
+        "do" => a.act(e)
+        "set" => a.set(e)
+        "change" => a.change(e)
+        "file" => a.load_file(e, bytes)
+        "count" => a.count(e)
+        "find" => {
+            a.desk.find = e.value.clone()
+            a.desk.shown = 50
+            a.render(false)
+        }
+        "form" => a.form(e)
+        "answer" => a.answered(e)
+        "closed" => a.dismissed(e.key)
+        "hash" => {
+            a.hash = e.value.clone()
+            a.desk.error = ""
+            a.desk.clear_search()
+            if a.open && a.hash.starts_with("#/") { a.render(true) }
+        }
+        "turn" => {
+            let .Some(i) = a.views.find_index({ v => v.id == e.key }) else { return }
+            let group = a.views[i].group.clone()
+            let at = a.angles.get_cloned(group) ?? Angle {}
+            a.angles.insert(group.clone(), at.turned(e.x, e.y))
+            a.paint_group(group)
+        }
+        "load" => {                                                      // the boxes one after another, in packing order
+            for i in 0..a.views.len() {
+                if e.key.is_empty() || a.views[i].id == e.key {
+                    a.views[i].show = std.num.min(a.views[i].boxes.len(), amount(e.value))
+                    let id = a.views[i].id.clone()
+                    a.say("paint", [("id", move id)])
+                }
+            }
+            if e.key.is_empty() { a.out.text("#shown", e.value) }
+        }
+        "print" => a.printing = e.checked
+        "stored" => a.stored(e)
+        "locked" => a.locked(e.value)
+        "reply" => a.reply(e)
+        "tick" => match e.key {
+            "flush" => a.flush()
+            "measure" => if std.mem.replace(mut a.camera, .None) is .Some(c) {
+                let now = c
+                now.work()
+                a.camera = .Some(move now)
+                a.tell_camera()
+            }
+            _ => {}
+        }
+        "poll" => a.poll()
+        "online" => if a.unsaved() { a.flush() } else { a.poll() }
+        "leaving" => if a.unsaved() {
+            a.flush()
+            a.say("stay", [])
+        }
+        "picture" => a.picture(e, bytes)
+        "cam" => a.photo_screen(e)
+        _ => {}
+    }
+}
+
+priv fn App.boot(mut a: App, e: Event) {
+    a.home = e.field("home")
+    a.origin = e.field("origin")
+    a.hash = e.field("hash")
+    a.touch = e.ticked("touch")
+    a.light = e.field("theme") == "light"
+    a.say("theme", [("light", flag(a.light))])
+    a.read_local(e.field("local"))
+    a.session = std.json.decode<Option<Session>>(e.field("session")) catch { _ => .None }
+    if e.field("session").is_empty() { a.session = .None }
+    a.link = e.field("link")
+    // Until the settings have arrived nobody is signed in.
+    let held = a.session.clone()
+    a.session = .None
+    a.render(false)
+    a.session = move held
+    a.fetch(Want.Settings, "GET", "config.json", "", "")
+}
+priv fn App.read_local(mut a: App, text: str) { a.local = if text.is_empty() { .None } else { try { .Some(read_project(text, a.desk.now)?) } catch { _ => .None } } }
+priv fn App.stored(mut a: App, e: Event) {
+    if e.key == LOCAL { return a.read_local(e.value) }                   // changed in another tab
+    if a.arriving.is_some() { a.open_team(e.value) }
+}
+
+/// Typed quantities on the start page.
+priv fn App.count(mut a: App, e: Event) {
+    if e.checked { a.say("value", [("at", "[data-line=\"${e.key}\"]"), ("value", "${amount(e.value)}")]) }
+    let .Some(i) = a.start.order else { return }
+    let lines = a.start.lines_of(i)
+    let changed = false
+    for k in 0..lines.len() {
+        if lines[k].0 == e.key && lines[k].1 != amount(e.value) {
+            lines[k] = (e.key.clone(), amount(e.value))
+            changed = true
+        }
+    }
+    if !changed { return }
+    if lines == sample_orders()[i].lines { let _ = a.start.typed.shift_remove(i) } else { a.start.typed.insert(i, move lines) }
+    a.start.r#box = FIXED_CARTON.clone()
+    a.recount()
+}
+
+// ------------------------------------------------------------------ camera
+
+pub fn App.open_camera(mut a: App, purpose: Purpose) {
+    a.camera = .Some(Camera.new(purpose, a.touch))
+    a.say("camera_open", [("html", camera_frame())])
+    a.tell_camera()
+    a.say("picture", [("from", "guide")])
+}
+priv fn App.tell_camera(mut a: App) { if a.camera is .Some(c) { c.tell(mut a.out) } }
+/// A picture from the camera, the disk or the sample, or word that there is none.
+priv fn App.picture(mut a: App, e: Event, bytes: [u8]) {
+    let .Some(c) = std.mem.replace(mut a.camera, .None) else { return }
+    let again = false
+    if e.name == "wait" { c.wait() } else if bytes.is_empty() { again = c.failed(e.key) } else {
+        let cut = e.x.to_u64()
+        let pixels: Vec<u8> = bytes[cut..bytes.len()].to_vec()
+        c.show(e.key, Photo { width: e.w.to_u64(), height: e.h.to_u64(), pixels: move pixels }, bytes[0..cut], e.value)
+    }
+    a.camera = .Some(move c)
+    a.tell_camera()
+    if again { a.say("picture", [("from", "guide")]) }
+}
+priv fn App.photo_screen(mut a: App, e: Event) {
+    if e.name == "close" { return a.photo_done(.None) }
+    let .Some(c) = std.mem.replace(mut a.camera, .None) else { return }
+    let work = false
+    let words = false
+    match e.name {
+        "down" => c.down(e.x, e.y)
+        "drag" => c.drag(e.x, e.y)
+        "cancel" => c.cancel()
+        "up" => {
+            work = c.up()
+            words = true
+        }
+        "key" => {
+            work = c.press(e.key, e.shift)
+            words = true
+        }
+        "undo" => {
+            c.undo()
+            words = true
+        }
+        "again" => {
+            c.forgive()
+            c.reset()
+            a.say("picture", [("from", "guide")])
+            words = true
+        }
+        _ => {}
+    }
+    let size: Option<Dims> = match c.result { .Some(r) => .Some(Dims { l: r.l, w: r.w, h: r.h }), .None => .None }
+    a.camera = .Some(move c)
+    if e.name == "use" { return if size.is_some() { a.photo_done(size) } }
+    if work { a.say("timer", [("key", "measure"), ("ms", "30")]) }
+    if words { a.tell_camera() } else { a.say("paint", [("id", "camera")]) }
+}
+priv fn App.photo_done(mut a: App, size: Option<Dims>) {
+    let purpose: Purpose = match a.camera { .Some(c) => c.purpose, .None => return }
+    a.camera = .None
+    a.say("camera_shut", [])
+    match purpose {
+        .Mine => {
+            if size is .Some(s) {
+                let qty = match a.start.mine { .Some(m) => m.qty, .None => 4 }
+                a.start.mine = .Some(Mine { size: s, qty })
+                a.start.order = .None
+                a.start.r#box = ""
+                a.start.step = 0
+                a.render(false)
+            }
+            a.out.focus(if size.is_some() { ".mine input" } else { "[data-do=shootMine]" })
+        }
+        .Fields => {
+            let name = a.field.clone()
+            if size is .Some(s) { for (k, v) in [("l", s.l), ("w", s.w), ("h", s.h)] { a.say("value", [("at", "dialog [name=${name}_${k}]"), ("value", plain(v))]) } }
+            a.out.focus("dialog [data-do=shoot][data-id=${name}]")
+        }
+        .Item => if size is .Some(s) { a.ask_item(s) }
+        .Box => if size is .Some(s) {
+            let .Some(i) = a.desk.project.scheme_at(a.desk.bom) else { return }
+            a.desk.project.schemes[i].r#box = s
+            a.review(i, true)
+            let note = "修改 ${a.desk.project.schemes[i].name}（${a.desk.project.schemes[i].id}）的包裝 BOM"
+            a.update(note)
+            a.toast("彩盒改為 ${dim_label(s)} 公分")
+        }
+    }
+}

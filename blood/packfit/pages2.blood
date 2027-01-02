@@ -1,0 +1,173 @@
+/// The pages for shipments and data: batches, documents, exchange, parameters, log, members.
+namespace packfit
+
+priv fn done_tag(s: Held) -> str { match s { .Ok => tag("ok", "已備妥"), .Expired => tag("fail", "已過期"), .Missing => tag("todo", "缺件") } }
+
+// ------------------------------------------------------------------ shipped batches
+priv fn page_batches(d: Desk) -> str {
+    let p = d.project
+    let q = d.query()
+    let tools = "<div class=\"row\">${if d.team.is_none() { "<button class=\"btn\" data-do=\"linerCase\">載入換料案例</button>" } else { "" }}${if d.can_edit() && !p.skus.is_empty() { "<button class=\"btn primary\" data-do=\"addBatch\">登錄批號</button>" } else { "" }}</div>"
+    let top = head("出貨批號查詢", "查出每一批出貨時的包裝規格。", tools)
+    if p.batches.is_empty() { return "${top}<div class=\"block empty\">還沒有批號。逐筆登錄，或<a href=\"#/erp\">匯入 Excel</a>。</div>" }
+    let order: Vec<u64> = []
+    for i in 0..p.batches.len() {
+        let b = p.batches[i]
+        let name = match p.sku(b.sku) { .Some(k) => k.name.clone(), .None => "" }
+        if finds(q, "${b.no} ${b.sku} ${b.customer} ${name}") { order.push(i) }
+    }
+    order.sort_by({ x, y => p.batches[y].date.cmp(p.batches[x].date) })
+    let hit: Option<u64> = .None
+    for i in order { if p.batches[i].no == d.batch && hit.is_none() { hit = .Some(i) } }
+    if hit.is_none() && order.len() == 1 { hit = .Some(order[0]) }
+    let rows: Vec<str> = []
+    for i in order {
+        if rows.len() == d.shown { break }
+        let b = p.batches[i]
+        let version = match version_at(p, b.sku, b.date) { .Some(a) => "${esc(p.approvals[a].data.snapshot.scheme.name)} V${plain(p.approvals[a].data.version)}", .None => tag("fail", "無核准版本") }
+        rows.push("<tr class=\"${if hit == .Some(i) { "picked" } else { "" }}\"><td>${esc(b.no)}</td><td>${esc(b.date)}</td><td>${esc(p.item_name(b.sku))}</td><td class=\"num\">${n0(b.qty)}</td><td>${esc(b.customer)}</td><td>${version}</td><td><button class=\"btn quiet\" data-do=\"batch\" data-id=\"${esc(b.no)}\">查看</button></td></tr>")
+    }
+    let found = if !rows.is_empty() { grid(["批號", "出貨日", "品項", "#數量", "客戶", "包裝版本", ""], rows, "") } else { "<p class=\"empty\">找不到批號<button class=\"btn quiet\" data-do=\"clearFilter\">清除條件</button></p>" }
+    "${top}<section class=\"block\"><label class=\"field search\">搜尋<input type=\"search\" data-find data-key=\"find\" value=\"${esc(d.find)}\" placeholder=\"批號、料號、品名或客戶\"></label>${found}${d.more(order.len())}</section>${match hit { .Some(i) => batch_detail(d, i), .None => "" }}"
+}
+priv fn batch_detail(d: Desk, i: u64) -> str {
+    let p = d.project
+    let b = p.batches[i]
+    let .Some(at) = version_at(p, b.sku, b.date) else {
+        return "<section class=\"block\"><h2>批號 ${esc(b.no)}</h2><p>出貨時沒有核准版本。請核准當時的方案，生效日設在 ${esc(b.date)} 以前。</p></section>"
+    }
+    let a = p.approvals[at].data
+    let q = snapshot_project(p, p.approvals[at])
+    let s = q.schemes[0]
+    let ev = evaluate(q, s)
+    let by = esc(a.by)
+    if !a.by.is_empty() && a.by.byte(0) >= '!' && a.by.byte(0) <= '~' { by = " ${by} " }
+    let parts: Vec<str> = s.components.map { c => "<tr><td>${esc(c.name)} ${esc(c.version)}</td><td>${esc(q.material_name(c.material))}</td><td class=\"num\">${n1(c.weight * c.qty)} 公克</td><td>${esc(c.supplier)}</td></tr>" }
+    let papers: Vec<str> = []
+    for x in documents(q, s, d.now.today) {
+        let more: Vec<str> = []
+        if x.key.starts_with("item:") { more.push(x.scope.clone()) }
+        if !x.no.is_empty() { more.push(x.no.clone()) }
+        papers.push("<tr><td class=\"wrap\">${x.title}${if more.is_empty() { "" } else { "<br><small class=\"muted\">${esc(std.text.join(more, "，"))}</small>" }}</td><td>${done_tag(x.state)}</td></tr>")
+    }
+    "<section class=\"block\"><div class=\"figure-title\"><h2>批號 ${esc(b.no)}</h2><div class=\"row\"><button class=\"btn primary\" data-do=\"batchSheet\" data-i=\"${i}\">下載資料表</button>${if d.can_edit() { "<button class=\"btn quiet\" data-do=\"dropBatch\" data-i=\"${i}\">刪除</button>" } else { "" }}</div></div><p>${esc(b.date)} 出貨，適用<strong>${esc(s.name)} V${plain(a.version)}</strong>（${esc(a.effective)} 起）${if a.by.is_empty() { "" } else { "，由${by}核准" }}</p><dl class=\"kpis flat\"><div><dt>銷售包裝重</dt><dd class=\"big\">${n0(ev.weight)} 公克</dd></div><div><dt>可回收占比</dt><dd class=\"big\">${pct(ev.share)}</dd></div><div><dt>外箱</dt><dd class=\"big\">${match ev.carton { .Some(c) => size(c.size), .None => "依訂單" }}</dd></div><div><dt>空隙率</dt><dd class=\"big\">${match ev.void { .Some(v) => pct(v), .None => "依訂單" }}</dd></div></dl><div class=\"two top spaced\">${grid(["包材", "材質", "#每台重量", "供應商"], parts, "")}${grid(["合規文件", "狀態"], papers, "")}</div></section>"
+}
+
+// ------------------------------------------------------------------ supporting documents
+priv fn doc_field(off: str, x: Need, key: str, label: str, v: str, kind: str, wide: u64) -> str {
+    "<input type=\"${kind}\" style=\"--w:${plain(wide.to_f64() / 15.0)}em\" data-doc=\"${esc(x.key)}\" data-field=\"${key}\" data-key=\"d.${esc(x.key)}.${key}\" value=\"${esc(v)}\" aria-label=\"${x.title}${label}\"${off}>"
+}
+priv fn page_documents(d: Desk) -> str {
+    let p = d.project
+    let .Some(s) = p.scheme(d.doc) else { return "${head("合規文件", "", "")}${d.nothing()}" }
+    let off = d.off()
+    let open: u64 = 0
+    let rows: Vec<str> = []
+    for x in documents(p, s, d.now.today) {
+        if x.state != .Ok { open += 1 }
+        rows.push("<tr><td class=\"wrap\">${x.title}${if x.article.is_empty() { "" } else { "　<small class=\"muted\">${x.article}</small>" }}${if x.key.starts_with("item:") { "<br><small class=\"muted\">${esc(x.scope)}</small>" } else { "" }}</td><td>${doc_field(off, x, "no", "編號", x.no, "text", 120)}</td><td>${doc_field(off, x, "date", "日期", x.date, "date", 120)}</td><td>${doc_field(off, x, "expires", "到期日", x.expires, "date", 120)}</td><td>${doc_field(off, x, "link", "連結", x.link, "text", 180)}</td><td>${done_tag(x.state)}</td></tr>")
+    }
+    let using: Vec<str> = []
+    for k in p.skus {
+        let .Some(i) = baseline_in_use(p, k.sku) else { continue }
+        let n = open_documents(p, p.schemes[i], d.now.today)
+        if n == 0 || using.len() == 100 { continue }
+        using.push("<tr><td>${esc(k.name)}</td><td>${esc(p.schemes[i].name)}</td><td class=\"num\">${n} 份</td><td><button class=\"btn quiet\" data-do=\"doc\" data-id=\"${esc(p.schemes[i].id)}\">處理</button></td></tr>")
+    }
+    "${head("合規文件", "登錄編號與存放位置，追蹤缺件與到期。", "<label class=\"field wide\">方案<select data-set=\"doc\" data-key=\"doc\">${opts(scheme_options(p, p.schemes), s.id)}</select></label>")}<section class=\"block\"><div class=\"figure-title\"><h2>${if open > 0 { "${open} 份待處理" } else { "已備齊" }}</h2><button class=\"btn\" data-do=\"docIndex\">匯出清單</button></div>${grid(["文件", "編號", "日期", "到期日", "存放位置", "狀態"], rows, "edit")}${if s.status == .Approved { "<p class=\"small muted under\">補登的文件，從下一個核准版本起適用。</p>" } else { "" }}</section>${if using.is_empty() { "" } else { "<section class=\"block\"><h2>使用中的方案</h2>${grid(["品項", "方案", "#待處理", ""], using, "")}</section>" }}"
+}
+
+// ------------------------------------------------------------------ data
+priv fn cells(rows: [[str; 2]]) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in rows { out.push("<tr><td>${r[0]}</td><td>${r[1]}</td></tr>") }
+    out
+}
+priv fn page_erp(d: Desk) -> str {
+    let p = d.project
+    let approved: Vec<Scheme> = p.schemes.filter { s => s.status == .Approved }
+    let mixed = item_conflicts(approved)
+    let fields: Vec<str> = []
+    for r in [
+        ["料號主檔", "料號、品名、產品尺寸、重量", "試排外箱", "匯入"], ["包材主檔", "包材料號、材質、單重、供應商、單價", "計算重量、材質與包材費", "匯入"],
+        ["包裝 BOM", "品號、包材料號與外箱、用量、版次、生效日", "寫回核准版本", "匯出"], ["出貨單", "批號、料號、出貨日、數量", "對應包裝版本", "匯入"],
+    ] { fields.push("<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[3]}</td></tr>") }
+    let odoo = cells([["寫回的 BOM", "新增 1 版，舊版保留"], ["6 項用料的用量、單重、單價", "與 PackFit 相同"], ["每台銷售包裝", "340 公克"], ["每台包材費", "42 元"], ["開 2,948 台製令", "帶出 737 個方案 C 外箱"]])
+    "${head("匯入匯出", "", "")}<div class=\"two\"><section class=\"block\"><h2>匯入</h2><p>下載範本，填好後匯入。${if d.team.is_some() { "品項與方案會被取代，核准版本與批號保留。" } else { "目前的資料會被取代。" }}</p><div class=\"stack\"><button class=\"btn\" data-do=\"template\">下載範本</button>${if d.can_edit() { "<label class=\"btn primary\">選擇檔案<input class=\"sr\" type=\"file\" accept=\".xlsx\" data-file=\"import\"></label>" } else { "<p class=\"small muted\">你的角色只能匯出</p>" }}${if d.error.is_empty() { "" } else { "<p class=\"error\" role=\"alert\">${esc(d.error)}</p>" }}</div></section><section class=\"block\"><h2>匯出</h2><div class=\"stack\"><button class=\"btn\" data-do=\"csv\"${if approved.is_empty() { " disabled" } else { "" }}>ERP 寫回檔（${n0(approved.len().to_f64())} 個已核准方案）</button><button class=\"btn\" data-do=\"all\"${if p.skus.is_empty() { " disabled" } else { "" }}>全部資料</button>${if mixed.is_empty() { "" } else { "<p class=\"notice\">${esc(std.text.join(mixed, "、"))} 在不同方案的規格不同。ERP 一個料號只有一種規格，請先分成不同料號或版本。</p>" }}${if p.schemes.is_empty() { "" } else { "<label class=\"field\">客戶資料表<select data-set=\"customer\" data-key=\"customer\">${opts(scheme_options(p, p.schemes), d.customer)}</select></label><button class=\"btn\" data-do=\"customerSheet\">下載資料表</button>" }}</div></section></div><section class=\"block\"><h2>交換欄位</h2>${grid(["ERP 資料", "欄位", "用途", "方向"], fields, "")}</section>${if p.sample { "<section class=\"block\"><h2>Odoo 實測</h2><p>2026 年 12 月 27 日，把 A 公司資料放進 Odoo 19 測試環境，讀出、改用方案 C、核准再寫回。</p>${grid(["核對項目", "結果"], odoo, "")}<img class=\"shot\" src=\"img/odoo.webp\" width=\"1180\" height=\"505\" loading=\"lazy\" alt=\"Odoo 製令畫面，用料為方案 C 的六項包材\"></section>" } else { "" }}"
+}
+
+priv fn cfg_num(off: str, path: str, v: f64, label: str) -> str { "<input type=\"number\" min=\"0\" step=\"any\" data-cfg=\"${path}\" data-key=\"${path}\" value=\"${plain(v)}\"${if label.is_empty() { "" } else { " aria-label=\"${esc(label)}\"" }}${off}>" }
+priv fn cfg_text(off: str, path: str, v: str, label: str) -> str { "<input type=\"text\" style=\"--w:9.8em\" data-cfg=\"${path}\" data-key=\"${path}\" value=\"${esc(v)}\" aria-label=\"${esc(label)}\"${off}>" }
+priv fn cfg_tick(off: str, path: str, v: bool, label: str) -> str { "<label class=\"tick\"><input type=\"checkbox\" data-cfg=\"${path}\" data-key=\"${path}\"${if v { " checked" } else { "" }} aria-label=\"${esc(label)}\"${off}></label>" }
+priv fn rule_field(off: str, key: str, v: f64, label: str) -> str { "<label class=\"field\">${label}（%）<input type=\"number\" min=\"1\" max=\"100\" step=\"any\" data-rule=\"${key}\" data-key=\"rule.${key}\" value=\"${short(v * 100.0, 2)}\"${off}></label>" }
+priv fn drop(d: Desk, what: str, i: u64, name: str) -> str { if d.can_edit() { "<button class=\"btn quiet\" data-do=\"${what}\" data-i=\"${i}\" aria-label=\"刪除 ${esc(name)}\">刪除</button>" } else { "" } }
+priv fn add(d: Desk, what: str, text: str) -> str { if d.can_edit() { "<p class=\"under\"><button class=\"btn\" data-do=\"${what}\">${text}</button></p>" } else { "" } }
+
+priv fn page_settings(d: Desk) -> str {
+    let p = d.project
+    let off = d.off()
+    let skus: Vec<str> = []
+    for i in 0..std.num.min(p.skus.len(), d.shown) {
+        let k = p.skus[i]
+        skus.push("<tr><td>${esc(k.sku)}</td><td>${cfg_text(off, "skus.${i}.name", k.name, "${k.sku} 品名")}</td><td>${cfg_num(off, "skus.${i}.annual", k.annual, "${k.sku} 每年輸歐")}</td><td>${cfg_tick(off, "skus.${i}.upright", k.upright, "${k.sku} 須直立")}</td><td>${cfg_tick(off, "skus.${i}.topClear", k.top_clear, "${k.sku} 上方不壓貨")}</td><td>${cfg_tick(off, "skus.${i}.food", k.food, "${k.sku} 食品接觸")}</td><td>${drop(d, "dropSku", i, k.name)}</td></tr>")
+    }
+    let cartons: Vec<str> = []
+    for i in 0..p.cartons.len() {
+        let c = p.cartons[i]
+        let at = "cartons.${i}"
+        cartons.push("<tr><td>${esc(c.code)}</td><td>${cfg_text(off, "${at}.name", c.name, "${c.code} 名稱")}</td><td>${cfg_num(off, "${at}.size.l", c.size.l, "${c.code} 長")}</td><td>${cfg_num(off, "${at}.size.w", c.size.w, "${c.code} 寬")}</td><td>${cfg_num(off, "${at}.size.h", c.size.h, "${c.code} 高")}</td><td>${cfg_num(off, "${at}.weight", c.weight, "${c.code} 重量")}</td><td>${cfg_num(off, "${at}.cost", c.cost, "${c.code} 單價")}</td><td>${cfg_tick(off, "${at}.custom", c.custom, "${c.code} 專用")}</td><td>${drop(d, "dropCarton", i, c.name)}</td></tr>")
+    }
+    let materials: Vec<str> = []
+    for i in 0..p.materials.len() {
+        let m = p.materials[i]
+        let at = "materials.${i}"
+        let families: Vec<(str, str)> = []
+        for (k, name) in FAMILIES { families.push((k.clone(), name.clone())) }
+        if !(families.any { f => f.0 == m.family }) { families.push((m.family.clone(), m.family.clone())) }
+        materials.push("<tr><td>${esc(m.code)}</td><td>${cfg_text(off, "${at}.name", m.name, "${m.code} 名稱")}</td><td><select data-cfg=\"${at}.family\" data-key=\"${at}.family\" aria-label=\"${esc(m.code)} 類別\"${off}>${opts(families, m.family)}</select></td><td>${cfg_tick(off, "${at}.recyclable", m.recyclable, "${m.code} 可回收")}</td><td>${cfg_num(off, "${at}.epr", m.epr, "${m.code} EPR 費率")}</td><td>${drop(d, "dropMaterial", i, m.name)}</td></tr>")
+    }
+    let sources: Vec<str> = []
+    for r in SOURCES { sources.push("<tr><td>${r[0]}</td><td class=\"wrap\">${r[1]}</td><td class=\"wrap\">${r[2]}</td><td class=\"wrap\"><a href=\"${r[4]}\" target=\"_blank\" rel=\"noopener noreferrer\">${r[3]}</a></td></tr>") }
+    let r = p.rules
+    "${head("參數設定", "修改後立即重算，已核准的版本不受影響。", "")}<section class=\"block first\"><h2>費用</h2><div class=\"row\"><label class=\"field\">每櫃海運費（元）${cfg_num(off, "freight.container", p.freight.container, "")}</label><label class=\"field\">每櫃體積（立方公尺）${cfg_num(off, "freight.m3", p.freight.m3, "")}</label><label class=\"field\">年訂閱費（元）${cfg_num(off, "fees.subscription", p.fees.subscription, "")}</label><label class=\"field\">建置費（元）${cfg_num(off, "fees.setup", p.fees.setup, "")}</label></div></section><section class=\"block\"><h2>檢核門檻</h2><div class=\"row\"><label class=\"field\">規則版本<input type=\"text\" data-rule=\"version\" data-key=\"rule.version\" value=\"${esc(r.version)}\"${off}></label>${rule_field(off, "maxVoid", r.max_void, "空隙率上限")}${rule_field(off, "targetVoid", r.target_void, "混裝目標")}${rule_field(off, "recyclableScreen", r.recyclable_screen, "可回收內部門檻")}<label class=\"field\">每箱毛重上限（公斤）<input type=\"number\" min=\"1\" max=\"1000\" step=\"any\" data-rule=\"maxGross\" data-key=\"rule.maxGross\" value=\"${plain(r.max_gross)}\"${off}></label></div></section><section class=\"block\"><h2>品項</h2>${grid(["料號", "品名", "#每年輸歐（台）", "須直立", "上方不壓貨", "食品接觸", ""], skus, "edit")}${d.more(p.skus.len())}${add(d, "addSku", "新增品項")}</section><section class=\"block\"><h2>外箱</h2><p>「專用」外箱不列入混裝選箱。</p>${grid(["代碼", "名稱", "#長", "#寬", "#高", "#重量（公克）", "#單價（元）", "專用", ""], cartons, "edit")}${add(d, "addCarton", "新增外箱")}</section><section class=\"block\"><h2>材質</h2>${grid(["代碼", "名稱", "類別", "可回收", "#EPR 費率（元／公斤）", ""], materials, "edit")}${add(d, "addMaterial", "新增材質")}</section>${if p.sample { "<section class=\"block\"><h2>資料來源</h2><p>A 公司為虛構個案，數值參考下列公開資料。彩盒單價、年出貨量與建置費為團隊設定。</p>${grid(["參數", "設定值", "公開資料", "來源"], sources, "sources")}</section>" } else { "" }}"
+}
+
+priv fn page_history(d: Desk) -> str {
+    if d.team.is_none() {
+        let rows: Vec<str> = d.project.log.map { x => "<tr><td>${zh_time(x.time, d.zone)}</td><td class=\"wrap\">${esc(x.text)}</td></tr>" }
+        return "${head("操作紀錄", "", "")}<section class=\"block first\">${if rows.is_empty() { "<p class=\"empty\">還沒有紀錄。修改資料後會列在這裡。</p>" } else { grid(["時間", "內容"], rows, "") }}</section>"
+    }
+    let .History { audit, revisions } = d.remote else { return "${head("操作紀錄", "", "")}<div class=\"block\">${skeleton("正在讀取操作紀錄", 5)}</div>" }
+    let lines: Vec<str> = audit.map { x => "<tr><td>${zh_time(x.at, d.zone)}</td><td>${esc(x.email)}</td><td class=\"wrap\">${esc(x.text)}</td></tr>" }
+    let saved: Vec<str> = []
+    for r in revisions {
+        let tool = if saved.is_empty() { "目前版本" } else if d.can_edit() { "<button class=\"btn quiet\" data-do=\"restore\" data-id=\"${plain(r.revision)}\">還原</button>" } else { "" }
+        saved.push("<tr><td>${zh_time(r.saved_at, d.zone)}</td><td>${esc(r.saved_email)}</td><td>${tool}</td></tr>")
+    }
+    "${head("操作紀錄", "由伺服器記錄，無法修改或刪除。", "")}<section class=\"block first\"><h2>紀錄</h2>${grid(["時間", "帳號", "內容"], lines, "")}</section><section class=\"block\"><h2>歷史版本</h2><p>保留最近 100 次儲存。還原不影響核准版本與批號。</p>${grid(["儲存時間", "帳號", ""], saved, "")}</section>"
+}
+
+pub fn role_options() -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (k, v) in ROLES { out.push((k.clone(), v.clone())) }
+    out
+}
+priv fn page_members(d: Desk) -> str {
+    if d.team.is_none() { return "${head("成員", "", "")}<div class=\"block empty\">登入公司帳號後，可邀請同事</div>" }
+    let .Members { members, invites } = d.remote else { return "${head("成員", "", "")}<div class=\"block\">${skeleton("正在讀取成員", 3)}</div>" }
+    let me = match d.user { .Some(u) => u.id.clone(), .None => "" }
+    let admin = d.is_admin()
+    let people: Vec<str> = members.map { m =>
+        let own = m.user_id == me
+        "<tr><td>${esc(m.email)}${if own { "（你）" } else { "" }}</td><td>${if admin { "<select data-role=\"${esc(m.user_id)}\" aria-label=\"${esc(m.email)} 的角色\">${opts(role_options(), m.role)}</select>" } else { role_name(m.role) }}</td><td>${zh_time(m.joined_at, d.zone)}</td><td>${if admin || own { "<button class=\"btn quiet\" data-do=\"removeMember\" data-id=\"${esc(m.user_id)}\" data-email=\"${esc(m.email)}\">${if own { "離開" } else { "移除" }}</button>" } else { "" }}</td></tr>"
+    }
+    let waiting: Vec<str> = invites.map { i => "<tr><td>${esc(i.email)}</td><td>${role_name(i.role)}</td><td>${zh_time(i.created_at, d.zone)}</td><td><button class=\"btn quiet\" data-do=\"cancelInvite\" data-id=\"${esc(i.email)}\">取消邀請</button></td></tr>" }
+    let rights: Vec<str> = []
+    for (what, who) in [("檢視與匯出", 4u64), ("編輯與匯入", 3), ("核准", 2), ("管理成員", 1)] {
+        let row = "<tr><td>${what}</td>"
+        for i in 0..4u64 { row.push(if i < who { "<td>${icon(.Ok)}<span class=\"sr\">可以</span></td>" } else { "<td><span class=\"muted\">${icon(.Info)}</span><span class=\"sr\">不行</span></td>" }) }
+        row.push("</tr>")
+        rights.push(move row)
+    }
+    "${head("成員", "", if admin { "<button class=\"btn primary\" data-do=\"invite\">邀請</button>" } else { "" })}<section class=\"block first\">${grid(["帳號", "角色", "加入時間", ""], people, "")}</section>${if admin && !waiting.is_empty() { "<section class=\"block\"><h2>等待加入</h2><p>請對方用受邀信箱建立帳號，登入後自動加入。</p>${grid(["信箱", "角色", "邀請時間", ""], waiting, "")}</section>" } else { "" }}<section class=\"block\"><h2>角色權限</h2>${grid(["", "管理者", "主管", "編輯", "檢視"], rights, "")}</section>${if admin { "<section class=\"block\"><h2>刪除公司</h2><p>刪除後無法復原。請先<a href=\"#/erp\">下載全部資料</a>。</p><p class=\"under\"><button class=\"btn danger\" data-do=\"deleteOrg\">刪除公司</button></p></section>" } else { "" }}"
+}

@@ -2,3 +2,5 @@ node_modules/
 .env
 dist/
 __pycache__/
+blood/target/
+web/packfit.wasm

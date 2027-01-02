@@ -1,0 +1,218 @@
+/// XML-RPC, the way Odoo's external API speaks it.
+namespace odoo
+
+/// What goes wrong here ends the run with one sentence for the person running it.
+pub struct Stop { pub text: str }
+
+@derive(Eq)
+pub enum Value {
+    Nil
+    Yes { b: bool }
+    Int { v: i64 }
+    Num { v: f64 }
+    Text { s: str }
+    List { items: Vec<Value> }
+    Record { fields: Vec<(str, Value)> }
+}
+pub fn t(s: str) -> Value { Value.Text { s: s.clone() } }
+pub fn yes(b: bool) -> Value { Value.Yes { b } }
+pub fn int(v: i64) -> Value { Value.Int { v } }
+/// Whole numbers travel as integers as long as they fit XML-RPC's 32 bits; Odoo takes them for decimal fields too.
+pub fn n(v: f64) -> Value {
+    if v == std.f64.floor(v) && std.f64.abs(v) < 2147483648.0 { Value.Int { v: v.to_i64() } } else { Value.Num { v } }
+}
+pub fn list(move items: Vec<Value>) -> Value { Value.List { items: move items } }
+pub fn texts(names: [str]) -> Value {
+    let out: Vec<Value> = []
+    for s in names { out.push(t(s)) }
+    list(move out)
+}
+pub fn rec(move fields: Vec<(str, Value)>) -> Value { Value.Record { fields: move fields } }
+
+/// A field of a record. Odoo sends `false` for an empty one.
+pub fn Value.at(v: Value, name: str) -> Value {
+    if v is .Record { fields } { for (k, x) in fields { if k == name { return x.clone() } } }
+    Value.Nil
+}
+pub fn Value.items(v: Value) -> Vec<Value> { match v { .List { items } => items.clone(), _ => [] } }
+pub fn Value.text(v: Value) -> str { match v { .Text { s } => s.clone(), _ => "" } }
+pub fn Value.num(v: Value) -> f64 { match v { .Int { v } => v.to_f64(), .Num { v } => v, _ => 0.0 } }
+pub fn Value.int(v: Value) -> i64 { match v { .Int { v } => v, _ => 0 } }
+pub fn Value.is_yes(v: Value) -> bool { match v { .Yes { b } => b, .Int { v } => v != 0, _ => false } }
+/// A link to another record arrives as [id, name].
+pub fn Value.link(v: Value) -> i64 { v.nth(0).int() }
+pub fn Value.link_name(v: Value) -> str { v.nth(1).text() }
+pub fn Value.nth(v: Value, i: u64) -> Value { match v { .List { items } => if i < items.len() { items[i].clone() } else { Value.Nil }, _ => Value.Nil } }
+
+priv fn write(mut out: str, v: Value) {
+    out.push("<value>")
+    match v {
+        .Nil => out.push("<nil/>")
+        .Yes { b } => out.push(if b { "<boolean>1</boolean>" } else { "<boolean>0</boolean>" })
+        .Int { v } => out.push("<int>${v}</int>")
+        .Num { v } => out.push("<double>${v}</double>")
+        .Text { s } => out.push("<string>${packfit.escaped(s)}</string>")
+        .List { items } => {
+            out.push("<array><data>")
+            for x in items { write(mut out, x) }
+            out.push("</data></array>")
+        }
+        .Record { fields } => {
+            out.push("<struct>")
+            for (k, x) in fields {
+                out.push("<member><name>${packfit.escaped(k)}</name>")
+                write(mut out, x)
+                out.push("</member>")
+            }
+            out.push("</struct>")
+        }
+    }
+    out.push("</value>")
+}
+pub fn call_text(method: str, params: [Value]) -> str {
+    let out = "<?xml version=\"1.0\"?>\n<methodCall><methodName>${method}</methodName><params>"
+    for p in params {
+        out.push("<param>")
+        write(mut out, p)
+        out.push("</param>")
+    }
+    out.push("</params></methodCall>")
+    out
+}
+
+/// One level that is still open while the answer is read: a list, a record, or the answer itself.
+priv struct Open { items: Vec<Value>, names: Vec<str>, record: bool }
+priv fn Open.close(move o: Open) -> Value {
+    if !o.record { return list(o.items.clone()) }
+    let fields: Vec<(str, Value)> = []
+    for i in 0..o.items.len() { fields.push((if i < o.names.len() { o.names[i].clone() } else { "" }, o.items[i].clone())) }
+    rec(move fields)
+}
+priv fn plain_value(kind: str, s: str) -> Value fails { Stop } {
+    match kind {
+        "int" | "i4" | "i8" => Value.Int { v: std.text.parse_i64(s.trim()) catch { _ => { fail Stop { text: "Odoo 的回應讀不懂：${s}" } } } }
+        "double" => Value.Num { v: std.num.parse_f64(s.trim()) catch { _ => { fail Stop { text: "Odoo 的回應讀不懂：${s}" } } } }
+        "boolean" => yes(s.trim() == "1")
+        "nil" => Value.Nil
+        _ => t(s)
+    }
+}
+
+/// The value of an answer. A fault becomes the last line of what Odoo says about it.
+pub fn answer(body: [u8]) -> Value fails { Stop } {
+    let s = xml.Scanner.with_options(xml.Options { max_token_bytes: 41943040, ..xml.Options.standard() })
+    s.push(body)
+    s.finish()
+    let open: Vec<Open> = [Open { items: [], names: [], record: false }]
+    let (kind, text) = ("", "")
+    let (naming, pending, fault) = (false, false, false)
+    loop {
+        let next = s.next() catch { _ => { fail Stop { text: "Odoo 的回應不是 XML-RPC，請檢查 ODOO_URL" } } }
+        let .Token { token } = next else { break }
+        let b = s.buffer()
+        let name = std.text.from_utf8_lossy(token.local(b))
+        let last = open.len() - 1
+        if token.kind is .Text || token.kind is .Cdata { text.push(if token.kind is .Text { xml.decode(token.content(b)) } else { std.text.from_utf8_lossy(token.content(b)) }) }
+        if token.kind is .StartTag {
+            match name {
+                "value" => {
+                    kind = "string"
+                    pending = true
+                }
+                "array" | "struct" => {
+                    pending = false
+                    open.push(Open { items: [], names: [], record: name == "struct" })
+                }
+                "fault" => fault = true
+                "name" => naming = true
+                "data" | "member" | "params" | "param" | "methodResponse" => {}
+                _ => kind = name.clone()
+            }
+            text = ""
+        }
+        if token.kind is .EmptyTag {
+            match name {
+                "value" => open[last].items.push(t(""))
+                "nil" => kind = "nil"
+                "string" => kind = "string"
+                "array" | "struct" => {
+                    pending = false
+                    open[last].items.push(if name == "struct" { rec([]) } else { list([]) })
+                }
+                _ => {}
+            }
+        }
+        if token.kind is .EndTag {
+            match name {
+                "name" => if naming {
+                    open[last].names.push(text.clone())
+                    naming = false
+                }
+                "value" => if pending {
+                    open[last].items.push(plain_value(kind, text)?)
+                    pending = false
+                }
+                "array" | "struct" => if last > 0 {
+                    let done = open.pop() catch { _ => { break } }
+                    open[last - 1].items.push((move done).close())
+                }
+                _ => {}
+            }
+        }
+    }
+    if open.len() != 1 || open[0].items.len() != 1 { fail Stop { text: "Odoo 的回應不是 XML-RPC，請檢查 ODOO_URL" } }
+    let got = open[0].items[0].clone()
+    if fault {
+        let said = ""
+        for l in got.at("faultString").text().lines() { if !l.trim().is_empty() { said = l.trim().clone() } }
+        fail Stop { text: "Odoo 拒絕這個動作：${said}" }
+    }
+    got
+}
+
+/// A signed-in connection.
+pub struct Odoo { url: str, db: str, key: str, uid: i64 }
+
+priv fn post(url: str, body: str) -> Value needs { http.Client } fails { Stop } {
+    let ask = http.ClientRequest.post(url).with_text_body(body).with_header("Content-Type", "text/xml") catch { _ => { fail Stop { text: "無法送出要求" } } }
+    let got = http.Client.execute(ask) catch {
+        http.ClientError.Request { kind, .. } => { fail Stop { text: "連不上 Odoo（${url}）：${kind}" } }
+        _ => { fail Stop { text: "連不上 Odoo（${url}）" } }
+    }
+    if !got.is_ok() { fail Stop { text: "Odoo 回應 ${got.status}，請檢查 ODOO_URL" } }
+    answer(got.bytes())?
+}
+pub fn sign_in(url: str, db: str, user: str, key: str) -> Odoo needs { http.Client } fails { Stop } {
+    let base = url.strip_suffix("/") ?? url.clone()
+    let uid = post("${base}/xmlrpc/2/common", call_text("authenticate", [t(db), t(user), t(key), rec([])]))?.int()
+    if uid == 0 { fail Stop { text: "Odoo 登入失敗，請檢查帳號與 API key" } }
+    Odoo { url: move base, db: db.clone(), key: key.clone(), uid }
+}
+pub fn Odoo.call(o: Odoo, model: str, method: str, move args: Vec<Value>, move named: Vec<(str, Value)>) -> Value needs { http.Client } fails { Stop } {
+    post("${o.url}/xmlrpc/2/object", call_text("execute_kw", [t(o.db), int(o.uid), t(o.key), t(model), t(method), list(move args), rec(move named)]))?
+}
+/// Records that meet every condition. An empty `order` leaves it to Odoo, 0 means no limit.
+pub fn Odoo.rows(o: Odoo, model: str, move domain: Vec<Value>, fields: [str], order: str, limit: i64) -> Vec<Value> needs { http.Client } fails { Stop } {
+    let named: Vec<(str, Value)> = [("fields", texts(fields))]
+    if !order.is_empty() { named.push(("order", t(order))) }
+    if limit > 0 { named.push(("limit", int(limit))) }
+    o.call(model, "search_read", [list(move domain)], move named)?.items()
+}
+pub fn is(field: str, move v: Value) -> Value { list([t(field), t("="), move v]) }
+pub fn among(field: str, move v: Value) -> Value { list([t(field), t("in"), move v]) }
+
+test "a call and its answer" {
+    let sent = call_text("x", [rec([("a<b", list([int(3), n(2.5), yes(true), Value.Nil, t("紙&盒")]))])])
+    let reply = sent.replace("methodCall", "methodResponse").replace("<methodName>x</methodName>", "")
+    let got = answer(reply)?
+    assert got.at("a<b") == list([int(3), Value.Num { v: 2.5 }, yes(true), Value.Nil, t("紙&盒")])
+    assert answer("<methodResponse><params><param><value>bare</value></param></params></methodResponse>")? == t("bare")
+    assert answer("<methodResponse><params><param><value><array><data></data></array></value></param></params></methodResponse>")? == list([])
+}
+test "a fault is an error in one line" {
+    let said = try {
+        answer("<methodResponse><fault><value><struct><member><name>faultCode</name><value><int>1</int></value></member><member><name>faultString</name><value><string>Traceback\n  ValueError: no such field\n</string></value></member></struct></value></fault></methodResponse>")?
+        ""
+    } catch { e => e.text.clone() }
+    assert said == "Odoo 拒絕這個動作：ValueError: no such field"
+}

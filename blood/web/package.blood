@@ -1,0 +1,8 @@
+/// The program for the browser, built as WebAssembly and started by web/js/host.js.
+Package {
+    name: "web"
+    entry: "web.noop"
+    deps: [Dep { name: "packfit", caps: [] }]
+    caps: []
+    ffi: Ffi { symbols: ["app_*"] }
+}

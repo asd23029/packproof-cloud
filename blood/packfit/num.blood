@@ -1,0 +1,122 @@
+/// Numbers as the pages and files show them. The rounding follows the browser's, so that a figure
+/// reads the same as in the submission.
+namespace packfit
+
+pub fn floor_div(a: f64, b: f64) -> f64 { std.f64.floor((a + EPS) / b) }
+
+/// Halves go up, also for negative numbers.
+pub fn round(x: f64) -> f64 {
+    let low = std.f64.floor(x)
+    if x - low >= 0.5 { low + 1.0 } else { low }
+}
+
+/// Rounded to `d` decimals by the exact binary value.
+pub fn to_fixed(x: f64, d: u64) -> f64 {
+    std.num.parse_f64(std.text.fmt_f64_fixed(x, d)) ?? 0.0
+}
+
+/// The shortest text that reads back as the same number: 340, 0.25.
+pub fn plain(x: f64) -> str {
+    if x == 0.0 { return "0" }
+    let s = ""
+    s.push_f64_shortest(x)
+    if s.ends_with(".0") { s[0..s.len() - 2].clone() } else { s }
+}
+
+/// Up to `d` decimals, without trailing zeros.
+pub fn short(x: f64, d: u64) -> str { plain(to_fixed(x, d)) }
+
+/// Fixed decimals with thousands separators. The decimal digits decide the rounding, halves go up.
+pub fn grouped(x: f64, d: u64) -> str {
+    let digits = ""
+    digits.push_f64_shortest(std.f64.abs(x))
+    if digits.contains("e") { digits = std.text.fmt_f64_fixed(std.f64.abs(x), 12) }
+    let dot = digits.find(".") ?? digits.len()
+    let whole: Vec<u8> = []
+    for i in 0..dot { whole.push(digits.byte(i) - '0') }
+    let up = false
+    for i in 0..d + 1 {
+        let at = dot + 1 + i
+        let v: u8 = if at < digits.len() { digits.byte(at) - '0' } else { 0 }
+        if i < d { whole.push(v) } else { up = v >= 5 }
+    }
+    let i = whole.len()
+    while up && i > 0 {
+        i -= 1
+        if whole[i] == 9 { whole[i] = 0 } else {
+            whole[i] += 1
+            up = false
+        }
+    }
+    let out = if x < 0.0 && (up || whole.view_of().any({ v => v != 0 })) { "−" } else { "" }
+    if up { let _ = whole.insert(0, 1) ?? () }
+    let n = whole.len() - d
+    for k in 0..whole.len() {
+        if k == n { out.push(".") } else if k > 0 && k < n && (n - k) % 3 == 0 { out.push(",") }
+        out.push_byte((whole[k] + '0') & 127)
+    }
+    out
+}
+
+pub fn n0(x: f64) -> str { grouped(x, 0) }
+pub fn n1(x: f64) -> str { grouped(x, 1) }
+pub fn n2(x: f64) -> str { grouped(x, 2) }
+
+pub fn signed(x: f64, d: u64) -> str {
+    let s = grouped(x, d)
+    if x > 0.0 && (std.num.parse_f64(s.replace(",", "")) ?? 0.0) != 0.0 { "+${s}" } else { s }
+}
+
+/// One decimal, halves rounded up (0.6375 is 63.8%, whatever its binary form).
+pub fn pct(v: f64) -> str { "${std.text.fmt_f64_fixed(round(v * 1000.0 + 1e-9) / 10.0, 1)}%" }
+
+pub fn pct_short(v: f64) -> str { "${short(v * 100.0, 1)}%" }
+
+test "figures as printed" {
+    assert n0(600817.6) == "600,818"
+    assert n1(102.56) == "102.6"
+    assert n2(1.005) == "1.01"
+    assert n0(-0.4) == "0"
+    assert n1(-1234.56) == "−1,234.6"
+    assert n0(999.5) == "1,000"
+    assert n1(99.96) == "100.0"
+    assert signed(7.349, 2) == "+7.35"
+    assert signed(0.001, 2) == "0.00"
+    assert pct(0.6375) == "63.8%"
+    assert plain(0.25) == "0.25" && plain(1712.0) == "1712"
+    assert round(-0.5) == 0.0 && round(2.5) == 3.0
+}
+
+/// Text without the spaces around it, the wide ones of Chinese input included.
+pub fn trimmed(s: str) -> str {
+    let out = s.clone()
+    loop {
+        let t = out.trim()
+        for c in ["\u{3000}", "\u{a0}", "\u{feff}"] {
+            if t.starts_with(c) { t = t.strip_prefix(c) ?? "" }
+            if t.ends_with(c) { t = t.strip_suffix(c) ?? "" }
+        }
+        if t.len() == out.len() { return t }
+        out = move t
+    }
+}
+
+/// A number somebody typed; an empty field counts as 0, anything that is not a number as nothing.
+pub fn number(s: str) -> Option<f64> {
+    let t = trimmed(s)
+    if t.is_empty() { return .Some(0.0) }
+    let bytes: [u8] = t
+    for b in bytes { if !(b >= '0' && b <= '9' || b == '.' || b == '-' || b == '+' || b == 'e' || b == 'E') { return .None } }
+    let v = std.num.parse_f64(t.strip_prefix("+") ?? t) catch { _ => { return .None } }
+    if std.f64.is_finite(v) { .Some(v) } else { .None }
+}
+
+/// The parts in one line.
+pub fn joined(parts: [str], between: str) -> str {
+    let out = ""
+    for i in 0..parts.len() {
+        if i > 0 { out.push(between) }
+        out.push(parts[i])
+    }
+    out
+}

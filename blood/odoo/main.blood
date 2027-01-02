@@ -1,0 +1,62 @@
+/// odoo pull|push|check|seed: the command line around the exchange.
+namespace odoo
+
+const USAGE: str = "PackFit 與 Odoo 的資料交換\n\n  odoo pull 匯入檔.xlsx              讀出料號、包材與現行 BOM，存成 PackFit 匯入檔\n  odoo push 寫回檔.csv               建立包材料號與新版 BOM，舊版保留\n  odoo check 寫回檔.csv 料號 數量    逐項比對，並用一張製令展開用料\n  odoo seed [專案檔.json]            在空白的測試公司建立示範資料，請勿對正式資料庫執行\n\n連線設定取自環境變數 ODOO_URL、ODOO_DB、ODOO_USER、ODOO_KEY（API key 或密碼）。"
+
+priv fn file_text(path: str) -> str needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.read_text(path) catch { _ => { fail Stop { text: "讀不到 ${path}" } } }
+}
+priv fn run(job: str, path: str, sku: str, qty: str) -> str needs { http.Client, std.sys.Env, std.sys.Fs } fails { Stop } {
+    let (url, db) = (std.sys.Env.var("ODOO_URL") ?? "", std.sys.Env.var("ODOO_DB") ?? "")
+    let (user, key) = (std.sys.Env.var("ODOO_USER") ?? "", std.sys.Env.var("ODOO_KEY") ?? "")
+    if url.is_empty() || db.is_empty() || user.is_empty() || key.is_empty() { fail Stop { text: "請先設定 ODOO_URL、ODOO_DB、ODOO_USER、ODOO_KEY" } }
+    let count = if job == "check" { std.text.parse_i64(qty) catch { _ => { fail Stop { text: "數量需要是整數" } } } } else { 0 }
+    // Files are read before signing in, so a wrong name costs nothing.
+    let all = if job == "push" || job == "check" { plans(file_text(path)?)? } else { [] }
+    let start = if path.is_empty() || job != "seed" { packfit.scenario() } else { packfit.read_project(file_text(path)?, packfit.Now { today: "2026-12-27", at: "2026-12-27T00:00:00.000Z" }) catch { _ => { fail Stop { text: "${path} 不是 PackFit 專案檔" } } } }
+    let o = sign_in(url, db, user, key)?
+    match job {
+        "pull" => {
+            let sheets = pull(o)?
+            std.sys.Fs.write(path, packfit.write_xlsx(sheets)) catch { _ => { fail Stop { text: "無法寫入 ${path}" } } }
+            let parts: Vec<str> = []
+            for s in sheets { parts.push("${s.name} ${s.rows.len() - 1}") }
+            "已讀出 ${packfit.joined(parts, "、")}"
+        }
+        "push" => {
+            let p = push(o, all)?
+            "新增 BOM：${if p.boms.is_empty() { "無" } else { packfit.joined(p.boms, "、") }}；新增料號：${if p.items.is_empty() { "無" } else { packfit.joined(p.items, "、") }}"
+        }
+        "check" => {
+            let parts: Vec<str> = []
+            for (k, v) in check(o, all, sku, count)? { parts.push("${k}：${v}") }
+            packfit.joined(parts, "\n")
+        }
+        _ => {
+            let (items, boms) = seed(o, start)?
+            "已建立料號 ${items}，BOM ${boms}"
+        }
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    // The address is the person's own setting, and a company's Odoo is often on its own network.
+    let policy = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(policy) } {
+        let (job, path) = (std.sys.Env.arg(0) ?? "", std.sys.Env.arg(1) ?? "")
+        let (sku, qty) = (std.sys.Env.arg(2) ?? "", std.sys.Env.arg(3) ?? "")
+        let complete = job == "seed" || (job == "pull" || job == "push") && !path.is_empty() || job == "check" && !qty.is_empty()
+        if !complete {
+            std.sys.Stdio.eprintln(USAGE)
+            return 2
+        }
+        let said = run(job, path, sku, qty) catch {
+            e => {
+                std.sys.Stdio.eprintln(e.text)
+                return 1
+            }
+        }
+        std.sys.Stdio.write_out("${said}\n")?
+        0
+    }
+}

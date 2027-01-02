@@ -1,0 +1,54 @@
+/// What passes between the program and the browser. The browser reports events; the program answers with
+/// a list of commands. Neither holds the other's state.
+namespace packfit
+
+/// Something that happened on the page, a clock, or an answer from the network. Only `kind` is always there.
+@derive(std.Json)
+pub struct Event {
+    pub kind: str
+    /// The control: its action, setting or form.
+    pub name: str = ""
+    /// Which one of several.
+    pub key: str = ""
+    pub value: str = ""
+    pub checked: bool = false
+    /// Named fields of a form, or the parts of an address.
+    pub fields: Map<str, str> = Map.new()
+    /// Milliseconds since 1970, the same moment in UTC, the local date, and minutes east of UTC.
+    pub ms: f64 = 0.0
+    pub at: str = ""
+    pub today: str = ""
+    pub zone: i64 = 0
+    /// A fresh random key, for requests that must not be carried out twice.
+    pub uuid: str = ""
+    /// The answer of a server: 0 when there was none.
+    pub status: u64 = 0
+    pub body: str = ""
+    /// A spot on the photo screen, its size, and how far one press of a key goes.
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    pub shift: bool = false
+}
+pub fn Event.field(e: Event, name: str) -> str { e.fields.get_cloned(name) ?? "" }
+/// A field without the spaces around it.
+pub fn Event.text(e: Event, name: str) -> str { trimmed(e.field(name)) }
+pub fn Event.num(e: Event, name: str) -> f64 { number(e.field(name)) ?? 0.0 }
+pub fn Event.ticked(e: Event, name: str) -> bool { e.field(name) == "true" }
+pub fn Event.size(e: Event, name: str) -> Dims { Dims { l: e.num("${name}_l"), w: e.num("${name}_w"), h: e.num("${name}_h") } }
+
+/// Commands for the browser, each an object of texts with its name under "c".
+pub struct Out { pub list: Vec<str> = [] }
+pub fn Out.say(mut o: Out, c: str, fields: [(str, str)]) {
+    let s = "{\"c\":${std.json.encode(c)}"
+    for (k, v) in fields { s.push(",\"${k}\":${std.json.encode(v)}") }
+    s.push("}")
+    o.list.push(move s)
+}
+pub fn Out.toast(mut o: Out, text: str) { o.say("toast", [("text", text.clone())]) }
+pub fn Out.focus(mut o: Out, at: str) { o.say("focus", [("at", at.clone())]) }
+pub fn Out.text(mut o: Out, at: str, text: str) { o.say("text", [("at", at.clone()), ("text", text.clone())]) }
+/// Keep a text in this browser; an empty one is removed.
+pub fn Out.store(mut o: Out, key: str, value: str) { o.say("store", [("key", key.clone()), ("value", value.clone())]) }
+pub fn flag(b: bool) -> str { if b { "1" } else { "" } }

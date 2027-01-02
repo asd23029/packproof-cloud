@@ -1,0 +1,226 @@
+/// The project file: the same JSON that the trial keeps in the browser and the database stores.
+/// Dimensions are centimetres, weights grams, money NT$.
+namespace packfit
+
+@derive(std.Json, Eq, Copy)
+pub struct Dims {
+    pub l: f64
+    pub w: f64
+    pub h: f64
+}
+
+@derive(std.Json, Eq, Copy)
+pub enum Layer {
+    @std.Json(rename: "sales") Sales
+    @std.Json(rename: "grouped") Grouped
+    @std.Json(rename: "transport") Transport
+}
+
+@derive(std.Json, Eq, Copy)
+pub enum Status {
+    @std.Json(rename: "draft") Draft
+    @std.Json(rename: "approved") Approved
+    @std.Json(rename: "needs_review") NeedsReview
+}
+
+/// Default thresholds. Each project carries its own copy, so a company can update them.
+@derive(std.Json, Eq)
+pub struct Rules {
+    pub version: str = "PPWR-2026.12"
+    /// Art. 24: grouped, transport and e-commerce packaging.
+    @std.Json(rename: "maxVoid") pub max_void: f64 = 0.5
+    /// Internal target for mixed orders.
+    @std.Json(rename: "targetVoid") pub target_void: f64 = 0.4
+    /// Internal screening threshold, not a PPWR performance grade.
+    @std.Json(rename: "recyclableScreen") pub recyclable_screen: f64 = 0.8
+    /// Article 7(5)(b): plastic parts under 5% of the packaging unit need no recycled content.
+    @std.Json(rename: "plasticPart") pub plastic_part: f64 = 0.05
+    /// Kilograms per packed carton; DHL Express (2026) advises a pallet or crate above this.
+    @std.Json(rename: "maxGross") pub max_gross: f64 = 25.0
+}
+
+@derive(std.Json, Eq)
+pub struct Freight {
+    pub container: f64 = 90000.0
+    pub m3: f64 = 65.0
+    pub plan: str = "full"
+}
+
+@derive(std.Json, Eq, Copy)
+pub struct Fees {
+    pub subscription: f64 = 0.0
+    pub setup: f64 = 0.0
+}
+
+@derive(std.Json, Eq)
+pub struct Sku {
+    pub sku: str
+    pub name: str = ""
+    pub size: Dims
+    pub weight: f64 = 0.0
+    pub annual: f64 = 0.0
+    pub channel: str = ""
+    pub food: bool = false
+    pub upright: bool = false
+    @std.Json(rename: "topClear") pub top_clear: bool = false
+    @std.Json(omit_empty: true) pub lot: Option<f64>
+}
+
+@derive(std.Json, Eq)
+pub struct Material {
+    pub code: str
+    pub name: str = ""
+    pub family: str = "other"
+    pub recyclable: bool = false
+    pub epr: f64 = 0.0
+}
+
+@derive(std.Json, Eq)
+pub struct Carton {
+    pub code: str
+    pub name: str = ""
+    pub size: Dims
+    pub weight: f64 = 0.0
+    pub cost: f64 = 0.0
+    pub material: str = "CORR"
+    pub custom: bool = false
+}
+
+@derive(std.Json, Eq)
+pub struct Component {
+    pub item: str
+    pub name: str = ""
+    pub material: str
+    pub layer: Layer = Layer.Sales
+    pub weight: f64 = 0.0
+    pub qty: f64 = 1.0
+    pub cost: f64 = 0.0
+    pub version: str = "v1"
+    pub supplier: str = ""
+    pub report: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct Scheme {
+    pub id: str
+    pub sku: str
+    pub name: str = ""
+    pub r#box: Dims
+    pub components: Vec<Component>
+    pub carton: str = ""
+    pub units: f64 = 0.0
+    pub status: Status = Status.Draft
+    @std.Json(rename: "dropTest") pub drop_test: bool = false
+}
+
+@derive(std.Json, Eq)
+pub struct Doc {
+    pub no: str = ""
+    pub date: str = ""
+    pub expires: str = ""
+    @std.Json(omit_empty: true) pub link: Option<str>
+}
+
+@derive(std.Json, Eq)
+pub struct Batch {
+    pub no: str
+    pub sku: str
+    pub date: str
+    pub qty: f64 = 0.0
+    pub customer: str = ""
+}
+
+@derive(std.Json, Eq)
+pub struct LogLine {
+    pub time: str
+    pub text: str
+}
+
+/// What a scheme came to on the day it was approved.
+@derive(std.Json, Eq, Copy)
+pub struct Outcome {
+    pub weight: f64
+    pub share: f64
+    pub void: Option<f64>
+    pub units: f64
+    @std.Json(rename: "perContainer") pub per_container: f64
+    pub packaging: f64
+    pub freight: f64
+    pub total: f64
+}
+
+@derive(std.Json, Eq)
+pub struct Snapshot {
+    pub scheme: Scheme
+    pub sku: Sku
+    pub carton: Option<Carton>
+    pub materials: Vec<Material>
+    pub docs: Map<str, Doc> = Map.new()
+    pub rules: Rules = Rules {}
+    pub result: Outcome
+}
+
+@derive(std.Json, Eq)
+pub struct ApprovalData {
+    pub sku: str
+    pub scheme: str
+    pub version: f64
+    pub effective: str
+    pub note: str = ""
+    pub by: str = ""
+    pub at: str = ""
+    pub snapshot: Snapshot
+}
+
+/// An approval never changes once it is made, and the database refuses a save that alters one. It is
+/// therefore written back exactly as it was read: `raw` holds that text.
+@derive(Eq)
+pub struct Approval {
+    pub data: ApprovalData
+    pub raw: str
+}
+
+pub fn Approval.of(move data: ApprovalData) -> Approval {
+    let raw = std.json.encode(data)
+    Approval { data: move data, raw: move raw }
+}
+
+impl std.Json for Approval {
+    fn to_json(x: Approval, mut out: [u8], mut at: u64) {
+        let text: [u8] = x.raw
+        for b in text {
+            if at < out.len() { out[at] = b }
+            at += 1
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Approval fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Approval fails { std.json.Bad } {
+        let from = at
+        let data: ApprovalData = std.Json.from_json_at(bytes, mut at, depth)?
+        let raw = std.text.from_utf8_lossy(bytes[from..at])
+        Approval { data: move data, raw: move raw }
+    }
+    fn absent() -> Approval fails { std.json.Bad } {
+        let data: ApprovalData = std.Json.absent()?
+        Approval.of(move data)
+    }
+}
+
+@derive(std.Json, Eq)
+pub struct Project {
+    pub company: str = ""
+    pub sample: bool = false
+    pub freight: Freight = Freight {}
+    pub fees: Fees = Fees {}
+    pub skus: Vec<Sku>
+    pub materials: Vec<Material>
+    pub cartons: Vec<Carton>
+    pub schemes: Vec<Scheme>
+    pub docs: Map<str, Map<str, Doc>> = Map.new()
+    pub approvals: Vec<Approval> = []
+    pub batches: Vec<Batch> = []
+    pub log: Vec<LogLine> = []
+    pub rules: Rules = Rules {}
+}

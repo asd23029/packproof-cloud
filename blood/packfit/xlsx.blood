@@ -1,0 +1,258 @@
+/// Minimal .xlsx reader and writer: plain cells, one header row, no formulas.
+namespace packfit
+
+@derive(Eq)
+pub enum Cell {
+    Empty
+    Text { s: str }
+    Num { v: f64 }
+    Yes { b: bool }
+}
+pub fn txt(s: str) -> Cell { if s.is_empty() { .Empty } else { Cell.Text { s: s.clone() } } }
+pub fn num(v: f64) -> Cell { Cell.Num { v } }
+pub fn yes(b: bool) -> Cell { Cell.Yes { b } }
+
+/// The cell as text, the way it is typed.
+pub fn Cell.shown(c: Cell) -> str {
+    match c {
+        .Empty => ""
+        .Text { s } => s.clone()
+        .Num { v } => plain(v)
+        .Yes { b } => if b { "true" } else { "false" }
+    }
+}
+
+pub struct Sheet {
+    pub name: str
+    pub rows: Vec<Vec<Cell>>
+}
+pub fn heads(names: [str]) -> Vec<Cell> {
+    let out: Vec<Cell> = []
+    for n in names { out.push(txt(n)) }
+    out
+}
+
+const HEAD: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+const MAIN: str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+const REL: str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+const PKG: str = "http://schemas.openxmlformats.org/package/2006"
+const KIND: str = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+
+/// Text inside a page or a sheet. Control characters that XML cannot hold are left out.
+pub fn escaped(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() {
+        if c == '&' { out.push("&amp;") } else if c == '<' { out.push("&lt;") } else if c == '>' { out.push("&gt;") } else if c == '"' { out.push("&quot;") } else if c < 32 && c != 9 && c != 10 && c != 13 { } else { out.push_scalar(c) }
+    }
+    out
+}
+
+/// 0 is A, 26 is AA.
+priv fn column(i: u64) -> str {
+    let out = if i >= 26 { column(i / 26 - 1) } else { "" }
+    out.push_scalar(65 + (i % 26).to_u32())
+    out
+}
+
+priv fn width(rows: Vec<Vec<Cell>>, i: u64) -> f64 {
+    let widest: f64 = 9.0
+    for r in rows {
+        if i >= r.len() { continue }
+        let w: f64 = 2.0
+        for c in r[i].shown().chars() { w += if c > 255 { 2.1 } else { 1.1 } }
+        widest = std.f64.max(widest, w)
+    }
+    std.f64.min(36.0, widest)
+}
+
+priv fn sheet_xml(rows: Vec<Vec<Cell>>) -> str {
+    let n: u64 = 0
+    for r in rows { n = std.num.max(n, r.len()) }
+    let out = "${HEAD}<worksheet xmlns=\"${MAIN}\"><sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><cols>"
+    for i in 0..n { out.push("<col min=\"${i + 1}\" max=\"${i + 1}\" width=\"${std.text.fmt_f64_fixed(width(rows, i), 1)}\" customWidth=\"1\"/>") }
+    out.push("</cols><sheetData>")
+    for r in 0..rows.len() {
+        out.push("<row r=\"${r + 1}\">")
+        for c in 0..rows[r].len() {
+            let at = "r=\"${column(c)}${r + 1}\"${if r == 0 { " s=\"1\"" } else { "" }}"
+            match rows[r][c] {
+                .Empty => {}
+                .Num { v } => out.push("<c ${at}><v>${plain(v)}</v></c>")
+                .Yes { b } => out.push("<c ${at} t=\"b\"><v>${if b { "1" } else { "0" }}</v></c>")
+                .Text { s } => if !s.is_empty() { out.push("<c ${at} t=\"inlineStr\"><is><t xml:space=\"preserve\">${escaped(s)}</t></is></c>") }
+            }
+        }
+        out.push("</row>")
+    }
+    out.push("</sheetData></worksheet>")
+    out
+}
+
+/// The first row of each sheet is its header.
+pub fn write_xlsx(sheets: Vec<Sheet>) -> Vec<u8> {
+    let types = "${HEAD}<Types xmlns=\"${PKG}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"${KIND}.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"${KIND}.styles+xml\"/>"
+    let book = "${HEAD}<workbook xmlns=\"${MAIN}\" xmlns:r=\"${REL}\"><sheets>"
+    let links = "${HEAD}<Relationships xmlns=\"${PKG}/relationships\">"
+    for i in 0..sheets.len() {
+        let n = i + 1
+        types.push("<Override PartName=\"/xl/worksheets/sheet${n}.xml\" ContentType=\"${KIND}.worksheet+xml\"/>")
+        book.push("<sheet name=\"${escaped(sheets[i].name)}\" sheetId=\"${n}\" r:id=\"rId${n}\"/>")
+        links.push("<Relationship Id=\"rId${n}\" Type=\"${REL}/worksheet\" Target=\"worksheets/sheet${n}.xml\"/>")
+    }
+    types.push("</Types>")
+    book.push("</sheets></workbook>")
+    links.push("<Relationship Id=\"rId${sheets.len() + 1}\" Type=\"${REL}/styles\" Target=\"styles.xml\"/></Relationships>")
+    let files: Vec<(str, str)> = [
+        ("[Content_Types].xml", move types),
+        ("_rels/.rels", "${HEAD}<Relationships xmlns=\"${PKG}/relationships\"><Relationship Id=\"rId1\" Type=\"${REL}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>"),
+        ("xl/workbook.xml", move book), ("xl/_rels/workbook.xml.rels", move links),
+        ("xl/styles.xml", "${HEAD}<styleSheet xmlns=\"${MAIN}\"><fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Microsoft JhengHei\"/></font><font><b/><sz val=\"11\"/><name val=\"Microsoft JhengHei\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"),
+    ]
+    for i in 0..sheets.len() { files.push(("xl/worksheets/sheet${i + 1}.xml", sheet_xml(sheets[i].rows))) }
+    let out = zip.Archive.new()
+    for f in files {
+        let b: [u8] = f.1
+        out.put(f.0, b, .Deflated) catch { _ => {} }      // refused only for an empty or endless name
+    }
+    zip.Archive.to_bytes(out)
+}
+
+/// The file is not a workbook.
+@derive(Copy)
+pub struct NotAWorkbook {}
+
+const MAX_ROWS: u64 = 1048576
+const MAX_COLUMNS: u64 = 16384
+
+priv fn file_in(a: zip.Archive, opts: zip.Options, name: str) -> Option<Vec<u8>> {
+    try { .Some(a.bytes(name, opts)?) } catch { _ => .None }
+}
+priv fn scan(bytes: [u8]) -> xml.Scanner {
+    let s = xml.Scanner.with_options(xml.Options { max_token_bytes: 41943040, ..xml.Options.standard() })
+    s.push(bytes)
+    s.finish()
+    s
+}
+/// The next piece of the file; nothing at its end.
+priv fn step(mut s: xml.Scanner) -> Option<xml.Token> fails { NotAWorkbook } {
+    let n = s.next() catch { _ => { fail NotAWorkbook {} } }
+    match n { .Token { token } => .Some(token), .NeedMore => .None, .Eof => .None }
+}
+priv fn attr(s: xml.Scanner, t: xml.Token, name: str) -> str {
+    match t.attr(s.buffer(), name) { .Some(a) => a.value(s.buffer()), .None => "" }
+}
+/// "BC12" is column 54.
+priv fn column_index(ref: str) -> u64 fails { NotAWorkbook } {
+    let n: u64 = 0
+    let bytes: [u8] = ref
+    for b in bytes {
+        if b < 'A' || b > 'Z' { break }
+        n = n * 26 + (b - 'A').to_u64() + 1
+        if n > MAX_COLUMNS { fail NotAWorkbook {} }
+    }
+    if n == 0 { fail NotAWorkbook {} }
+    n - 1
+}
+
+priv fn shared_strings(bytes: [u8]) -> Vec<str> fails { NotAWorkbook } {
+    let out: Vec<str> = []
+    let s = scan(bytes)
+    let (in_text, phonetic) = (false, false)
+    loop {
+        let .Some(t) = step(mut s)? else { break }
+        let b = s.buffer()
+        match t.kind {
+            .StartTag => {
+                if t.named(b, "si") { out.push("") }
+                if t.named(b, "t") { in_text = true }
+                if t.named(b, "rPh") { phonetic = true }
+            }
+            .EmptyTag => if t.named(b, "si") { out.push("") }
+            .EndTag => {
+                if t.named(b, "t") { in_text = false }
+                if t.named(b, "rPh") { phonetic = false }
+            }
+            .Text => if in_text && !phonetic && out.len() > 0 {
+                let last = out.len() - 1
+                out[last].push(xml.decode(t.content(b)))
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn read_sheet(bytes: [u8], shared: Vec<str>) -> Vec<Vec<Cell>> fails { NotAWorkbook } {
+    let rows: Vec<Vec<Cell>> = []
+    let s = scan(bytes)
+    let (row, col): (u64, u64) = (0, 0)
+    let kind = ""
+    let (in_value, in_text, phonetic, has_value) = (false, false, false, false)
+    let (value, text) = ("", "")
+    loop {
+        let .Some(t) = step(mut s)? else { break }
+        let b = s.buffer()
+        let opens = t.kind is .StartTag || t.kind is .EmptyTag
+        if opens && t.named(b, "row") {
+            let n = std.num.parse_u64(attr(s, t, "r")) ?? 0
+            row = if n == 0 { rows.len() } else { n - 1 }
+            if row >= MAX_ROWS { fail NotAWorkbook {} }
+            while rows.len() <= row { rows.push([]) }
+        } else if opens && t.named(b, "c") && rows.len() > 0 {
+            let ref = attr(s, t, "r")
+            col = if ref.is_empty() { rows[row].len() } else { column_index(ref)? }
+            kind = attr(s, t, "t")
+            value = ""
+            text = ""
+            has_value = false
+            while rows[row].len() <= col { rows[row].push(.Empty) }
+        } else if t.kind is .StartTag {
+            if t.named(b, "v") {
+                in_value = true
+                has_value = true
+            }
+            if t.named(b, "t") { in_text = true }
+            if t.named(b, "rPh") { phonetic = true }
+        } else if t.kind is .Text {
+            if in_value { value.push(xml.decode(t.content(b))) }
+            if in_text && !phonetic { text.push(xml.decode(t.content(b))) }
+        } else if t.kind is .EndTag {
+            if t.named(b, "v") { in_value = false }
+            if t.named(b, "t") { in_text = false }
+            if t.named(b, "rPh") { phonetic = false }
+            if t.named(b, "c") && rows.len() > 0 {
+                rows[row][col] = if kind == "inlineStr" { txt(text) } else if !has_value { .Empty } else if kind == "s" {
+                    let i = std.num.parse_u64(value) ?? std.u64.MAX
+                    if i < shared.len() { txt(shared[i]) } else { .Empty }
+                } else if kind == "b" { yes(value == "1") } else if kind == "str" || kind == "e" { txt(value) } else { num(number(value) ?? std.f64.NAN) }
+            }
+        }
+    }
+    rows
+}
+
+/// Every sheet with its cells. Strings, numbers and booleans only.
+pub fn read_xlsx(bytes: [u8]) -> Vec<Sheet> fails { NotAWorkbook } {
+    let opts = zip.Options { max_entry_bytes: 40000000, max_inflate_bytes: 40000000, ..zip.Options.default() }
+    let a = zip.Archive.from_bytes_with(bytes, opts) catch { _ => { fail NotAWorkbook {} } }
+    let .Some(book) = file_in(a, opts, "xl/workbook.xml") else { fail NotAWorkbook {} }
+    let .Some(rels) = file_in(a, opts, "xl/_rels/workbook.xml.rels") else { fail NotAWorkbook {} }
+    let shared: Vec<str> = match file_in(a, opts, "xl/sharedStrings.xml") { .Some(x) => shared_strings(x)?, .None => [] }
+    let target: Map<str, str> = Map.new()
+    let links = scan(rels)
+    loop {
+        let .Some(t) = step(mut links)? else { break }
+        if t.named(links.buffer(), "Relationship") { target.insert(attr(links, t, "Id"), attr(links, t, "Target")) }
+    }
+    let out: Vec<Sheet> = []
+    let s = scan(book)
+    loop {
+        let .Some(t) = step(mut s)? else { break }
+        if !(t.kind is .StartTag || t.kind is .EmptyTag) || !t.named(s.buffer(), "sheet") { continue }
+        let path = target.get_cloned(attr(s, t, "id")) ?? ""
+        let full = if path.starts_with("/") { path.strip_prefix("/") ?? "" } else { "xl/${path}" }
+        let rows: Vec<Vec<Cell>> = match file_in(a, opts, full) { .Some(x) => read_sheet(x, shared)?, .None => [] }
+        out.push(Sheet { name: attr(s, t, "name"), rows: move rows })
+    }
+    out
+}

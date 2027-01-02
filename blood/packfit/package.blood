@@ -1,0 +1,6 @@
+/// Packing, PPWR checks, data exchange, photo measuring and every page. Pure code: no access to the host.
+Package {
+    name: "packfit"
+    caps: []
+    deps: [Dep { name: "zip", source: .Blood }, Dep { name: "xml", source: .Blood }]
+}

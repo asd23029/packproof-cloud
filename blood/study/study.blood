@@ -1,0 +1,130 @@
+/// Table 13 of the submission: one fixed carton, judging by total volume, and trial packing, over 1,000 random mixed orders.
+/// Also finds which cartons are worth stocking, and whether the recommended one really is the cheapest.
+namespace study
+
+const CODES: [str; 3] = ["DF-12", "PS-220", "SP-02"]
+
+struct Order { goods: f64, lines: Vec<packfit.Line>, fits: Vec<bool>, fan: bool }
+struct World { p: packfit.Project, cartons: Vec<packfit.Dims>, orders: Vec<Order> }
+
+priv fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("${s}\n")? }
+priv fn fixed(x: f64, d: u64) -> str { std.text.fmt_f64_fixed(x, d) }
+priv fn World.freight(w: World, c: packfit.Dims) -> f64 { packfit.carton_freight(w.p, c) }
+priv fn lines_of(p: packfit.Project, a: u64, b: u64, c: u64) -> Vec<packfit.Line> {
+    packfit.order_lines(p, [(CODES[0], a), (CODES[1], b), (CODES[2], c)]).filter { x => x.qty > 0 }
+}
+
+priv fn open(mut cache: packfit.Cache) -> World {
+    let p = packfit.scenario()
+    let cartons: Vec<packfit.Dims> = []
+    for c in p.cartons { if !c.custom { cartons.push(c.size) } }
+    cartons.sort_by({ a, b => packfit.litres(a).cmp(packfit.litres(b)) })
+    let orders: Vec<Order> = []
+    let seed: u64 = 11
+    while orders.len() < 1000 {
+        let q: Vec<u64> = []
+        for n in [3.0f64, 13.0f64, 19.0f64] {
+            seed = (seed * 1664525 + 1013904223) % 4294967296
+            q.push((seed.to_f64() / 4294967296.0 * n).to_u64())
+        }
+        if q[0] + q[1] + q[2] < 2 { continue }
+        let lines = lines_of(p, q[0], q[1], q[2])
+        let found = packfit.carton_candidates(p, mut cache, lines)
+        let fits: Vec<bool> = []
+        for c in cartons { fits.push(found.any { x => x.carton.size == c && x.fits() }) }
+        if fits[fits.len() - 1] { orders.push(Order { goods: packfit.order_content(lines), lines: move lines, fits: move fits, fan: q[0] > 0 }) }
+    }
+    World { p: move p, cartons: move cartons, orders: move orders }
+}
+
+/// `fill`: the share of a carton the person expects to fill; 0 uses the smallest carton that really fits.
+priv fn run(w: World, stock: Vec<u64>, fill: f64) -> (f64, str) {
+    let (cost, empty, over, swapped): (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
+    for o in w.orders {
+        let i: u64 = 0
+        if fill > 0.0 { while i < stock.len() - 1 && o.goods > packfit.litres(w.cartons[stock[i]]) * fill { i += 1 } }
+        let first = i
+        while !o.fits[stock[i]] { i += 1 }
+        if fill > 0.0 && i > first { swapped += 1.0 }
+        let c = w.cartons[stock[i]]
+        let v = 1.0 - o.goods / packfit.litres(c)
+        cost += w.freight(c)
+        empty += v
+        if v > 0.5 { over += 1.0 }
+    }
+    let n = w.orders.len().to_f64()
+    (cost / n, "${fixed(cost / n, 1)} 元，空隙率 ${fixed(empty / n * 100.0, 1)}%，超過 50% ${fixed(over / n * 100.0, 1)}%，換箱 ${fixed(swapped / n * 100.0, 1)}%")
+}
+
+priv fn stocks(w: World) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let all: Vec<u64> = []
+    for i in 0..w.cartons.len() { all.push(i) }
+    say("只用固定外箱 ${run(w, [all.len() - 1], 0.0).1}")?
+    for f in [0.6f64, 0.7f64, 0.8f64, 0.9f64] { say("六種外箱，抓 ${fixed(f * 100.0, 0)}% 滿 ${run(w, all, f).1}")? }
+    say("六種外箱，系統試排 ${run(w, all, 0.0).1}")?
+    for k in 1..all.len() + 1 {
+        let best: Option<(f64, str, str)> = .None
+        for m in 0..1u64 << all.len() {
+            let x = all.filter { i => m >> i & 1 == 1 }
+            if x.len() != k || m >> (all.len() - 1) & 1 == 0 { continue }
+            let (cost, text) = run(w, x, 0.0)
+            if match best { .Some(b) => cost < b.0, .None => true } { best = .Some((cost, packfit.joined(x.map { i => packfit.dim_label(w.cartons[i]) }, "、"), text)) }
+        }
+        if best is .Some(b) { say("備 ${k} 種 ${b.1} ${b.2}")? }
+    }
+}
+
+/// Small orders leave these cartons half empty: every one of them is tall enough for a standing fan. Three lower cartons fix most of it.
+priv fn lower(w: World, mut cache: packfit.Cache) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let more: [packfit.Dims; 3] = [packfit.Dims { l: 30.0, w: 20.0, h: 32.0 }, packfit.Dims { l: 40.0, w: 30.0, h: 22.0 }, packfit.Dims { l: 40.0, w: 40.0, h: 22.0 }]
+    let (over, no_fan): (u64, u64) = (0, 0)
+    let (cost, empty, still): (f64, f64, f64) = (0.0, 0.0, 0.0)
+    for o in w.orders {
+        let best = w.cartons[w.cartons.len() - 1]
+        for i in 0..w.cartons.len() { if o.fits[i] && packfit.litres(w.cartons[i]) < packfit.litres(best) { best = w.cartons[i] } }
+        if o.goods / packfit.litres(best) < 0.5 {
+            over += 1
+            if !o.fan { no_fan += 1 }
+        }
+        for c in more {
+            let carton = packfit.Carton { code: packfit.dim_label(c), size: c }
+            if packfit.litres(c) < packfit.litres(best) && packfit.try_carton(w.p, mut cache, o.lines, carton).fits() { best = c }
+        }
+        cost += w.freight(best)
+        empty += 1.0 - o.goods / packfit.litres(best)
+        if o.goods / packfit.litres(best) < 0.5 { still += 1.0 }
+    }
+    let n = w.orders.len().to_f64()
+    say("超過 50% 的 ${over} 筆中，${no_fan} 筆沒有風扇")?
+    say("加備 ${packfit.joined(more.map { c => packfit.dim_label(c) }, "、")}：${fixed(cost / n, 1)} 元，空隙率 ${fixed(empty / n * 100.0, 1)}%，超過 50% ${fixed(still / n * 100.0, 1)}%")?
+}
+
+/// Every order of 0-2 fans, 0-12 power supplies and 0-18 plugs: does a longer search find a smaller carton?
+priv fn proof(w: World, mut cache: packfit.Cache) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let (total, certain, unsure, better): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for a in 0..3u64 { for b in 0..13u64 { for c in 0..19u64 {
+        if a + b + c < 2 { continue }
+        let lines = lines_of(w.p, a, b, c)
+        let found = packfit.carton_candidates(w.p, mut cache, lines)
+        let .Some(i) = packfit.first_fit(found) else { continue }
+        total += 1
+        let open = found[0..i].to_vec().filter { x => x.failed(packfit.Reason.Trial) }
+        if open.is_empty() {
+            certain += 1
+            continue
+        }
+        unsure += 1
+        if (open.any { x => packfit.pack_mixed(lines, x.carton.size, 6000, 99).is_some() }) { better += 1 }
+    } } }
+    say("${total} 種訂單，${certain} 種由尺寸、體積或重量即可確認，${unsure} 種靠試排，加試 6,000 次後 ${better} 種還能更小")?
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let cache = packfit.Cache {}
+        let w = open(mut cache)
+        stocks(w)?
+        lower(w, mut cache)?
+        proof(w, mut cache)?
+    }
+}

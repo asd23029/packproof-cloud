@@ -1,0 +1,6 @@
+/// The studies behind the submission, recomputed from the scenario.
+Package {
+    name: "study"
+    entry: "study.main"
+    deps: [Dep { name: "packfit", caps: [] }]
+}

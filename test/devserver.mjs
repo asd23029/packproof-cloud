@@ -1,6 +1,6 @@
 // Local stand-in for Render + Supabase: serves web/ and runs the real migration in an embedded
 // Postgres, so company accounts can be tried and tested without any cloud service.
-//   node test/devserver.mjs [port]        Accounts are confirmed at once; data lives in memory.
+//   node test/devserver.mjs [port [folder]]        Accounts are confirmed at once; data lives in memory.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,12 +8,12 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 
-const here = path.dirname(fileURLToPath(import.meta.url)), web = path.join(here, '../web'), dir = path.join(here, '../supabase/migrations');
-// Same policy as deploy/nginx.conf.template.
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
+const here = path.dirname(fileURLToPath(import.meta.url)), WEB = path.join(here, '../web'), dir = path.join(here, '../supabase/migrations');
+// Same policy as blood/site/site.blood.
+const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
 
-export async function serve(port = 8600) {
+export async function serve(port = 8600, web = WEB) {
   const db = new PGlite(), tokens = new Map(), passwords = new Map();
   await db.exec(`create role anon; create role authenticated; create schema auth;
     create table auth.users (id uuid primary key default gen_random_uuid(), email text unique, email_confirmed_at timestamptz);
@@ -46,7 +46,7 @@ export async function serve(port = 8600) {
     return [200, {}];
   };
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, `http://localhost:${port}`), send = (code, data, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Content-Security-Policy': CSP }); res.end(type === 'application/json' ? JSON.stringify(data) : data); };
+    const url = new URL(req.url, `http://localhost:${port}`), send = (code, data, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'Content-Security-Policy': CSP }); res.end(type === 'application/json' && !Buffer.isBuffer(data) ? JSON.stringify(data) : data); };
     if (server.down && url.pathname.includes('/v1/')) return req.socket.destroy();
     let text = ''; for await (const part of req) text += part;
     const body = text ? JSON.parse(text) : {}, token = tokens.get((req.headers.authorization ?? '').replace('Bearer ', '')), caller = token && token.until > Date.now() ? token.user : null;
@@ -78,7 +78,7 @@ export async function serve(port = 8600) {
   return server;
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const port = +process.argv[2] || 8600, s = await serve(port);
+  const port = +process.argv[2] || 8600, s = await serve(port, process.argv[3] && path.resolve(process.argv[3]));
   process.on('SIGUSR1', () => { s.down = !s.down; console.log('down', s.down); });
   process.on('SIGUSR2', () => { s.expire(); console.log('expired'); });
   console.log(`http://localhost:${port}`);

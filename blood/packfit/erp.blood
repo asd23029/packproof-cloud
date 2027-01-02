@@ -1,0 +1,453 @@
+/// ERP exchange: the import template, the full export, the write-back CSV and the customer sheet.
+namespace packfit
+
+pub const SKU: [str; 12] = ["料號", "品名", "產品長cm", "產品寬cm", "產品高cm", "產品重g", "年出口歐盟量", "通路", "食品接觸", "須直立", "上方不壓貨", "每批出貨量"]
+pub const BOM: [str; 21] = [
+    "方案代碼", "料號", "方案名稱", "彩盒長cm", "彩盒寬cm", "彩盒高cm", "外箱代碼", "每箱件數", "狀態", "包材料號", "包材名稱", "材質代碼",
+    "包裝層級", "單件重g", "用量", "單價", "版本", "供應商", "檢測報告", "落摔測試", "生效日",
+]
+pub const CARTON: [str; 9] = ["外箱代碼", "名稱", "長cm", "寬cm", "高cm", "重量g", "單價", "訂製", "材質代碼"]
+const MATERIAL: [str; 5] = ["材質代碼", "名稱", "材質類別", "可回收", "EPR費率元每kg"]
+const BATCH: [str; 5] = ["批號", "料號", "出貨日", "數量", "客戶"]
+const DOCS: [str; 6] = ["方案代碼", "文件", "編號", "日期", "到期日", "連結"]
+/// Columns an import may leave out.
+const OPTIONAL: [str; 17] = ["落摔測試", "生效日", "數量", "客戶", "日期", "到期日", "連結", "須直立", "上方不壓貨", "通路", "訂製", "版本", "供應商", "檢測報告", "每箱件數", "狀態", "每批出貨量"]
+pub const DOC_NAMES: [(str, str); 5] = [("drop", "落摔測試報告"), ("recycled", "塑膠再生料來源證明"), ("pfas", "PFAS 檢測報告"), ("technical", "技術文件"), ("declaration", "歐盟符合性聲明")]
+
+priv fn titled(names: [str]) -> Vec<Vec<Cell>> { [heads(names)] }
+priv fn sheet(name: str, move rows: Vec<Vec<Cell>>) -> Sheet { Sheet { name: name.clone(), rows: move rows } }
+/// A number, or an empty cell for nothing and zero.
+priv fn some_num(v: f64) -> Cell { if v == 0.0 { .Empty } else { num(v) } }
+
+priv fn effective_of(p: Project, s: Scheme) -> str {
+    if s.status != .Approved { return "" }
+    match p.last_approval(s.id) { .Some(i) => p.approvals[i].data.effective.clone(), .None => "" }
+}
+priv fn bom_rows(p: Project, s: Scheme) -> Vec<Vec<Cell>> {
+    let effective = effective_of(p, s)
+    let out: Vec<Vec<Cell>> = []
+    for c in s.components {
+        out.push([
+            txt(s.id), txt(s.sku), txt(s.name), num(s.r#box.l), num(s.r#box.w), num(s.r#box.h), txt(s.carton), num(s.units), txt(s.status.label()),
+            txt(c.item), txt(c.name), txt(c.material), txt(c.layer.label()), num(c.weight), num(c.qty), num(c.cost), txt(c.version), txt(c.supplier), txt(c.report),
+            yes(s.drop_test), txt(effective),
+        ])
+    }
+    out
+}
+
+/// Everything in the project. The first four sheets are the import template.
+pub fn export_workbook(p: Project) -> Vec<u8> {
+    let skus = titled(SKU)
+    for s in p.skus {
+        skus.push([
+            txt(s.sku), txt(s.name), num(s.size.l), num(s.size.w), num(s.size.h), num(s.weight), num(s.annual), txt(s.channel), yes(s.food), yes(s.upright),
+            yes(s.top_clear), some_num(s.lot ?? 0.0),
+        ])
+    }
+    let bom = titled(BOM)
+    for s in p.schemes { for r in bom_rows(p, s) { bom.push(r.clone()) } }
+    let cartons = titled(CARTON)
+    for c in p.cartons { cartons.push([txt(c.code), txt(c.name), num(c.size.l), num(c.size.w), num(c.size.h), num(c.weight), num(c.cost), yes(c.custom), txt(c.material)]) }
+    let materials = titled(MATERIAL)
+    for m in p.materials { materials.push([txt(m.code), txt(m.name), txt(m.family), yes(m.recyclable), num(m.epr)]) }
+    let batches = titled(BATCH)
+    for b in p.batches { batches.push([txt(b.no), txt(b.sku), txt(b.date), num(b.qty), txt(b.customer)]) }
+    let docs = titled(DOCS)
+    for s in p.schemes {
+        let held: Map<str, Doc> = p.docs.get_cloned(s.id) ?? Map.new()
+        for (kind, d) in held.entries() {
+            let name = doc_name(kind)
+            if !name.is_empty() && !d.no.is_empty() { docs.push([txt(s.id), txt(name), txt(d.no), txt(d.date), txt(d.expires), txt(d.link ?? "")]) }
+        }
+    }
+    let approvals = titled(["料號", "方案代碼", "方案名稱", "版本", "生效日", "核准者", "核准時間", "說明", "銷售包裝總重g", "可回收占比", "空隙率", "每台合計"])
+    for x in p.approvals {
+        let a = x.data
+        let r = a.snapshot.result
+        approvals.push([
+            txt(a.sku), txt(a.scheme), txt(a.snapshot.scheme.name), txt("V${plain(a.version)}"), txt(a.effective), txt(a.by), txt(a.at), txt(a.note), num(r.weight), num(r.share),
+            maybe(r.void), if r.units != 0.0 { num(r.total) } else { .Empty },
+        ])
+    }
+    let results = titled(["方案代碼", "品名", "方案名稱", "狀態", "銷售包裝總重g", "可回收占比", "材質篩選", "外箱", "每箱件數", "空隙率", "每櫃台數", "每台包材費", "每台海運費", "每台合計"])
+    for s in p.schemes {
+        let e = evaluate(p, s)
+        let fits = e.units != 0.0
+        results.push([
+            txt(s.id), txt(e.sku.name), txt(s.name), txt(s.status.label()), num(to_fixed(e.weight, 1)), num(to_fixed(e.share, 4)), txt(if e.pass { "通過" } else { "待改善" }),
+            txt(match e.carton { .Some(c) => dim_label(c.size), .None => "依訂單" }), some_num(e.units), maybe(e.void.map { move v => to_fixed(v, 4) }), some_num(e.per_container),
+            num(to_fixed(e.packaging, 2)), if fits { num(to_fixed(e.freight, 2)) } else { .Empty }, if fits { num(to_fixed(e.total, 2)) } else { .Empty },
+        ])
+    }
+    write_xlsx([
+        sheet("料號主檔", move skus), sheet("包裝BOM", move bom), sheet("外箱規格", move cartons), sheet("材質", move materials), sheet("出貨批號", move batches),
+        sheet("佐證文件", move docs), sheet("核准紀錄", move approvals), sheet("試算結果", move results),
+    ])
+}
+priv fn maybe(v: Option<f64>) -> Cell { match v { .Some(x) => num(x), .None => .Empty } }
+priv fn doc_name(kind: str) -> str {
+    for (k, name) in DOC_NAMES { if k == kind { return name.clone() } }
+    ""
+}
+
+/// Approved packaging BOMs as UTF-8 CSV with a byte-order mark, so Excel reads the Chinese correctly.
+/// The carton is a line of its own with its share per unit, so that the ERP can build the whole BOM.
+pub fn write_back_csv(p: Project) -> str {
+    let out = "\u{feff}"
+    let head = heads(BOM)
+    for h in ["核准版次", "外箱長cm", "外箱寬cm", "外箱高cm"] { head.push(txt(h)) }
+    csv_row(mut out, head)
+    for s in p.schemes {
+        if s.status != .Approved { continue }
+        let version = match p.last_approval(s.id) { .Some(i) => "V${plain(p.approvals[i].data.version)}", .None => "" }
+        let rows = bom_rows(p, s)
+        let size: Vec<Cell> = [.Empty, .Empty, .Empty]
+        if s.units > 0.0 && rows.len() > 0 && p.carton(s.carton) is .Some(c) {
+            let own: Vec<Cell> = []
+            for i in 0..9u64 { own.push(rows[0][i].clone()) }
+            for v in [txt(c.code), txt(c.name), txt(c.material), txt(Layer.Transport.label()), num(c.weight), num(to_fixed(1.0 / s.units, 6)), num(c.cost), Cell.Empty, Cell.Empty, Cell.Empty] { own.push(v.clone()) }
+            for i in 19..21u64 { own.push(rows[0][i].clone()) }
+            rows.push(move own)
+            size = [num(c.size.l), num(c.size.w), num(c.size.h)]
+        }
+        for r in rows {
+            let line = r.clone()
+            line.push(txt(version))
+            for v in size { line.push(v.clone()) }
+            csv_row(mut out, line)
+        }
+    }
+    out
+}
+priv fn csv_row(mut out: str, cells: Vec<Cell>) {
+    let first = true
+    for c in cells {
+        if !first { out.push(",") }
+        first = false
+        let s = c.shown()
+        // An apostrophe keeps spreadsheets from running it as a formula.
+        if c is .Text { .. } && (["=", "+", "-", "@"].any { x => s.starts_with(x) }) { s = "'${s}" }
+        if s.contains(",") || s.contains("\"") || s.contains("\n") { out.push("\"${s.replace("\"", "\"\"")}\"") } else { out.push(s) }
+    }
+    out.push("\r\n")
+}
+
+/// Packaging data of one scheme for the customer: weights per sales unit by layer and material.
+pub fn customer_sheet(p: Project, s: Scheme, about: Vec<(str, str)>) -> Vec<u8> {
+    let e = evaluate(p, s)
+    let rows = titled(["料號", "品名", "包裝層級", "包材料號", "包材名稱", "材質", "每台重量（公克）", "可回收", "版本", "供應商", "檢測報告"])
+    for c in s.components {
+        rows.push([
+            txt(e.sku.sku), txt(e.sku.name), txt(c.layer.label()), txt(c.item), txt(c.name), txt(p.material_name(c.material)), num(to_fixed(c.weight * c.qty, 2)),
+            txt(if p.recyclable(c.material) { "是" } else { "否" }), txt(c.version), txt(c.supplier), txt(c.report),
+        ])
+    }
+    if e.units != 0.0 && e.carton is .Some(c) {
+        rows.push([
+            txt(e.sku.sku), txt(e.sku.name), txt(Layer.Transport.label()), txt(c.code), txt(c.name), txt(p.material_name(c.material)), num(to_fixed(c.weight / e.units, 2)),
+            txt(if p.recyclable(c.material) { "是" } else { "否" }), .Empty, .Empty, .Empty,
+        ])
+    }
+    let top: Vec<Vec<Cell>> = [heads(["項目", "內容"]), [txt("料號"), txt(e.sku.sku)], [txt("品名"), txt(e.sku.name)], [txt("方案"), txt(s.name)]]
+    for a in about { top.push([txt(a.0), txt(a.1)]) }
+    top.push([txt("銷售包裝總重（公克）"), num(to_fixed(e.weight, 1))])
+    top.push([txt("可回收材質重量占比"), txt(pct(e.share))])
+    top.push([txt("彩盒尺寸（公分）"), txt(dim_label(s.r#box))])
+    top.push([txt("外箱尺寸（公分）"), txt(match e.carton { .Some(c) => dim_label(c.size), .None => "依訂單" })])
+    top.push([txt("每箱件數"), if e.units != 0.0 { num(e.units) } else { txt("依訂單") }])
+    top.push([txt("運輸包裝空隙率"), txt(match e.void { .Some(v) => pct(v), .None => "依訂單" })])
+    write_xlsx([sheet("摘要", move top), sheet("包材明細", move rows)])
+}
+pub fn Project.material_name(p: Project, code: str) -> str { match p.material(code) { .Some(m) => m.name.clone(), .None => code.clone() } }
+
+/// Index of the supporting documents of one scheme, for the technical file.
+pub fn document_index(p: Project, s: Scheme, today: str) -> Vec<u8> {
+    let rows = titled(["料號", "方案", "文件", "對應包材", "條文", "編號", "日期", "到期日", "連結", "狀態"])
+    for d in documents(p, s, today) {
+        let word = match d.state { .Ok => "已備妥", .Missing => "缺件", .Expired => "已過期" }
+        rows.push([txt(s.sku), txt(s.name), txt(d.title), txt(d.scope), txt(d.article), txt(d.no), txt(d.date), txt(d.expires), txt(d.link), txt(word)])
+    }
+    write_xlsx([sheet("佐證文件", move rows)])
+}
+
+// ------------------------------------------------------------------ import
+
+/// What is wrong with the file, and where: sheet, row and column.
+pub struct ImportProblem { pub text: str }
+
+struct Table {
+    name: str
+    at: Map<str, u64>
+    rows: Vec<Vec<Cell>>
+}
+
+priv fn Table.cell(t: Table, r: u64, c: str) -> Cell {
+    let .Some(i) = t.at.get_cloned(c) else { return .Empty }
+    if i < t.rows[r].len() { t.rows[r][i].clone() } else { .Empty }
+}
+priv fn Table.wrong(t: Table, r: u64, c: str, why: str) -> ImportProblem { ImportProblem { text: "工作表「${t.name}」第 ${r + 2} 列的「${c}」${why}。" } }
+priv fn Table.text(t: Table, r: u64, c: str) -> str { trimmed(t.cell(r, c).shown()) }
+priv fn Table.or(t: Table, r: u64, c: str, other: str) -> str {
+    let s = t.text(r, c)
+    if s.is_empty() { other.clone() } else { s }
+}
+priv fn Table.bool(t: Table, r: u64, c: str) -> bool {
+    let s = std.text.ascii_lower_str(t.text(r, c))
+    ["true", "1", "y", "yes", "是", "v", "✓"].any { x => s == x }
+}
+/// A number of at least `min`; `blank` stands in for an empty cell, which is refused without it.
+priv fn Table.num(t: Table, r: u64, c: str, min: f64, blank: Option<f64>) -> f64 fails { ImportProblem } {
+    let cell = t.cell(r, c)
+    if t.text(r, c).is_empty() {
+        let .Some(b) = blank else { fail t.wrong(r, c, "沒有填") }
+        return b
+    }
+    let v: Option<f64> = match cell { .Num { v } => if std.f64.is_finite(v) { .Some(v) } else { .None }, .Yes { b } => .Some(if b { 1.0 } else { 0.0 }), .Text { s } => number(s), .Empty => .None }
+    let .Some(x) = v else { fail t.wrong(r, c, "不是數字：${cell.shown()}") }
+    if x < min { fail t.wrong(r, c, if min > 0.0 { "必須大於 0" } else { "不可為負數" }) }
+    x
+}
+priv fn Table.size(t: Table, r: u64, l: str, w: str, h: str) -> Dims fails { ImportProblem } {
+    Dims { l: t.num(r, l, 0.01, .None)?, w: t.num(r, w, 0.01, .None)?, h: t.num(r, h, 0.01, .None)? }
+}
+/// Excel's day number, 2026-12-24 or 2026/12/24.
+priv fn Table.date(t: Table, r: u64, c: str, blank: Option<str>) -> str fails { ImportProblem } {
+    let s = t.text(r, c)
+    if s.is_empty() {
+        let .Some(b) = blank else { fail t.wrong(r, c, "沒有填") }
+        return b.clone()
+    }
+    if t.cell(r, c) is .Num { v } && v > 20000.0 && v < 80000.0 { return day_text(std.f64.floor(v - 25569.0 + 1e-9).to_i64()) }
+    match read_date(s) { .Some(d) => d, .None => { fail t.wrong(r, c, "不是日期：${s}") } }
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+/// Days since 1970 as 2026-12-24.
+pub fn day_text(days: i64) -> str {
+    let d = std.time.civil_from_days(days)
+    "${d.year}-${two(d.month.to_u64())}-${two(d.day.to_u64())}"
+}
+/// A date at the start of the text, with the parts separated by - / or a full stop.
+pub fn read_date(s: str) -> Option<str> {
+    let b: [u8] = s
+    let parts: [u64; 3] = [0, 0, 0]
+    let at: u64 = 0
+    for k in 0..3u64 {
+        let from = at
+        let most: u64 = if k == 0 { 4 } else { 2 }
+        while at < b.len() && at - from < most && b[at] >= '0' && b[at] <= '9' {
+            parts[k] = parts[k] * 10 + (b[at] - '0').to_u64()
+            at += 1
+        }
+        if at == from || k == 0 && at != 4 { return .None }
+        if k < 2 {
+            if at >= b.len() || b[at] != '-' && b[at] != '/' && b[at] != '.' { return .None }
+            at += 1
+        }
+    }
+    let (y, m, d) = (parts[0], parts[1], parts[2])
+    let leap = y % 4 == 0 && y % 100 != 0 || y % 400 == 0
+    let last: u64 = if m == 2 { if leap { 29 } else { 28 } } else if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 }
+    if m < 1 || m > 12 || d < 1 || d > last { return .None }
+    .Some("${s[0..4]}-${two(m)}-${two(d)}")
+}
+
+/// A sheet by name. An optional one that is not there is an empty table.
+priv fn table(book: Vec<Sheet>, name: str, columns: [str], optional: bool) -> Table fails { ImportProblem } {
+    let found: Option<u64> = .None
+    for i in 0..book.len() { if book[i].name == name { found = .Some(i) } }
+    let .Some(i) = found else {
+        if optional { return Table { name: name.clone(), at: Map.new(), rows: [] } }
+        fail ImportProblem { text: "缺少工作表「${name}」。" }
+    }
+    let rows = book[i].rows
+    let at: Map<str, u64> = Map.new()
+    if rows.len() > 0 { for c in 0..rows[0].len() { at.insert(trimmed(rows[0][c].shown()), c) } }
+    let missing: Vec<str> = []
+    for c in columns { if !at.contains(c) && !(OPTIONAL.any { o => o == c }) { missing.push(c.clone()) } }
+    if missing.len() > 0 { fail ImportProblem { text: "工作表「${name}」缺少欄位：${std.text.join(missing, "、")}。" } }
+    let body: Vec<Vec<Cell>> = []
+    for r in 1..std.num.max(rows.len(), 1) { body.push(rows[r].clone()) }
+    Table { name: name.clone(), at: move at, rows: move body }
+}
+priv fn unique(codes: Vec<str>, sheet: str) fails { ImportProblem } {
+    let seen: Map<str, bool> = Map.new()
+    for c in codes {
+        if seen.contains(c) { fail ImportProblem { text: "工作表「${sheet}」的代碼 ${c} 重複。" } }
+        seen.insert(c.clone(), true)
+    }
+}
+
+/// A file read and checked, not yet part of the project.
+pub struct Parts {
+    pub skus: Vec<Sku>
+    pub materials: Vec<Material>
+    pub cartons: Vec<Carton>
+    /// Each scheme with the date it takes effect.
+    pub schemes: Vec<(Scheme, str)>
+    pub batches: Vec<Batch>
+    pub docs: Map<str, Map<str, Doc>>
+}
+
+/// Read a filled-in template; the problem names the sheet, row and column to fix. A file taken from an
+/// ERP has no table of materials; `materials` (those in use) then stands in.
+pub fn read_workbook(bytes: [u8], materials: Option<Vec<Material>>) -> Parts fails { ImportProblem } {
+    let book = read_xlsx(bytes) catch { NotAWorkbook { .. } => { fail ImportProblem { text: "無法讀取，請使用 .xlsx 範本" } } }
+    let k = table(book, "料號主檔", SKU, false)?
+    let b = table(book, "包裝BOM", BOM, false)?
+    let x = table(book, "外箱規格", CARTON, false)?
+    let m = table(book, "材質", MATERIAL, materials.is_some())?
+    let g = table(book, "出貨批號", BATCH, true)?
+    let d = table(book, "佐證文件", DOCS, true)?
+
+    let own: Vec<Material> = []
+    for r in 0..m.rows.len() {
+        let code = m.text(r, "材質代碼")
+        if code.is_empty() { continue }
+        own.push(Material { name: m.or(r, "名稱", code), family: m.or(r, "材質類別", "other"), recyclable: m.bool(r, "可回收"), epr: m.num(r, "EPR費率元每kg", 0.0, .Some(0.0))?, code: move code })
+    }
+    if own.is_empty() && materials is .Some(list) { own = list.clone() }
+    let cartons: Vec<Carton> = []
+    for r in 0..x.rows.len() {
+        let code = x.text(r, "外箱代碼")
+        if code.is_empty() { continue }
+        let material = x.or(r, "材質代碼", "CORR")
+        if !(own.any { y => y.code == material }) { fail x.wrong(r, "材質代碼", "不在材質表：${material}") }
+        cartons.push(Carton {
+            name: x.or(r, "名稱", code), size: x.size(r, "長cm", "寬cm", "高cm")?, weight: x.num(r, "重量g", 0.0, .None)?, cost: x.num(r, "單價", 0.0, .None)?,
+            custom: x.bool(r, "訂製"), material: move material, code: move code,
+        })
+    }
+    let skus: Vec<Sku> = []
+    let known: Map<str, bool> = Map.new()
+    for r in 0..k.rows.len() {
+        let code = k.text(r, "料號")
+        if code.is_empty() { continue }
+        known.insert(code.clone(), true)
+        skus.push(Sku {
+            name: k.or(r, "品名", code), size: k.size(r, "產品長cm", "產品寬cm", "產品高cm")?, weight: k.num(r, "產品重g", 0.0, .Some(0.0))?,
+            annual: round(k.num(r, "年出口歐盟量", 0.0, .Some(0.0))?), channel: k.text(r, "通路"), food: k.bool(r, "食品接觸"), upright: k.bool(r, "須直立"),
+            top_clear: k.bool(r, "上方不壓貨"), lot: .Some(round(k.num(r, "每批出貨量", 0.0, .Some(0.0))?)), sku: move code,
+        })
+    }
+    if skus.is_empty() { fail ImportProblem { text: "工作表「料號主檔」沒有資料。" } }
+    unique(own.map { y => y.code.clone() }, "材質")?
+    unique(cartons.map { y => y.code.clone() }, "外箱規格")?
+    unique(skus.map { y => y.sku.clone() }, "料號主檔")?
+
+    let schemes: Vec<(Scheme, str)> = []
+    let by_id: Map<str, u64> = Map.new()
+    for r in 0..b.rows.len() {
+        let id = b.text(r, "方案代碼")
+        if id.is_empty() { continue }
+        if !by_id.contains(id) {
+            let sku = b.text(r, "料號")
+            if !known.contains(sku) { fail b.wrong(r, "料號", "不在料號主檔：${sku}") }
+            let carton = b.text(r, "外箱代碼")
+            if !carton.is_empty() && !(cartons.any { y => y.code == carton }) { fail b.wrong(r, "外箱代碼", "不在外箱規格：${carton}") }
+            let word = b.text(r, "狀態")
+            let status = Status.Draft
+            for s in STATUSES { if word == s.key() || word == s.label() { status = s } }
+            let effective = b.date(r, "生效日", .Some(""))?
+            by_id.insert(id.clone(), schemes.len())
+            schemes.push((Scheme {
+                sku: move sku, name: b.or(r, "方案名稱", id), r#box: b.size(r, "彩盒長cm", "彩盒寬cm", "彩盒高cm")?, components: [], carton: move carton,
+                units: round(b.num(r, "每箱件數", 0.0, .Some(0.0))?), status, drop_test: b.bool(r, "落摔測試"), id: id.clone(),
+            }, move effective))
+        }
+        let word = b.text(r, "包裝層級")
+        let layer: Option<Layer> = .None
+        for l in LAYERS { if word == l.label() { layer = .Some(l) } }
+        let .Some(layer) = layer else { fail b.wrong(r, "包裝層級", "須為銷售包裝、集合包裝或運輸包裝") }
+        let material = b.text(r, "材質代碼")
+        if !(own.any { y => y.code == material }) { fail b.wrong(r, "材質代碼", "不在材質表：${material}") }
+        let item = b.text(r, "包材料號")
+        if item.is_empty() { fail b.wrong(r, "包材料號", "沒有填") }
+        let i = by_id.get(id) ?? 0
+        schemes[i].0.components.push(Component {
+            item: move item, name: b.text(r, "包材名稱"), material: move material, layer, weight: b.num(r, "單件重g", 0.0, .None)?, qty: b.num(r, "用量", 0.0, .Some(1.0))?,
+            cost: b.num(r, "單價", 0.0, .Some(0.0))?, version: b.or(r, "版本", "v1"), supplier: b.text(r, "供應商"), report: b.text(r, "檢測報告"),
+        })
+    }
+    if schemes.is_empty() { fail ImportProblem { text: "工作表「包裝BOM」沒有資料。" } }
+
+    let batches: Vec<Batch> = []
+    for r in 0..g.rows.len() {
+        let no = g.text(r, "批號")
+        if no.is_empty() { continue }
+        let sku = g.text(r, "料號")
+        if !known.contains(sku) { fail g.wrong(r, "料號", "不在料號主檔：${sku}") }
+        batches.push(Batch { no: move no, sku: move sku, date: g.date(r, "出貨日", .None)?, qty: round(g.num(r, "數量", 0.0, .Some(0.0))?), customer: g.text(r, "客戶") })
+    }
+    unique(batches.map { y => y.no.clone() }, "出貨批號")?
+
+    let docs: Map<str, Map<str, Doc>> = Map.new()
+    for r in 0..d.rows.len() {
+        let id = d.text(r, "方案代碼")
+        if id.is_empty() { continue }
+        if !by_id.contains(id) { fail d.wrong(r, "方案代碼", "不在包裝BOM：${id}") }
+        let word = d.text(r, "文件")
+        let kind = ""
+        let names: Vec<str> = []
+        for (key, name) in DOC_NAMES {
+            if name == word { kind = key.clone() }
+            names.push(name.clone())
+        }
+        if kind.is_empty() { fail d.wrong(r, "文件", "須為${std.text.join(names, "、")}") }
+        let held: Map<str, Doc> = docs.get_cloned(id) ?? Map.new()
+        held.insert(move kind, Doc { no: d.text(r, "編號"), date: d.date(r, "日期", .Some(""))?, expires: d.date(r, "到期日", .Some(""))?, link: .Some(d.text(r, "連結")) })
+        docs.insert(move id, move held)
+    }
+    Parts { skus: move skus, materials: move own, cartons: move cartons, schemes: move schemes, batches: move batches, docs: move docs }
+}
+
+pub struct Imported {
+    pub project: Project
+    /// Versions approved by the import.
+    pub approved: u64
+    /// Schemes that wait for somebody who may approve.
+    pub waiting: u64
+}
+
+/// Combine an import with the current project. `keep` (company data) preserves approved versions and
+/// shipped batches; schemes marked approved in the file become a new version when the caller may approve.
+pub fn apply_import(current: Project, parts: Parts, keep: bool, may_approve: bool, by: str, now: Now) -> Imported fails { NotAProject } {
+    let docs: Map<str, Map<str, Doc>> = if keep { current.docs.clone() } else { Map.new() }
+    for (id, held) in parts.docs.entries() { docs.insert(id.clone(), held.clone()) }
+    let schemes: Vec<Scheme> = []
+    for s in parts.schemes {
+        let x = s.0.clone()
+        x.status = .Draft
+        schemes.push(move x)
+    }
+    let batches: Vec<Batch> = if keep { current.batches.filter { b => !(parts.batches.any { n => n.no == b.no }) } } else { [] }
+    for b in parts.batches { batches.push(b.clone()) }
+    let p = Project {
+        skus: parts.skus.clone(), materials: parts.materials.clone(), cartons: parts.cartons.clone(), schemes: move schemes, docs: move docs,
+        approvals: if keep { current.approvals.clone() } else { [] }, batches: move batches, ..current.clone()
+    }
+    let (approved, waiting): (u64, u64) = (0, 0)
+    for s in parts.schemes {
+        if s.0.status == .Draft { continue }
+        let id = s.0.id
+        let .Some(i) = p.scheme_at(id) else { continue }
+        let marked = p.schemes[i].clone()
+        marked.status = .Approved
+        let newest = p.last_of_sku(s.0.sku)
+        let unchanged = match p.last_approval(id) { .Some(a) => newest == .Some(a) && p.approvals[a].data.snapshot.scheme == marked, .None => false }
+        if unchanged {
+            p.schemes[i].status = .Approved
+        } else if s.0.status == .Approved && may_approve {
+            // Only the first version of an item may be dated back.
+            let back = newest.is_none() || !(s.1.cmp(now.today) is .Less)
+            let effective = if !s.1.is_empty() && back { s.1.clone() } else { now.today.clone() }
+            let _ = approve(mut p, id, effective, "由 Excel 匯入", by, now)
+            approved += 1
+        } else {
+            p.schemes[i].status = .NeedsReview
+            waiting += 1
+        }
+    }
+    Imported { project: migrate(move p, now)?, approved, waiting }
+}
