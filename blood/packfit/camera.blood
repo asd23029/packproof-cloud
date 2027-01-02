@@ -1,0 +1,389 @@
+/// The photo screens: take or choose a picture, mark the sheet and the box, read the size. The picture
+/// stays in this page. It is never stored or sent.
+namespace packfit
+
+const HINT: [[f64; 2]; 6] = [[30.0, 58.0], [8.0, 46.0], [54.0, 44.0], [30.0, 28.0], [8.0, 16.0], [54.0, 14.0]]
+const ASKED: [str; 4] = ["點最靠近你的底角", "點左邊的底角", "點右邊的底角", "點最靠近你的頂角"]
+/// The box corner asked for, on a small drawing.
+priv fn hint(now: u64) -> str {
+    let out = "<svg class=\"hint\" viewBox=\"0 0 64 68\" aria-hidden=\"true\">"
+    for (face, end) in [([0u64, 1, 4, 3], ""), ([0, 2, 5, 3], ""), ([3, 4, 4, 5], "top")] {
+        out.push("<polygon points=\"")
+        for i in 0..4u64 {
+            let p = if end.is_empty() || i != 2 { HINT[face[i]] } else { [33.0f64, 4.0] }
+            out.push("${plain(p[0])},${plain(p[1])}${if i < 3 { " " } else { "" }}")
+        }
+        out.push("\"/>")
+    }
+    out.push("<circle cx=\"${plain(HINT[now][0])}\" cy=\"${plain(HINT[now][1])}\" r=\"6\"/></svg>")
+    out
+}
+
+/// What the size is for.
+@derive(Copy, Eq)
+pub enum Purpose { Mine, Fields, Item, Box }
+
+/// A finger or a mouse button held down: on an old mark, or where a new one goes.
+struct Hold { mark: Option<u64>, from: Spot, was: Spot, now: Spot }
+
+pub struct Camera {
+    pub purpose: Purpose
+    pub touch: bool
+    photo: Option<Photo> = .None
+    /// Only shown to explain how to take a photo.
+    guide: bool = true
+    focal: f64 = 0.0
+    paper: Vec<Spot> = []
+    vague: Vec<bool> = []
+    r#box: [Option<Spot>; 8] = [.None; 8]
+    firm: [bool; 8] = [false; 8]
+    pub result: Option<Measured> = .None
+    chosen: Option<u64> = .None
+    cursor: Option<Spot> = .None
+    moved: bool = false
+    hold: Option<Hold> = .None
+    loading: bool = false
+    busy: bool = false
+    error: str = ""
+    /// Size of the drawing on the screen.
+    w: f64 = 0.0
+    h: f64 = 0.0
+}
+pub fn Camera.new(purpose: Purpose, touch: bool) -> Camera { Camera { purpose, touch } }
+
+@derive(Copy, Eq)
+enum Phase { Intro, Paper, Box, Done }
+
+priv fn Camera.next(c: Camera) -> Option<u64> {
+    for i in 0..4u64 { if c.r#box[i].is_none() { return .Some(i) } }
+    .None
+}
+priv fn Camera.phase(c: Camera) -> Phase {
+    if c.photo.is_none() || c.guide { .Intro } else if c.paper.len() < 4 { .Paper } else if c.next().is_some() { .Box } else { .Done }
+}
+/// Every mark with its place: the sheet counts 0 to 3, the box from 4.
+priv fn Camera.points(c: Camera) -> Vec<(u64, Spot)> {
+    let out: Vec<(u64, Spot)> = []
+    for i in 0..c.paper.len() { out.push((i, c.paper[i])) }
+    for i in 0..8u64 { if c.r#box[i] is .Some(p) { out.push((4 + i, p)) } }
+    out
+}
+priv fn Camera.clear(mut c: Camera) {
+    c.paper = []
+    c.vague = []
+    c.r#box = [.None; 8]
+    c.firm = [false; 8]
+    c.result = .None
+    c.chosen = .None
+    c.cursor = .None
+    c.hold = .None
+    c.moved = false
+}
+priv fn Camera.wide(c: Camera) -> f64 { match c.photo { .Some(p) => p.width.to_f64(), .None => 1.0 } }
+priv fn Camera.tall(c: Camera) -> f64 { match c.photo { .Some(p) => p.height.to_f64(), .None => 1.0 } }
+
+/// Scale and place of the photo on the screen.
+@derive(Copy)
+struct Fitted { k: f64, x: f64, y: f64 }
+priv fn Fitted.on(f: Fitted, p: Spot) -> Spot { Spot { x: f.x + p.x * f.k, y: f.y + p.y * f.k } }
+priv fn Camera.fit(c: Camera) -> Fitted {
+    let k = std.f64.max(1e-6, std.f64.min(c.w / c.wide(), c.h / c.tall()))
+    Fitted { k, x: (c.w - c.wide() * k) / 2.0, y: (c.h - c.tall() * k) / 2.0 }
+}
+/// Screen distance in pixels of the photo.
+priv fn Camera.spare(c: Camera, css: f64, low: f64, high: f64) -> f64 { std.f64.min(high, std.f64.max(low, css / c.fit().k)) }
+priv fn Camera.inside(c: Camera, p: Spot) -> Spot { Spot { x: std.f64.min(c.wide(), std.f64.max(0.0, p.x)), y: std.f64.min(c.tall(), std.f64.max(0.0, p.y)) } }
+priv fn Camera.on_photo(c: Camera, x: f64, y: f64) -> Spot {
+    let f = c.fit()
+    Spot { x: (x - f.x) / f.k, y: (y - f.y) / f.k }
+}
+priv fn Camera.marks(c: Camera) -> Marks {
+    Marks { paper: c.paper.clone(), vague: c.vague.clone(), r#box: c.r#box, firm: c.firm, width: c.wide(), height: c.tall(), focal: c.focal, loose: c.spare(4.0, 6.0, 24.0) }
+}
+
+/// Line the drawing up with the photo; marks set by hand afterwards stay where they are.
+priv fn Camera.settle(mut c: Camera, reach: f64) {
+    c.result = .None
+    if c.phase() == .Done && c.photo is .Some(p) { c.result = fit_box(p, c.marks(), reach) }
+    if c.result is .Some(r) { for i in 0..6u64 { if !c.firm[i] { c.r#box[i] = .Some(r.corners[i]) } } }
+}
+/// Set a mark where the person wants it. True when the last one is in place and the box can be measured.
+priv fn Camera.add(mut c: Camera, p: Spot) -> bool {
+    if c.busy { return false }
+    for q in c.points() { if q.1.to(p) < 12.0 { return false } }
+    if c.paper.len() < 4 {
+        c.paper.push(p)
+        c.vague.push(false)
+        if c.paper.len() == 4 && c.photo is .Some(photo) {
+            let reach = c.spare(11.0, 16.0, 60.0)
+            let (corners, vague) = fit_sheet(photo, c.paper, reach)
+            c.paper = move corners
+            c.vague = move vague
+        }
+        return false
+    }
+    let .Some(i) = c.next() else { return false }
+    c.r#box[i] = .Some(p)
+    if c.next().is_some() { return false }
+    c.busy = true
+    true
+}
+/// The moment of work after the last mark.
+pub fn Camera.work(mut c: Camera) {
+    if !c.busy { return }
+    let reach = c.spare(11.0, 16.0, 60.0)
+    c.settle(reach)
+    c.busy = false
+}
+priv fn Camera.put(mut c: Camera, mark: u64, p: Spot) {
+    if mark < 4 {
+        c.paper[mark] = p
+        c.vague[mark] = false
+    } else {
+        c.r#box[mark - 4] = .Some(p)
+        c.firm[mark - 4] = true
+    }
+    c.moved = true
+}
+
+// ------------------------------------------------------------------ hands
+
+pub fn Camera.down(mut c: Camera, x: f64, y: f64) {
+    let phase = c.phase()
+    if phase == .Intro || c.busy { return }
+    let p = c.on_photo(x, y)
+    let hit: Option<u64> = .None
+    let all = c.points()
+    if phase == .Done {
+        let near = 26.0 / c.fit().k
+        for i in 0..all.len() {
+            let far = all[i].1.to(p)
+            if far < near {
+                near = far
+                hit = .Some(i)
+            }
+        }
+    }
+    if hit.is_none() && (phase == .Done || p.x < -10.0 || p.y < -10.0 || p.x > c.wide() + 10.0 || p.y > c.tall() + 10.0) { return }
+    c.cursor = .None
+    c.chosen = hit
+    let q = c.inside(p)
+    c.hold = .Some(match hit {
+        .Some(i) => Hold { mark: .Some(all[i].0), from: p, was: all[i].1, now: all[i].1 }
+        .None => Hold { mark: .None, from: p, was: q, now: q }
+    })
+}
+pub fn Camera.drag(mut c: Camera, x: f64, y: f64) {
+    let .Some(h) = c.hold else { return }
+    let p = c.on_photo(x, y)
+    let (mark, from, was) = (h.mark, h.from, h.was)
+    let now = c.inside(if mark.is_some() { Spot { x: was.x + p.x - from.x, y: was.y + p.y - from.y } } else { p })
+    c.hold = .Some(Hold { mark, from, was, now })
+    if mark is .Some(m) {
+        c.put(m, now)
+        if measure(c.marks()) is .Some(r) { c.result = .Some(r) }
+    }
+}
+/// True when the box is to be measured next.
+pub fn Camera.up(mut c: Camera) -> bool {
+    let .Some(h) = c.hold else { return false }
+    let (mark, was, now) = (h.mark, h.was, h.now)
+    c.hold = .None
+    if mark.is_none() { return c.add(now) }
+    if now != was { c.settle(c.spare(4.0, 8.0, 24.0)) }
+    false
+}
+pub fn Camera.cancel(mut c: Camera) { c.hold = .None }
+/// Enter marks a spot or picks the next mark, arrows move it.
+pub fn Camera.press(mut c: Camera, key: str, fast: bool) -> bool {
+    let phase = c.phase()
+    if phase == .Intro || c.busy { return false }
+    let (dx, dy): (f64, f64) = match key { "ArrowLeft" => (-1.0, 0.0), "ArrowRight" => (1.0, 0.0), "ArrowUp" => (0.0, -1.0), "ArrowDown" => (0.0, 1.0), _ => (0.0, 0.0) }
+    if phase == .Done {
+        let all = c.points()
+        if key == "Enter" {
+            let i = match c.chosen { .Some(i) => (i + 1) % all.len(), .None => 0 }
+            c.chosen = .Some(i)
+            c.cursor = .Some(all[i].1)
+            return false
+        }
+        let i = c.chosen ?? 0
+        c.chosen = .Some(i)
+        let step: f64 = if fast { 10.0 } else { 2.0 }
+        let to = c.inside(Spot { x: all[i].1.x + dx * step, y: all[i].1.y + dy * step })
+        c.put(all[i].0, to)
+        c.cursor = .Some(to)
+        c.settle(c.spare(4.0, 8.0, 24.0))
+        return false
+    }
+    let at = c.cursor ?? Spot { x: c.wide() / 2.0, y: c.tall() / 2.0 }
+    c.cursor = .Some(at)
+    if key == "Enter" { return c.add(at) }
+    let step: f64 = if fast { 40.0 } else { 8.0 }
+    c.cursor = .Some(c.inside(Spot { x: at.x + dx * step, y: at.y + dy * step }))
+    false
+}
+
+// ------------------------------------------------------------------ files
+
+@derive(std.Json)
+struct SampleFile { paper: Vec<Vec<f64>>, r#box: Map<str, Vec<f64>> }
+
+/// A picture has arrived: its pixels, and the start of the file with the camera's data. `marks` are those of the sample.
+pub fn Camera.show(mut c: Camera, kind: str, move photo: Photo, start: [u8], marks: str) {
+    c.clear()
+    c.loading = false
+    c.focal = focal_length(start)
+    c.guide = kind == "guide"
+    let (w, h) = (photo.width.to_f64(), photo.height.to_f64())
+    c.photo = .Some(move photo)
+    if marks.is_empty() { return }
+    let m = std.json.decode<SampleFile>(marks) catch { _ => { return } }
+    for p in m.paper {
+        c.paper.push(Spot { x: p[0] * w, y: p[1] * h })
+        c.vague.push(false)
+    }
+    for (i, name) in [(0u64, "front"), (1, "left"), (2, "right"), (3, "top")] { if m.r#box.get_cloned(name) is .Some(p) { c.r#box[i] = .Some(Spot { x: p[0] * w, y: p[1] * h }) } }
+    c.settle(16.0)
+}
+pub fn Camera.wait(mut c: Camera) {
+    c.error = ""
+    c.loading = true
+}
+/// The picture could not be read. True when the first screen has to come back.
+pub fn Camera.failed(mut c: Camera, kind: str) -> bool {
+    c.loading = false
+    if kind == "guide" { return false }
+    c.error = if kind == "photo" { "這張照片打不開，請改用 JPG 或 PNG" } else { "範例載入失敗，請檢查網路" }
+    c.reset()
+    true
+}
+/// Back to the first screen.
+pub fn Camera.reset(mut c: Camera) {
+    c.photo = .None
+    c.guide = true
+    c.clear()
+}
+pub fn Camera.forgive(mut c: Camera) { c.error = "" }
+pub fn Camera.undo(mut c: Camera) {
+    for k in 0..4u64 {
+        let i = 3 - k
+        if c.r#box[i].is_some() {
+            c.r#box[i] = .None
+            return
+        }
+    }
+    if c.paper.len() > 0 {
+        let _ = c.paper.pop() ?? Spot { x: 0.0, y: 0.0 }
+        let _ = c.vague.pop() ?? false
+    }
+}
+
+// ------------------------------------------------------------------ words
+
+/// What to tell the person about the result, and whether they have to act on it.
+priv fn Camera.verdict(c: Camera) -> (bool, str) {
+    let .Some(r) = c.result else { return (true, "請拖曳圓點修正，或重拍一張。") }
+    if !c.moved && c.vague.any({ v => v }) { return (true, "A4 紙的邊緣不清楚，請拖曳白色圓點對準紙角。") }
+    if !c.moved && !r.sure { return (true, "有一段邊線對不上，請拖曳藍色圓點對準。") }
+    if r.error > 2.0 { return (true, "誤差約 ±${n1(r.error)} 公分，偏大。靠近一點重拍會更準。") }
+    (false, "誤差約 ±${n1(std.f64.max(0.1, r.error))} 公分。沒對齊時，拖曳圓點修正。")
+}
+priv fn Camera.label(c: Camera) -> str { match c.result { .Some(r) => dim_label(Dims { l: r.l, w: r.w, h: r.h }), .None => "" } }
+
+/// The part below the picture.
+priv fn Camera.ask(c: Camera) -> str {
+    let again = "<button type=\"button\" class=\"btn\" data-cam=\"again\">${if c.touch { "重拍" } else { "換照片" }}</button>"
+    let undo = "<button type=\"button\" class=\"btn\" data-cam=\"undo\"${if c.points().is_empty() { " disabled" } else { "" }}>復原</button>"
+    let marking = "<p class=\"muted\">按住可放大，放開就標記。</p><div class=\"go even\">${undo}${again}</div>"
+    match c.phase() {
+        .Intro => {
+            let buttons = if c.touch { "<button type=\"button\" class=\"btn primary\" data-cam=\"take\">拍照</button><button type=\"button\" class=\"btn\" data-cam=\"pick\">選照片</button>" } else { "<button type=\"button\" class=\"btn primary\" data-cam=\"pick\">選照片</button><button type=\"button\" class=\"btn\" data-cam=\"sample\">用範例</button>" }
+            "<div><h1>拍照量測尺寸</h1><p class=\"count\">A4 紙平放在貨品前，從斜上方拍</p></div><div class=\"controls\"><p class=\"muted\" role=\"status\">${if c.loading { "讀取照片中" } else { "紙的四個角、貨品的底角與頂角都要入鏡。適用方形的盒子，照片不會上傳。" }}</p>${if c.error.is_empty() { "" } else { "<p class=\"error\" role=\"alert\">${esc(c.error)}</p>" }}<div class=\"go\">${buttons}</div>${if c.touch { "<button type=\"button\" class=\"btn quiet\" data-cam=\"sample\">用範例試試看</button>" } else { "" }}</div>"
+        }
+        .Paper => "<div><h1>點 A4 紙的四個角</h1><p class=\"count\"><b>${c.paper.len()}</b> / 4</p></div><div class=\"controls\">${marking}</div>"
+        .Box => {
+            let i = c.next() ?? 0
+            "<div class=\"with-hint\"><div><h1>${ASKED[i]}</h1><p class=\"count\"><b>${i}</b> / 4</p></div>${hint(i)}</div><div class=\"controls\">${marking}</div>"
+        }
+        .Done => {
+            if c.busy { return "<div><h1>對齊中</h1></div>" }
+            let (act, say) = c.verdict()
+            let found = c.result.is_some()
+            "<div><h1>${if found { "線框對齊了嗎？" } else { "量不出來" }}</h1><p class=\"count\">${if found { "<b>${c.label()}</b> 公分" } else { "標記的位置不像一個盒子" }}</p></div><div class=\"controls\"><p class=\"${if act { "notice" } else { "muted" }}\">${say}</p><div class=\"go\"><button type=\"button\" class=\"btn primary\" data-cam=\"use\"${if found { "" } else { " disabled" }}>使用這個尺寸</button>${again}</div></div>"
+        }
+    }
+}
+/// The whole screen, when it opens.
+pub fn camera_frame() -> str {
+    "<div class=\"start\"><header class=\"bar\"><p class=\"name\">PackFit</p><ol class=\"steps\"></ol><button type=\"button\" class=\"btn quiet\" data-cam=\"close\">關閉</button></header><div class=\"stage\"><canvas id=\"camera\" tabindex=\"0\" role=\"img\"></canvas></div><div class=\"ask\"></div><input type=\"file\" accept=\"image/*\" capture=\"environment\" hidden data-take><input type=\"file\" accept=\"image/*\" hidden data-pick></div>"
+}
+/// Words, steps and the description of the picture, as they are now.
+pub fn Camera.tell(c: Camera, mut o: Out) {
+    let n: u64 = match c.phase() { .Intro => 0, .Paper => 1, .Box => 2, .Done => 3 }
+    let steps = ""
+    for i in 0..3u64 { steps.push("<li class=\"${if i < n { "on" } else { "" }}\"></li>") }
+    let about = if n == 0 { "拍法示意：A4 紙平放在紙盒前，從斜上方拍，兩者都完整入鏡" } else if n == 3 { "照片與量出的線框，${c.label()}" } else { "照片。方向鍵移動準星，Enter 標記" }
+    o.say("camera", [("ask", c.ask()), ("steps", steps), ("progress", if n > 0 { "第 ${n} 步，共 3 步" } else { "準備拍照" }), ("about", about), ("mark", flag(n > 0))])
+}
+
+// ------------------------------------------------------------------ drawing
+
+const SHADOW: str = "rgba(0,0,0,.55)"
+const BLUE: str = "#7db9ff"
+
+/// ["l", colour, width, dashed, x1, y1, x2, y2] is a line, ["o", colour, width, x, y, radius] a ring.
+priv fn Steps.line(mut s: Steps, a: Spot, b: Spot, color: str, dashed: bool) {
+    for (c, w) in [(SHADOW, "4.5"), (color.clone(), "2")] {
+        if dashed && c == SHADOW { continue }
+        s.out.push("[\"l\",\"${c}\",${w},${if dashed { "1" } else { "0" }},${cut2(a.x)},${cut2(a.y)},${cut2(b.x)},${cut2(b.y)}],")
+    }
+}
+/// The steps that draw the photo with its marks. ["i", x, y, width, height] places the photo; ["z", x, y,
+/// radius, left, top, width, height] shows it enlarged in a circle.
+pub fn Camera.paint(mut c: Camera, w: f64, h: f64) -> str {
+    c.w = w
+    c.h = h
+    if c.photo.is_none() { return "[]" }
+    let f = c.fit()
+    let s = Steps { out: "[[\"i\",${cut2(f.x)},${cut2(f.y)},${cut2(c.wide() * f.k)},${cut2(c.tall() * f.k)}]," }
+    if c.paper.len() == 4 {
+        let around = ring(c.paper)
+        for i in 0..4u64 { s.line(f.on(c.paper[around[i]]), f.on(c.paper[around[(i + 1) % 4]]), "#fff", false) }
+    }
+    if c.result is .Some(r) {
+        for (face, fill) in [([0u64, 1, 4, 3], ".22"), ([0, 2, 5, 3], ".32"), ([3, 4, 7, 5], ".14")] {
+            let ps: [[f64; 2]; 4] = [[0.0, 0.0]; 4]
+            for i in 0..4u64 {
+                let q = f.on(r.corners[face[i]])
+                ps[i] = [q.x, q.y]
+            }
+            s.poly(ps, "rgba(37,125,224,${fill})", "", false)
+        }
+        for i in 0..12u64 { s.line(f.on(r.corners[EDGES[i].0.index()]), f.on(r.corners[EDGES[i].1.index()]), BLUE, i > 8) }
+    } else {
+        for i in 1..4u64 { if c.r#box[0] is .Some(a) && c.r#box[i] is .Some(b) { s.line(f.on(a), f.on(b), BLUE, false) } }
+    }
+    let all = c.points()
+    for i in 0..all.len() {
+        let p = f.on(all[i].1)
+        s.out.push("[\"o\",\"${SHADOW}\",5,${cut2(p.x)},${cut2(p.y)},8],[\"o\",\"${if all[i].0 < 4 { "#fff" } else { BLUE }}\",${if c.chosen == .Some(i) { "4" } else { "2" }},${cut2(p.x)},${cut2(p.y)},8],")
+    }
+    let spot: Option<Spot> = match c.hold { .Some(x) => .Some(x.now), .None => c.cursor }
+    if spot is .Some(p) {                                                // three times larger, beside the finger, with the exact spot in the middle
+        let r = std.f64.min(64.0, w / 5.0)
+        let zoom = std.f64.max(0.9, f.k * 3.2)
+        let q = f.on(p)
+        let cx = std.f64.min(w - r - 4.0, std.f64.max(r + 4.0, q.x))
+        let cy = if q.y - r - 46.0 > r + 4.0 { q.y - r - 46.0 } else { std.f64.min(h - r - 4.0, q.y + r + 46.0) }
+        s.out.push("[\"z\",${cut2(cx)},${cut2(cy)},${cut2(r)},${cut2(cx - p.x * zoom)},${cut2(cy - p.y * zoom)},${cut2(c.wide() * zoom)},${cut2(c.tall() * zoom)}],")
+        for (color, width) in [("rgba(0,0,0,.6)", "4"), ("#fff", "1.5")] {
+            for (ax, ay, bx, by) in [(-12.0f64, 0.0f64, -3.0f64, 0.0f64), (3.0, 0.0, 12.0, 0.0), (0.0, -12.0, 0.0, -3.0), (0.0, 3.0, 0.0, 12.0)] {
+                s.out.push("[\"l\",\"${color}\",${width},0,${cut2(cx + ax)},${cut2(cy + ay)},${cut2(cx + bx)},${cut2(cy + by)}],")
+            }
+        }
+        s.out.push("[\"o\",\"#fff\",2,${cut2(cx)},${cut2(cy)},${cut2(r)}],")
+    }
+    s.out.push("0]")
+    s.out
+}

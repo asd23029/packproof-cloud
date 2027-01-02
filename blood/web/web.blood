@@ -1,0 +1,43 @@
+/// The door between the page and the program. Each call leaves its answer in a buffer, `app_read` copies it out.
+namespace web
+
+struct Box {
+    app: packfit.App
+    answer: Vec<u8>
+}
+
+@export("app_noop")
+pub fn noop() -> u32 { 0 }
+
+@export("app_open")
+pub fn open() -> u64 { std.hot.box_new(Box { app: packfit.App.new(), answer: [] }) }
+
+/// One event as JSON, with the bytes of a file or a picture when there is one. Answers with a list of commands.
+@export("app_event")
+pub fn event(at: u64, json: [u8], bytes: [u8]) -> u32 {
+    let b: Box = std.hot.box_take(at)
+    let e = std.json.decode_bytes<packfit.Event>(json) catch { _ => packfit.Event { kind: "" } }
+    b.app.handle(e, bytes)
+    let list = std.mem.replace(mut b.app.out, packfit.Out {}).list
+    b.answer = std.bytes.of_str("[${std.text.join(list, ",")}]")
+    let n = b.answer.len().to_u32()
+    std.hot.box_put(at, move b)
+    n
+}
+
+/// The steps that draw one canvas at the given size.
+@export("app_paint")
+pub fn paint(at: u64, id: [u8], width: f64, height: f64) -> u32 {
+    let b: Box = std.hot.box_take(at)
+    b.answer = std.bytes.of_str(b.app.paint(std.text.from_utf8_lossy(id), width, height))
+    let n = b.answer.len().to_u32()
+    std.hot.box_put(at, move b)
+    n
+}
+
+@export("app_read")
+pub fn read(at: u64, mut out: [u8]) {
+    let b: Box = std.hot.box_take(at)
+    for i in 0..std.num.min(out.len(), b.answer.len()) { out[i] = b.answer[i] }
+    std.hot.box_put(at, move b)
+}

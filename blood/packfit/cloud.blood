@@ -1,0 +1,126 @@
+/// Company accounts and shared data: requests to Supabase Auth and the packfit_* functions, and the words
+/// for what can go wrong. The browser only holds the public key; every rule is enforced by the database.
+namespace packfit
+
+pub const SESSION: str = "packfit-session"
+pub const LOCAL: str = "packfit-project-v2"
+pub fn draft_key(org: str) -> str { "packfit-draft-${org}" }
+
+const TEXTS: [(str, str); 23] = [
+    ("demo", "示範帳號與密碼皆為 admin"), ("off", "目前無法登入公司帳號，請稍後再試"), ("offline", "無法連線，請檢查網路"), ("conflict", "其他成員已更新資料"),
+    ("forbidden", "權限不足，請洽公司管理者"), ("approve_forbidden", "僅主管或管理者可核准"), ("backdated", "生效日不可早於今天"), ("approvals_changed", "核准紀錄無法修改"),
+    ("approved_without_record", "方案內容已變動，請重新核准"), ("unconfirmed", "請先完成信箱驗證"), ("already_member", "這個信箱已是成員"), ("last_admin", "至少保留一位管理者"),
+    ("too_large", "資料須小於 8 MB，請刪除不用的草稿"), ("too_many", "每個帳號最多五家公司"), ("name_mismatch", "公司名稱不符"), ("invalid", "格式不正確，未儲存"),
+    ("not_found", "找不到資料，請重新整理"), ("expired", "登入已過期"), ("missing", "資料庫尚未設定，請洽系統管理者"), ("credentials", "帳號或密碼不正確，或信箱尚未驗證"),
+    ("weak", "密碼至少 10 個字元，請避免常見密碼"), ("limited", "嘗試次數過多，請稍後再試"), ("unknown", "未完成，請稍後再試"),
+]
+/// What to tell the person about a problem.
+pub fn said(code: str) -> str {
+    for (k, v) in TEXTS { if k == code { return v.clone() } }
+    "未完成，請稍後再試"
+}
+priv fn known(code: str) -> bool { TEXTS.any { t => t.0 == code } }
+
+@derive(std.Json, Eq)
+pub struct Session { pub access: str, pub refresh: str, pub until: f64, pub user: User }
+
+@derive(std.Json)
+struct Granted { access_token: str = "", refresh_token: str = "", expires_in: f64 = 3600.0, user: Option<User> }
+/// The session in an answer from the sign-in service; nothing when the account still has to be confirmed.
+pub fn granted(body: str, ms: f64) -> Option<Session> {
+    let g = std.json.decode<Granted>(body) catch { _ => { return .None } }
+    let .Some(user) = g.user else { return .None }
+    if g.access_token.is_empty() { return .None }
+    .Some(Session { access: g.access_token.clone(), refresh: g.refresh_token.clone(), until: ms + g.expires_in * 1000.0, user: user.clone() })
+}
+
+@derive(std.Json)
+struct Complaint { message: str = "", code: str = "", details: Option<str> }
+
+/// An answer, or the lack of one.
+pub struct Reply {
+    /// Empty when all went well.
+    pub code: str = ""
+    pub detail: str = ""
+    pub status: u64 = 200
+    pub body: str = ""
+}
+pub fn Reply.ok(r: Reply) -> bool { r.code.is_empty() }
+pub fn refused(code: str) -> Reply { Reply { code: code.clone(), status: 0 } }
+/// Put a name to what the server answered.
+pub fn understand(status: u64, body: str) -> Reply {
+    if status >= 200 && status < 300 { return Reply { status, body: body.clone() } }
+    if status == 0 || status >= 500 { return Reply { code: "offline", status } }
+    let c = std.json.decode<Complaint>(body) catch { _ => Complaint { details: .None } }
+    let code = if known(c.message) { c.message.clone() } else if status == 429 { "limited" } else if status == 404 || c.code == "PGRST202" || c.code == "PGRST205" { "missing" } else if status == 401 { "expired" } else { "unknown" }
+    Reply { code: move code, detail: c.details ?? "", status, body: body.clone() }
+}
+
+@derive(std.Json)
+pub struct Config { pub url: str = "", pub key: str = "" }
+@derive(std.Json)
+struct Claims { role: str = "" }
+/// The settings of this deployment. Nothing when they are not usable, or when somebody put a secret key there.
+pub fn read_config(body: str) -> Option<Config> {
+    let c = std.json.decode<Config>(body) catch { _ => { return .None } }
+    let low = std.text.lower(c.url)
+    let host = ""
+    let local = low.starts_with("http://localhost:")
+    if local { host = low.strip_prefix("http://localhost:") ?? "" } else { host = low.strip_prefix("https://") ?? "" }
+    if host.is_empty() || c.key.is_empty() { return .None }
+    let bytes: [u8] = host
+    for b in bytes { if !(b >= '0' && b <= '9' || !local && (b >= 'a' && b <= 'z' || b == '.' || b == '-')) { return .None } }
+    if c.key.starts_with("sb_secret_") { return .None }
+    let parts: Vec<str> = c.key.split(".")
+    if parts.len() == 3 {
+        let raw = std.enc.base64_decode_vec_with(parts[1], .Url, .Lenient) catch { _ => [] }
+        let claims = std.json.decode_bytes<Claims>(raw) catch { _ => Claims {} }
+        if claims.role == "service_role" { return .None }
+    }
+    .Some(move c)
+}
+@derive(std.Json, Eq)
+pub struct Org { pub id: str, pub role: str, pub name: str }
+@derive(std.Json)
+struct OrgName { name: str }
+@derive(std.Json)
+struct Membership { role: str, org_id: str, packfit_orgs: OrgName }
+pub fn read_orgs(body: str) -> Vec<Org> {
+    let rows = std.json.decode<Vec<Membership>>(body) catch { _ => { return [] } }
+    let out: Vec<Org> = rows.map { r => Org { id: r.org_id.clone(), role: r.role.clone(), name: r.packfit_orgs.name.clone() } }
+    out.sort_by({ a, b => a.name.cmp(b.name) })
+    out
+}
+
+/// A company's data as the server keeps it.
+@derive(std.Json)
+pub struct Stored { pub revision: f64, pub data: Project, pub saved_at: str, pub saved_email: Option<str> }
+@derive(std.Json)
+pub struct Head { pub revision: f64, pub saved_email: Option<str> }
+@derive(std.Json)
+pub struct Receipt { pub revision: f64, pub approvals: Vec<Approval> }
+@derive(std.Json)
+pub struct Older { pub data: Project }
+/// The first row of an answer.
+pub fn first_row<T: std.Json>(body: str) -> Option<T> {
+    let rows = std.json.decode<Vec<T>>(body) catch { _ => { return .None } }
+    for r in move rows { return .Some(move r) }
+    .None
+}
+
+// What each function of the database is given.
+@derive(std.Json)
+pub struct CreateArgs { pub p_name: str, pub p_data: Project, pub p_request: str }
+@derive(std.Json)
+pub struct SaveArgs { pub p_org: str, pub p_base: f64, pub p_data: Project, pub p_note: str, pub p_request: str }
+
+/// An object of texts.
+pub fn object(fields: [(str, str)]) -> str {
+    let out = "{"
+    for (k, v) in fields {
+        if out.len() > 1 { out.push(",") }
+        out.push("${std.json.encode(k)}:${std.json.encode(v)}")
+    }
+    out.push("}")
+    out
+}

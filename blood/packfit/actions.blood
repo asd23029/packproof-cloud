@@ -1,0 +1,564 @@
+/// What the buttons, settings and fields do.
+namespace packfit
+
+/// A button; `key` is its data-id or its place in a list.
+pub fn App.act(mut a: App, e: Event) {
+    let at = number(e.key) ?? 0.0
+    let i = if at >= 0.0 { at.to_u64() } else { 0 }
+    let today = a.desk.now.today.clone()
+    match e.name {
+        // start page and account
+        "begin" => if e.key == "demo" && a.start.kept { a.ask_restart() } else { a.begin(e.key) }
+        "shootMine" => a.open_camera(.Mine)
+        "resetLines" => {
+            if a.start.order is .Some(n) { let _ = a.start.typed.shift_remove(n) }
+            a.render(false)
+            a.out.focus("[data-set=startOrder]:checked")
+        }
+        "step" => {
+            a.start.step = i
+            a.start.error = ""
+            a.start.info = ""
+            a.render(false)
+            a.out.focus(".ask input:checked, .ask .btn.primary")
+            a.say("top", [])
+        }
+        "toLogin" => {
+            a.start.login = true
+            a.start.auth = "signin"
+            a.start.error = ""
+            a.start.info = ""
+            a.render(false)
+            a.out.focus(".auth button.primary")
+        }
+        "home" => {
+            a.start.login = false
+            a.start.error = ""
+            a.start.info = ""
+            a.render(false)
+        }
+        "auth" => {
+            a.start.auth = e.key.clone()
+            a.start.error = ""
+            a.start.info = ""
+            a.render(false)
+            a.out.focus(".auth input")
+        }
+        "org" => if a.start.orgs is .Some(list) { for o in list.clone() { if o.id == e.key { return a.enter(o) } } }
+        "signOut" => a.sign_out()
+        "leave" => if a.desk.team.is_some() { a.then(After.Leave) } else { a.leave() }
+        "theme" => {
+            a.light = !a.light
+            a.say("theme", [("light", flag(a.light))])
+            a.out.store("packfit-theme", if a.light { "light" } else { "dark" })
+            a.render(false)
+        }
+        "clearFilter" => {
+            a.desk.clear_search()
+            a.render(false)
+            a.out.focus("[data-find]")
+        }
+        "more" => {
+            a.desk.shown += 50
+            a.render(false)
+        }
+        "print" => a.say("print", [])
+        "reset" => a.ask_reset()
+        "linerCase" => a.ask_liner()
+        // files
+        "saveFile" => {
+            let (name, text) = ("packfit_${a.desk.project.company}_${today}.json", std.json.encode(a.desk.project))
+            a.file(name, "application/json", text)
+        }
+        "template" => a.workbook("packfit_匯入範本.xlsx", export_workbook(scenario()))
+        "all" => a.workbook("packfit_全部資料_${today}.xlsx", export_workbook(a.desk.project))
+        "csv" => a.file("packfit_ERP寫回_${today}.csv", "text/csv;charset=utf-8", write_back_csv(a.desk.project))
+        "customerSheet" => if a.desk.project.scheme_at(a.desk.customer) is .Some(k) {
+            let s = a.desk.project.schemes[k].clone()
+            a.workbook("${s.id}_包材資料表.xlsx", customer_sheet(a.desk.project, s, []))
+        }
+        "sheetOf" => if i < a.desk.project.approvals.len() {
+            let v = a.desk.project.approvals[i].clone()
+            a.version_sheet(v, "${v.data.scheme}_V${plain(v.data.version)}_包材資料表.xlsx", [])
+        }
+        "batchSheet" => if i < a.desk.project.batches.len() {
+            let b = a.desk.project.batches[i].clone()
+            let .Some(k) = version_at(a.desk.project, b.sku, b.date) else { return }
+            let v = a.desk.project.approvals[k].clone()
+            a.version_sheet(v, "${b.no}_包材資料表.xlsx", [("出貨批號", b.no.clone()), ("出貨日", b.date.clone()), ("數量", plain(b.qty))])
+        }
+        "docIndex" => if a.desk.project.scheme_at(a.desk.doc) is .Some(k) {
+            let s = a.desk.project.schemes[k].clone()
+            a.workbook("${s.id}_佐證文件清單.xlsx", document_index(a.desk.project, s, today))
+        }
+        // looking around
+        "view" => if a.desk.project.scheme_at(e.key) is .Some(k) {
+            a.desk.sku = a.desk.project.schemes[k].sku.clone()
+            a.desk.view = e.key.clone()
+            if a.tab() == "schemes" { a.render(false) }
+        }
+        "editBom" => {
+            a.desk.bom = a.desk.view.clone()
+            a.go("bom")
+        }
+        "batch" => {
+            a.desk.batch = e.key.clone()
+            a.render(false)
+            a.say("into_view", [("at", "#main > .block:last-child")])
+        }
+        "doc" => {
+            a.desk.doc = e.key.clone()
+            a.render(false)
+            a.say("top", [])
+        }
+        "example" => {
+            a.desk.impact = Impact { item: "PK-IN-DF12", draft: Change { supplier: .Some("供應商乙"), material: .None, weight: .Some(96.0), cost: .Some(7.2) } }
+            a.render(false)
+        }
+        "undo" => {
+            a.desk.impact.draft = Change.none()
+            a.render(false)
+        }
+        "shoot" => {
+            a.field = e.key.clone()
+            a.open_camera(.Fields)
+        }
+        _ => if a.desk.can_edit() { a.edit(e, i) }
+    }
+}
+/// The specification that was approved, as it was then.
+priv fn App.version_sheet(mut a: App, v: Approval, name: str, more: Vec<(str, str)>) {
+    let then = snapshot_project(a.desk.project, v)
+    let about: Vec<(str, str)> = [("核准版本", "V${plain(v.data.version)}"), ("生效日", v.data.effective.clone())]
+    for x in more { about.push(x.clone()) }
+    let .Some(k) = then.scheme_at(v.data.scheme) else { return }
+    a.workbook(name, customer_sheet(then, then.schemes[k], about))
+}
+pub fn App.begin(mut a: App, how: str) {
+    let kept: Option<Project> = if a.start.kept && how != "demo" { a.local.clone() } else { .None }
+    a.demo = false
+    a.open_local(kept ?? scenario())
+    a.pick_first_order()
+    if how == "mine" && a.start.mine is .Some(m) {
+        let (size, qty) = (m.size, m.qty)
+        let code = a.desk.project.free_sku()
+        a.add_photographed(code, "我的貨", size, qty, true)
+        return a.go("orders")
+    }
+    a.carry_order()
+    a.go("schemes")
+}
+
+/// Buttons that change the project.
+priv fn App.edit(mut a: App, e: Event, i: u64) {
+    let p = a.desk.project.clone()
+    match e.name {
+        "shootItem" => return a.open_camera(.Item)
+        "shootBox" => return a.open_camera(.Box)
+        "addSku" => return a.ask_sku()
+        "addScheme" => return a.ask_scheme()
+        "addBatch" => return a.ask_batch()
+        "dropBatch" => return if i < p.batches.len() { a.ask_drop_batch(i) }
+        "addCarton" => {
+            let used: Vec<str> = p.cartons.map { c => c.code.clone() }
+            let code = free_code(used, "CT-N")
+            a.desk.project.cartons.push(Carton { code: code.clone(), name: "新外箱", size: Dims { l: 50.0, w: 40.0, h: 40.0 }, weight: 816.0, cost: 33.0, material: board(p) })
+            return a.update("新增外箱 ${code}")
+        }
+        "dropCarton" => {
+            if i >= p.cartons.len() { return }
+            let c = p.cartons[i]
+            for s in p.schemes { if s.carton == c.code { return a.toast("${s.name}使用中，請先改選外箱") } }
+            drop_at(mut a.desk.project.cartons, i)
+            return a.update("刪除外箱 ${c.name}")
+        }
+        "addMaterial" => {
+            let used: Vec<str> = p.materials.map { m => m.code.clone() }
+            let code = free_code(used, "M")
+            a.desk.project.materials.push(Material { code: code.clone(), name: "新材質" })
+            return a.update("新增材質 ${code}")
+        }
+        "dropMaterial" => {
+            if i >= p.materials.len() { return }
+            let m = p.materials[i]
+            for s in p.schemes { if s.components.any({ c => c.material == m.code }) { return a.toast("${s.name}使用中，無法刪除") } }
+            for c in p.cartons { if c.material == m.code { return a.toast("${c.name}使用中，無法刪除") } }
+            if p.materials.len() == 1 { return a.toast("至少保留一種材質") }
+            drop_at(mut a.desk.project.materials, i)
+            return a.update("刪除材質 ${m.name}")
+        }
+        "dropSku" => {
+            if i >= p.skus.len() { return }
+            let s = p.skus[i]
+            if p.approvals.any({ x => x.data.sku == s.sku }) || p.batches.any({ b => b.sku == s.sku }) { return a.toast("已有核准版本或批號，無法刪除") }
+            return a.ask_drop_sku(i)
+        }
+        "apply" => return a.apply_impact()
+        "invite" => return a.ask_invite()
+        "cancelInvite" => return a.rpc(Want.CancelInvite, "cancel_invite", object([("p_org", a.org()), ("p_email", e.key.clone())]))
+        "removeMember" => return a.ask_remove_member(e.key, e.value)
+        "restore" => return a.ask_restore(number(e.key) ?? 0.0)
+        "deleteOrg" => return a.ask_delete_org()
+        "addLine" => {
+            let .Some(k) = p.scheme_at(a.desk.bom) else { return }
+            let s = p.schemes[k]
+            let n: u64 = 1
+            while s.components.any({ c => c.item == "PK-${s.sku}-${n}" }) { n += 1 }
+            a.desk.project.schemes[k].components.push(Component { item: "PK-${s.sku}-${n}", material: p.materials[0].code.clone() })
+            a.review(k, true)
+            return a.update("在 ${s.name} 新增包材")
+        }
+        "dropLine" => {
+            let .Some(k) = p.scheme_at(a.desk.bom) else { return }
+            let s = p.schemes[k]
+            if s.components.len() == 1 { return a.toast("至少保留一項包材") }
+            if i >= s.components.len() { return }
+            drop_at(mut a.desk.project.schemes[k].components, i)
+            a.review(k, true)
+            return a.update("從 ${s.name} 刪除包材 ${s.components[i].item}")
+        }
+        _ => {}
+    }
+    let .Some(k) = p.scheme_at(a.desk.view) else { return }
+    let s = p.schemes[k]
+    match e.name {
+        "remove" => a.ask_remove(k)
+        "approve" => if a.desk.can_approve() { a.ask_approve(k) }
+        "duplicate" => {
+            let twin = s.clone()
+            twin.name = "${s.name}（複製）"
+            twin.id = free_id(p, s.sku)
+            twin.status = .Draft
+            twin.drop_test = false
+            a.desk.view = twin.id.clone()
+            let note = "複製 ${s.name} 為 ${twin.id}"
+            a.desk.project.schemes.push(move twin)
+            a.update(note)
+            a.toast("已複製為草稿")
+        }
+        "design" => {
+            let units = std.num.max(1, amount(e.field("units")))
+            let size = fit_carton(s.r#box, units)
+            let area = 2.0 * (size.l + size.w) * (size.w + size.h) / 10000.0
+            let code = "CT-${s.id}"
+            a.desk.project.cartons = p.cartons.filter { c => c.code != code }
+            a.desk.project.cartons.push(Carton { code: code.clone(), name: "${s.id} 專用箱", size, weight: round(area * 880.0), cost: round(area * 32.0), material: board(p), custom: true })
+            a.desk.project.schemes[k].carton = move code
+            a.desk.project.schemes[k].units = units.to_f64()
+            a.review(k, true)
+            a.update("為 ${s.name} 設計外箱 ${dim_label(size)}，每箱 ${units} 件")
+            a.toast("外箱 ${dim_label(size)} 公分，重量與單價為估計")
+        }
+        _ => {}
+    }
+}
+/// Take one line out of a list.
+pub fn drop_at<T>(mut list: Vec<T>, i: u64) { let _ = list.remove(i) catch { _ => { return } } }
+/// The material cartons are made of.
+priv fn board(p: Project) -> str { if p.material("CORR").is_some() { "CORR" } else { p.materials[0].code.clone() } }
+
+priv fn App.apply_impact(mut a: App) {
+    let (item, draft) = (a.desk.impact.item.clone(), a.desk.impact.draft.clone())
+    if draft.is_none() { return }
+    let ids = apply_change(mut a.desk.project, item, draft)
+    let what: Vec<str> = []
+    if draft.supplier is .Some(v) { what.push("供應商改為 ${v}") }
+    if draft.material is .Some(v) { what.push("材質改為 ${a.desk.project.material_name(v)}") }
+    if draft.weight is .Some(v) { what.push("單件重改為 ${plain(v)}") }
+    if draft.cost is .Some(v) { what.push("單價改為 ${plain(v)}") }
+    a.desk.impact.draft = Change.none()
+    a.update("${item} 變更：${std.text.join(what, "、")}，更新 ${ids.len()} 個方案")
+    a.toast("已更新 ${ids.len()} 個方案")
+}
+
+// ------------------------------------------------------------------ choices
+
+pub fn App.set(mut a: App, e: Event) {
+    let v = e.value.clone()
+    match e.name {
+        "startOrder" => {
+            a.start.order = if v == "mine" { .None } else { .Some(amount(v)) }
+            a.start.r#box = if v == "mine" { "" } else { FIXED_CARTON.clone() }
+        }
+        "startBox" => a.start.r#box = move v
+        "mineQty" => {
+            if a.start.mine is .Some(m) { a.start.mine = .Some(Mine { size: m.size, qty: std.num.max(1, amount(v)) }) }
+            a.start.r#box = ""
+        }
+        "sku" => {
+            a.desk.sku = move v
+            a.desk.view = ""
+        }
+        "view" => a.desk.view = move v
+        "bom" => a.desk.bom = move v
+        "doc" => a.desk.doc = move v
+        "customer" => {
+            a.desk.customer = move v
+            return
+        }
+        "status" => {
+            a.desk.status = move v
+            a.desk.shown = 50
+        }
+        "order" => if v == "custom" { a.desk.order_name = move v } else { a.pick_order(v) }
+        "addLineItem" => if !v.is_empty() { a.desk.set_line(v, 1) }
+        "fixed" => a.desk.fixed = move v
+        "item" => a.desk.impact = Impact { item: move v, draft: Change.none() }
+        "plan" | "rate" | "dropTest" => {
+            if !a.desk.can_edit() {
+                a.render(false)
+                return a.toast("你的角色無法修改")
+            }
+            return a.set_cost(e)
+        }
+        _ => return
+    }
+    a.render(false)
+    if e.name == "startOrder" || e.name == "startBox" { a.out.focus("input[name=${e.name}]:checked") }
+}
+priv fn App.set_cost(mut a: App, e: Event) {
+    let v = e.value
+    match e.name {
+        "plan" => {
+            if v == "lot" && a.desk.project.skus.find_index({ s => s.sku == a.desk.sku }) is .Some(i) {
+                if a.desk.project.skus[i].lot.is_none() && a.desk.project.baseline_at(a.desk.sku) is .Some(b) {
+                    let per = evaluate(a.desk.project, a.desk.project.schemes[b]).per_container
+                    a.desk.project.skus[i].lot = .Some(per)
+                }
+            }
+            a.desk.project.freight.plan = v.clone()
+            a.update(if v == "lot" { "海運費改依現在的批量計算" } else { "海運費改依每批裝滿計算" })
+        }
+        "rate" => {
+            a.desk.project.freight.container = number(v) ?? a.desk.project.freight.container
+            a.update("每 40 呎櫃海運費改為 ${n0(a.desk.project.freight.container)} 元")
+        }
+        _ => {
+            let .Some(k) = a.desk.project.scheme_at(a.desk.view) else { return }
+            if e.checked { a.desk.project.schemes[k].drop_test = true } else { retest(mut a.desk.project, k) }
+            a.update("${a.desk.project.schemes[k].name}${if e.checked { "登錄通過" } else { "取消" }}落摔測試")
+        }
+    }
+}
+
+// ------------------------------------------------------------------ fields
+
+/// A number from a field; nothing, and a word to the person, when it is not acceptable.
+priv fn App.read_number(mut a: App, text: str, above: bool) -> Option<f64> {
+    let v: Option<f64> = if trimmed(text).is_empty() { .None } else { number(text) }
+    if v is .Some(x) { if x > 0.0 || !above && x >= 0.0 { return .Some(x) } }
+    a.toast(if above { "請輸入大於 0 的數字" } else { "請輸入 0 以上的數字" })
+    .None
+}
+/// Put a value in its place; true when that changes anything.
+priv fn put_text(mut at: str, v: str) -> bool {
+    if at == v { return false }
+    at = v.clone()
+    true
+}
+priv fn put_bool(mut at: bool, v: bool) -> bool {
+    if at == v { return false }
+    at = v
+    true
+}
+priv fn put_num(mut at: f64, v: Option<f64>) -> bool {
+    let .Some(x) = v else { return false }
+    if at == x { return false }
+    at = x
+    true
+}
+priv fn put_size(mut d: Dims, side: str, v: Option<f64>) -> bool { match side { "l" => put_num(mut d.l, v), "w" => put_num(mut d.w, v), _ => put_num(mut d.h, v) } }
+/// Everything that decides how a scheme protects its goods.
+priv fn build(s: Scheme) -> str {
+    let out = "${dim_label(s.r#box)}|${s.carton}"
+    for c in s.components { out.push("|${c.item}|${c.material}|${c.layer.key()}|${plain(c.weight)}|${plain(c.qty)}") }
+    out
+}
+
+pub fn App.change(mut a: App, e: Event) {
+    if e.name == "qty" {
+        a.desk.set_line(e.key, amount(e.value))
+        return a.render(false)
+    }
+    if e.name == "impact" {
+        let text = trimmed(e.value)
+        match e.key {
+            "supplier" => a.desk.impact.draft.supplier = .Some(move text)
+            "material" => a.desk.impact.draft.material = .Some(move text)
+            "weight" => if a.read_number(e.value, false) is .Some(v) { a.desk.impact.draft.weight = .Some(v) }
+            _ => if a.read_number(e.value, false) is .Some(v) { a.desk.impact.draft.cost = .Some(v) }
+        }
+        return a.render(false)
+    }
+    if e.name == "role" { return a.rpc(Want.Role, "set_role", object([("p_org", a.org()), ("p_user", e.key.clone()), ("p_role", e.value.clone())])) }
+    if !a.desk.can_edit() { return a.render(false) }
+    match e.name {
+        "bom" => a.change_bom(e)
+        "cfg" => if a.change_setting(e) { a.update("修改參數與費率") } else { a.render(false) }
+        "rule" => a.change_rule(e)
+        "doc" => a.change_doc(e)
+        _ => {}
+    }
+}
+priv fn App.change_bom(mut a: App, e: Event) {
+    let .Some(k) = a.desk.project.scheme_at(a.desk.bom) else { return }
+    let old = a.desk.project.schemes[k].clone()
+    let text = trimmed(e.value)
+    let path: Vec<str> = e.key.split(".")
+    let done = false
+    match path[0] {
+        "name" => done = put_text(mut a.desk.project.schemes[k].name, text)
+        "carton" => done = put_text(mut a.desk.project.schemes[k].carton, text)
+        "units" => done = put_num(mut a.desk.project.schemes[k].units, a.read_number(e.value, false).map { move v => round(v) })
+        "box" => done = put_size(mut a.desk.project.schemes[k].r#box, path[1], a.read_number(e.value, true))
+        _ => {
+            let i = (number(path[1]) ?? 0.0).to_u64()
+            if i >= old.components.len() { return }
+            let c = old.components[i].clone()
+            done = match path[2] {
+                "item" => put_text(mut c.item, text)
+                "name" => put_text(mut c.name, text)
+                "material" => put_text(mut c.material, text)
+                "version" => put_text(mut c.version, text)
+                "supplier" => put_text(mut c.supplier, text)
+                "report" => put_text(mut c.report, text)
+                "weight" => put_num(mut c.weight, a.read_number(e.value, false))
+                "qty" => put_num(mut c.qty, a.read_number(e.value, false))
+                "cost" => put_num(mut c.cost, a.read_number(e.value, false))
+                _ => {
+                    let now = c.layer
+                    for x in LAYERS { if x.key() == text { c.layer = x } }
+                    c.layer != now
+                }
+            }
+            a.desk.project.schemes[k].components[i] = move c
+        }
+    }
+    if !done { return a.render(false) }
+    if path[0] != "name" || old.status == .Approved { a.review(k, build(old) != build(a.desk.project.schemes[k])) }
+    a.update("修改 ${a.desk.project.schemes[k].name}（${old.id}）的包裝 BOM")
+}
+priv fn App.change_setting(mut a: App, e: Event) -> bool {
+    let text = trimmed(e.value)
+    let path: Vec<str> = e.key.split(".")
+    if path[0] == "freight" {
+        let v = a.read_number(e.value, true)
+        return if path[1] == "m3" { put_num(mut a.desk.project.freight.m3, v) } else { put_num(mut a.desk.project.freight.container, v) }
+    }
+    if path[0] == "fees" {
+        let v = a.read_number(e.value, false)
+        return if path[1] == "setup" { put_num(mut a.desk.project.fees.setup, v) } else { put_num(mut a.desk.project.fees.subscription, v) }
+    }
+    let i = (number(path[1]) ?? 0.0).to_u64()
+    let p = a.desk.project
+    if path[0] == "skus" && i < p.skus.len() {
+        return match path[2] {
+            "name" => put_text(mut a.desk.project.skus[i].name, text)
+            "annual" => put_num(mut a.desk.project.skus[i].annual, a.read_number(e.value, false))
+            "upright" => put_bool(mut a.desk.project.skus[i].upright, e.checked)
+            "topClear" => put_bool(mut a.desk.project.skus[i].top_clear, e.checked)
+            "food" => put_bool(mut a.desk.project.skus[i].food, e.checked)
+            _ => {
+                let lot = a.desk.project.skus[i].lot ?? 0.0
+                let done = put_num(mut lot, a.read_number(e.value, false))
+                if done { a.desk.project.skus[i].lot = .Some(lot) }
+                done
+            }
+        }
+    }
+    if path[0] == "cartons" && i < p.cartons.len() {
+        return match path[2] {
+            "name" => put_text(mut a.desk.project.cartons[i].name, text)
+            "size" => put_size(mut a.desk.project.cartons[i].size, path[3], a.read_number(e.value, true))
+            "weight" => put_num(mut a.desk.project.cartons[i].weight, a.read_number(e.value, false))
+            "cost" => put_num(mut a.desk.project.cartons[i].cost, a.read_number(e.value, false))
+            _ => put_bool(mut a.desk.project.cartons[i].custom, e.checked)
+        }
+    }
+    if path[0] == "materials" && i < p.materials.len() {
+        return match path[2] {
+            "name" => put_text(mut a.desk.project.materials[i].name, text)
+            "family" => put_text(mut a.desk.project.materials[i].family, text)
+            "epr" => put_num(mut a.desk.project.materials[i].epr, a.read_number(e.value, false))
+            _ => put_bool(mut a.desk.project.materials[i].recyclable, e.checked)
+        }
+    }
+    false
+}
+priv fn App.change_rule(mut a: App, e: Event) {
+    let v = number(e.value) ?? 0.0
+    if e.key == "version" {
+        if !trimmed(e.value).is_empty() { a.desk.project.rules.version = trimmed(e.value) }
+    } else if e.key == "maxGross" {
+        if !(v > 0.0 && v <= 1000.0) {
+            a.toast("請輸入 1 到 1,000 公斤")
+            return a.render(false)
+        }
+        a.desk.project.rules.max_gross = v
+    } else {
+        if !(v > 0.0 && v <= 100.0) {
+            a.toast("請輸入 1 到 100 之間的百分比")
+            return a.render(false)
+        }
+        match e.key {
+            "maxVoid" => a.desk.project.rules.max_void = v / 100.0
+            "targetVoid" => a.desk.project.rules.target_void = v / 100.0
+            _ => a.desk.project.rules.recyclable_screen = v / 100.0
+        }
+    }
+    a.update("修改檢核門檻，規則版本 ${a.desk.project.rules.version}")
+}
+priv fn App.change_doc(mut a: App, e: Event) {
+    let .Some(k) = a.desk.project.scheme_at(a.desk.doc) else { return }
+    let (id, name) = (a.desk.project.schemes[k].id.clone(), a.desk.project.schemes[k].name.clone())
+    let v = trimmed(e.value)
+    let field = e.field("field")
+    let item = e.key.strip_prefix("item:") ?? ""
+    if !item.is_empty() && field == "no" {
+        let .Some(i) = a.desk.project.schemes[k].components.find_index({ c => c.item == item }) else { return }
+        a.desk.project.schemes[k].components[i].report = move v
+        a.review(k, false)
+    } else {
+        let held = a.desk.project.docs.get_cloned(id) ?? Map.new()
+        let d = held.get_cloned(e.key) ?? Doc { link: .Some("") }
+        match field {
+            "no" => d.no = move v
+            "date" => d.date = move v
+            "expires" => d.expires = move v
+            _ => d.link = .Some(move v)
+        }
+        held.insert(e.key.clone(), move d)
+        a.desk.project.docs.insert(id.clone(), move held)
+    }
+    a.update("更新 ${name}（${id}）的佐證文件")
+}
+
+// ------------------------------------------------------------------ files
+
+/// A file was chosen: a backup of a project, or a workbook from the ERP. `w` is its size in bytes.
+pub fn App.load_file(mut a: App, e: Event, bytes: [u8]) {
+    if !a.open { return }
+    let backup = e.name == "project"
+    if e.w > 15000000.0 { return a.refuse_file(backup, "檔案須小於 15 MB") }
+    if backup {
+        let (p, fine) = try { (read_project(std.text.from_utf8_lossy(bytes), a.desk.now)?, true) } catch { _ => (scenario(), false) }
+        if !fine { return a.refuse_file(true, "請選擇 PackFit 備份檔（.json）") }
+        a.open_local(move p)
+        a.commit("載入備份檔 ${e.key}")
+        a.pick_first_order()
+        a.render(true)
+        return a.toast("已匯入")
+    }
+    if !a.desk.can_edit() { return }
+    let parts = read_workbook(bytes, .Some(a.desk.project.materials.clone())) catch {
+        ImportProblem { text: why } => { return a.refuse_file(false, why) }
+    }
+    let (keep, may, by) = (a.desk.team.is_some(), a.desk.can_approve(), a.by())
+    let r = apply_import(a.desk.project, parts, keep, may, by, a.desk.now) catch { _ => { return a.refuse_file(false, "無法匯入，請使用範本填寫") } }
+    a.ask_import(e.key, parts, r)
+}
+priv fn App.refuse_file(mut a: App, backup: bool, text: str) {
+    if backup { return a.toast(text) }
+    a.desk.error = text.clone()
+    a.render(false)
+}

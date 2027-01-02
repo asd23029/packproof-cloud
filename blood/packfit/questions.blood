@@ -1,0 +1,268 @@
+/// Dialogs: what each one asks, what it checks, and what follows from the answer.
+namespace packfit
+
+pub enum Question {
+    Restart, Reset, LinerCase, LeaveOffline, SignIn, Item, NewSku, NewScheme { sku: str }, NewBatch, Invite, DeleteOrg
+    Draft { data: str }
+    Remove { id: str }
+    Approve { id: str }
+    DropSku { sku: str }
+    DropBatch { no: str }
+    RemoveMember { id: str, me: bool }
+    Restore { revision: f64 }
+    Import { project: Project, note: str }
+}
+/// Words and controls of a dialog.
+struct Card { title: str, body: str = "", ok: str = "確定", cancel: str = "取消", danger: bool = false }
+
+priv fn App.ask(mut a: App, move q: Question, s: Card) {
+    a.next += 1
+    let id = "ask${a.next}"
+    a.say("ask", [("id", id.clone()), ("title", s.title.clone()), ("body", s.body.clone()), ("ok", s.ok.clone()), ("cancel", s.cancel.clone()), ("danger", flag(s.danger))])
+    a.asked.push((move id, move q))
+}
+/// Close a dialog that has been answered.
+pub fn App.finish(mut a: App, id: str) {
+    if a.asked.find_index({ x => x.0 == id }) is .Some(i) {
+        drop_at(mut a.asked, i)
+        a.say("shut", [("id", id.clone())])
+    }
+}
+/// Keep a dialog open with a message, under the control it is about if `name` is given.
+pub fn App.complain(mut a: App, id: str, name: str, text: str) { a.say("complain", [("id", id.clone()), ("name", name.clone()), ("text", text.clone())]) }
+
+priv fn text_field(label: str, name: str, more: str) -> str { "<label class=\"field\">${label}<input name=\"${name}\"${more} required></label>" }
+/// Three sizes with a button for the camera.
+priv fn dims_field(name: str, title: str, value: Option<Dims>) -> str {
+    let (l, w, h) = match value { .Some(d) => (plain(d.l), plain(d.w), plain(d.h)), .None => ("", "", "") }
+    let out = ""
+    for (k, t, v) in [("l", "長", l), ("w", "寬", w), ("h", "高", h)] { out.push("<label class=\"field\">${t}<input type=\"number\" name=\"${name}_${k}\" min=\"0.1\" step=\"any\" value=\"${v}\" required></label>") }
+    "<fieldset class=\"row dims\"><legend>${title}（公分）　<button type=\"button\" class=\"btn quiet\" data-do=\"shoot\" data-id=\"${name}\">拍照</button></legend>${out}</fieldset>"
+}
+priv fn carton_field(p: Project) -> str {
+    let list: Vec<(str, str)> = p.cartons.map { c => (c.code.clone(), "${c.name} ${dim_label(c.size)}") }
+    "<label class=\"field\">外箱<select name=\"carton\"><option value=\"\">依混裝訂單選箱</option>${opts(list, "-")}</select></label>"
+}
+
+pub fn App.ask_draft(mut a: App, data: str, text: str) {
+    a.ask(Question.Draft { data: data.clone() }, Card { title: "修改未儲存", cancel: "不保留", ok: "下載我的修改", body: "<p>${esc(text)}</p><p>可先下載，再對照補上。</p>" })
+}
+pub fn App.ask_leave(mut a: App) { a.ask(Question.LeaveOffline, Card { title: "修改尚未儲存", ok: "離開", body: "<p>目前離線。修改會留在這台電腦，下次開啟時繼續儲存。</p>" }) }
+pub fn App.ask_restart(mut a: App) { a.ask(Question.Restart, Card { title: "重新開始？", body: "<p>上次的修改會清除。</p>", ok: "重新開始", danger: true }) }
+pub fn App.ask_reset(mut a: App) { a.ask(Question.Reset, Card { title: "重設資料？", body: "<p>所有修改會清除，回到 A 公司示範資料。</p>", ok: "重設", danger: true }) }
+pub fn App.ask_liner(mut a: App) { a.ask(Question.LinerCase, Card { title: "載入換料案例？", body: "<p>方案 C 量產後，內襯改向供應商乙訂購，含批號 B01 至 B05。目前的資料會被取代。</p>", ok: "載入" }) }
+pub fn App.sign_in_again(mut a: App) {
+    if a.asking { return }
+    a.asking = true
+    let mail = a.user_email()
+    if mail.is_empty() { mail = match a.desk.user { .Some(u) => u.email.clone(), .None => "" } }
+    a.ask(Question.SignIn, Card {
+        title: "重新登入", ok: "登入"
+        body: "<p>修改仍在這台電腦，登入後繼續儲存。</p><label class=\"field\">公司信箱<input type=\"email\" name=\"email\" value=\"${esc(mail)}\" autocomplete=\"username\" required></label><label class=\"field\">密碼<input type=\"password\" name=\"password\" autocomplete=\"current-password\" required autofocus></label>"
+    })
+}
+pub fn App.ask_item(mut a: App, size: Dims) {
+    let body = "<div class=\"row\"><label class=\"field\">料號<input name=\"sku\" value=\"${a.desk.project.free_sku()}\" maxlength=\"40\" required></label><label class=\"field wide\">品名<input name=\"name\" maxlength=\"80\" required autofocus></label></div>${dims_field("box", "外尺寸", .Some(size))}<label class=\"field\">件數<input type=\"number\" name=\"qty\" min=\"1\" max=\"200\" step=\"1\" value=\"1\" required></label>"
+    a.ask(Question.Item, Card { title: "加入這件貨", ok: "加入", body: move body })
+}
+pub fn App.ask_sku(mut a: App) {
+    let body = "<div class=\"row\"><label class=\"field\">料號<input name=\"sku\" maxlength=\"40\" required></label><label class=\"field wide\">品名<input name=\"name\" maxlength=\"80\" required></label></div>${dims_field("size", "產品尺寸", .None)}<div class=\"row\"><label class=\"field\">產品重（公克）<input type=\"number\" name=\"weight\" min=\"0\" step=\"any\" value=\"0\" required></label><label class=\"field\">每年輸歐（台）<input type=\"number\" name=\"annual\" min=\"0\" step=\"1\" value=\"0\" required></label></div>${dims_field("box", "彩盒外尺寸", .None)}${carton_field(a.desk.project)}<label class=\"check\"><input type=\"checkbox\" name=\"upright\">須直立</label><label class=\"check\"><input type=\"checkbox\" name=\"topClear\">上方不壓貨</label><label class=\"check\"><input type=\"checkbox\" name=\"food\">接觸食品</label>"
+    a.ask(Question.NewSku, Card { title: "新增品項", ok: "新增", body: move body })
+}
+pub fn App.ask_scheme(mut a: App) {
+    let body = "<label class=\"field\">方案名稱<input name=\"name\" value=\"現行方案\" maxlength=\"60\" required></label>${dims_field("box", "彩盒外尺寸", .None)}${carton_field(a.desk.project)}"
+    let sku = a.desk.sku.clone()
+    a.ask(Question.NewScheme { sku: move sku }, Card { title: "建立方案", ok: "建立", body: move body })
+}
+pub fn App.ask_remove(mut a: App, i: u64) {
+    let (id, title) = (a.desk.project.schemes[i].id.clone(), "刪除「${a.desk.project.schemes[i].name}」？")
+    a.ask(Question.Remove { id: move id }, Card { title: move title, ok: "刪除", danger: true })
+}
+pub fn App.ask_approve(mut a: App, i: u64) {
+    let p = a.desk.project
+    let s = p.schemes[i].clone()
+    let from = earliest(p, s.sku, a.desk.now)
+    let gaps: Vec<str> = []
+    let open: u64 = 0
+    for d in documents(p, s, a.desk.now.today) {
+        if d.state == .Ok { continue }
+        open += 1
+        if !gaps.contains(d.title) { gaps.push(d.title.clone()) }
+    }
+    let body = "<p>將存為 V${p.approval_count(s.id) + 1}，之後無法更改。${if from == "2000-01-01" { "首次核准可填過去的生效日。" } else { "" }}</p>${if open > 0 { "<p class=\"notice\">${open} 份文件未齊：${esc(std.text.join(gaps, "、"))}</p>" } else { "" }}<label class=\"field\">生效日<input type=\"date\" name=\"effective\" value=\"${a.desk.now.today}\" min=\"${from}\" required></label><label class=\"field\">說明<input name=\"note\" maxlength=\"200\" placeholder=\"例如：通過落摔測試\"></label>"
+    a.ask(Question.Approve { id: s.id.clone() }, Card { title: "核准${s.name}", ok: "核准", body: move body })
+}
+pub fn App.ask_drop_sku(mut a: App, i: u64) {
+    let s = a.desk.project.skus[i].clone()
+    a.ask(Question.DropSku { sku: s.sku.clone() }, Card { title: "刪除 ${s.sku} ${s.name}？", body: "<p>草稿方案會一併刪除。</p>", ok: "刪除", danger: true })
+}
+pub fn App.ask_batch(mut a: App) {
+    let list: Vec<(str, str)> = a.desk.project.skus.map { s => (s.sku.clone(), "${s.sku}　${s.name}") }
+    let body = "<div class=\"row\"><label class=\"field\">批號<input name=\"no\" maxlength=\"40\" required></label><label class=\"field\">出貨日<input type=\"date\" name=\"date\" value=\"${a.desk.now.today}\" required></label></div><label class=\"field\">品項<select name=\"sku\">${opts(list, a.desk.sku)}</select></label><div class=\"row\"><label class=\"field\">數量<input type=\"number\" name=\"qty\" min=\"1\" step=\"1\" required></label><label class=\"field wide\">客戶<input name=\"customer\" maxlength=\"80\"></label></div>"
+    a.ask(Question.NewBatch, Card { title: "登錄批號", ok: "登錄", body: move body })
+}
+pub fn App.ask_drop_batch(mut a: App, i: u64) {
+    let no = a.desk.project.batches[i].no.clone()
+    let title = "刪除批號 ${no}？"
+    a.ask(Question.DropBatch { no: move no }, Card { title: move title, ok: "刪除", danger: true })
+}
+pub fn App.ask_invite(mut a: App) {
+    let body = "<label class=\"field\">公司信箱<input type=\"email\" name=\"email\" required></label><label class=\"field\">角色<select name=\"role\">${opts(role_options(), "editor")}</select></label><p class=\"small muted\">系統不會寄信。請將 ${esc(a.origin)} 傳給對方，用此信箱建立帳號。</p>"
+    a.ask(Question.Invite, Card { title: "邀請成員", ok: "邀請", body: move body })
+}
+pub fn App.ask_remove_member(mut a: App, id: str, mail: str) {
+    let me = match a.session { .Some(s) => s.user.id == id, .None => false }
+    a.ask(Question.RemoveMember { id: id.clone(), me }, Card { title: if me { "離開這家公司？" } else { "移除 ${mail}？" }, body: "<p>將無法讀取公司資料，操作紀錄會保留。</p>", ok: if me { "離開" } else { "移除" }, danger: true })
+}
+pub fn App.ask_restore(mut a: App, revision: f64) { a.ask(Question.Restore { revision }, Card { title: "還原這個版本？", body: "<p>品項、方案與參數會回到當時。核准版本與批號不變。</p>", ok: "還原" }) }
+pub fn App.ask_delete_org(mut a: App) {
+    let name = match a.desk.team { .Some(t) => t.name.clone(), .None => return }
+    a.ask(Question.DeleteOrg, Card { title: "刪除公司", ok: "永久刪除", danger: true, body: "<p>輸入「${esc(name)}」確認永久刪除。</p>${text_field("公司名稱", "name", "")}" })
+}
+pub fn App.ask_import(mut a: App, file: str, parts: Parts, r: Imported) {
+    let p = a.desk.project
+    let body = "<p>檔案含 ${count(parts.skus.len())} 個品項、${count(parts.schemes.len())} 個方案、${count(parts.batches.len())} 筆批號，將取代目前的 ${count(p.skus.len())} 個品項與 ${count(p.schemes.len())} 個方案。</p>${if r.approved > 0 { "<p>${count(r.approved)} 個方案會建立核准版本。</p>" } else { "" }}${if r.waiting > 0 { "<p>${count(r.waiting)} 個方案須重新核准。</p>" } else { "" }}"
+    let next = r.project.clone()
+    next.company = if a.desk.team.is_some() { p.company.clone() } else { "匯入的資料" }
+    a.ask(Question.Import { project: move next, note: "匯入 ${file}，${parts.skus.len()} 個品項、${parts.schemes.len()} 個方案" }, Card { title: "匯入資料？", ok: "匯入", body: move body })
+}
+priv fn count(n: u64) -> str { n0(n.to_f64()) }
+
+/// A dialog was closed without an answer.
+pub fn App.dismissed(mut a: App, id: str) {
+    let .Some(i) = a.asked.find_index({ x => x.0 == id }) else { return }
+    let (_, q) = a.asked.remove(i) catch { _ => { return } }
+    match q {
+        .SignIn => a.asking = false
+        .Draft { .. } => a.run_after()
+        _ => {}
+    }
+}
+priv fn sorted(d: Dims) -> Vec<f64> {
+    let v: Vec<f64> = [d.l, d.w, d.h]
+    v.sort()
+    v
+}
+pub fn App.answered(mut a: App, e: Event) {
+    let id = e.key.clone()
+    let .Some(at) = a.asked.find_index({ x => x.0 == id }) else { return }
+    // First what can be wrong with the answer, and what only the server knows.
+    match a.asked[at].1 {
+        .SignIn => return a.fetch(Want.Again { id: move id }, "POST", "${a.base()}/auth/v1/token?grant_type=password", object([("email", e.text("email")), ("password", e.field("password"))]), "")
+        .Invite => {
+            let mail = e.field("email")
+            let args = object([("p_org", a.org()), ("p_email", mail.clone()), ("p_role", e.field("role"))])
+            return a.rpc(Want.Invite { id: move id, email: move mail }, "invite", args)
+        }
+        .DeleteOrg => {
+            let args = object([("p_org", a.org()), ("p_name", e.field("name"))])
+            return a.rpc(Want.DeleteOrg { id: move id }, "delete_org", args)
+        }
+        .Item => if a.desk.project.sku(e.text("sku")).is_some() { return a.complain(id, "sku", "料號 ${e.text("sku")} 已存在") }
+        .NewSku => {
+            if a.desk.project.sku(e.text("sku")).is_some() { return a.complain(id, "sku", "料號 ${e.text("sku")} 已存在") }
+            let (goods, outer) = (sorted(e.size("size")), sorted(e.size("box")))
+            for i in 0..3u64 { if goods[i] > outer[i] { return a.complain(id, "box_l", "彩盒須大於產品尺寸") } }
+        }
+        .NewBatch => if a.desk.project.batches.any({ b => b.no == e.text("no") }) { return a.complain(id, "no", "批號 ${e.text("no")} 已存在") }
+        _ => {}
+    }
+    a.say("shut", [("id", id.clone())])
+    let (_, q) = a.asked.remove(at) catch { _ => { return } }
+    let p = a.desk.project.clone()
+    match q {
+        .Restart => a.begin("demo")
+        .Reset => {
+            a.open_local(scenario())
+            a.pick_first_order()
+            a.render(true)
+            a.toast("已重設")
+        }
+        .LinerCase => {
+            a.open_local(liner_case())
+            a.commit("載入換料案例")
+            a.desk.batch = "B02"
+            a.pick_first_order()
+            a.render(false)
+        }
+        .LeaveOffline => a.leave()
+        .Draft { data } => {
+            let name = "packfit_未儲存的修改_${a.desk.now.today}.json"
+            a.file(name, "application/json", "{\"log\":[],${data[1..data.len()]}")
+            a.run_after()
+        }
+        .Item => {
+            a.add_photographed(e.text("sku"), e.text("name"), e.size("box"), round(e.num("qty")).to_u64(), false)
+            a.render(false)
+            a.toast("已加入")
+        }
+        .NewSku => {
+            let sku = e.text("sku")
+            let s = new_scheme(p, sku, "現行方案", e.size("box"), e.field("carton"))
+            a.desk.project.skus.push(Sku {
+                sku: sku.clone(), name: e.text("name"), size: e.size("size"), weight: e.num("weight"), annual: round(e.num("annual")), food: e.ticked("food"), upright: e.ticked("upright"), top_clear: e.ticked("topClear"), lot: .None,
+            })
+            a.desk.view = s.id.clone()
+            a.desk.bom = s.id.clone()
+            a.desk.doc = s.id.clone()
+            a.desk.project.schemes.push(move s)
+            a.desk.sku = sku.clone()
+            a.commit("新增品項 ${sku} ${e.text("name")}")
+            a.go("bom")
+            a.toast("已新增，請填寫包材")
+        }
+        .NewScheme { sku } => {
+            let s = new_scheme(p, sku, e.text("name"), e.size("box"), e.field("carton"))
+            let note = "為 ${sku} 建立方案 ${s.name}"
+            a.desk.view = s.id.clone()
+            a.desk.bom = s.id.clone()
+            a.desk.project.schemes.push(move s)
+            a.commit(note)
+            a.go("bom")
+        }
+        .Remove { id: gone } => {
+            let .Some(i) = p.scheme_at(gone) else { return }
+            let note = "刪除草稿 ${p.schemes[i].name}（${gone}）"
+            drop_at(mut a.desk.project.schemes, i)
+            let _ = a.desk.project.docs.shift_remove(gone)
+            a.desk.view = ""
+            a.update(note)
+        }
+        .Approve { id: chosen } => {
+            let .Some(i) = p.scheme_at(chosen) else { return }
+            let by = a.by()
+            let version = approve(mut a.desk.project, chosen, e.field("effective"), e.text("note"), by, a.desk.now)
+            a.commit("核准 ${p.item_name(p.schemes[i].sku)} ${p.schemes[i].name} V${plain(version)}，${e.field("effective")} 生效")
+            a.render(false)
+            if a.desk.team.is_some() { a.then(After.Approved { version }) } else { a.toast("已核准 V${plain(version)}") }
+        }
+        .DropSku { sku } => {
+            let name = p.item_name(sku)
+            for s in p.schemes { if s.sku == sku { let _ = a.desk.project.docs.shift_remove(s.id) } }
+            a.desk.project.schemes = p.schemes.filter { s => s.sku != sku }
+            a.desk.project.skus = p.skus.filter { s => s.sku != sku }
+            a.update("刪除品項 ${sku} ${name}")
+        }
+        .NewBatch => {
+            a.desk.project.batches.push(Batch { no: e.text("no"), sku: e.field("sku"), date: e.field("date"), qty: round(e.num("qty")), customer: e.text("customer") })
+            a.desk.batch = e.text("no")
+            a.desk.find = ""
+            a.update("登錄出貨批號 ${e.text("no")}")
+        }
+        .DropBatch { no } => {
+            a.desk.project.batches = p.batches.filter { b => b.no != no }
+            a.desk.batch = ""
+            a.update("刪除出貨批號 ${no}")
+        }
+        .RemoveMember { id: who, me } => a.rpc(Want.RemoveMember { me }, "remove_member", object([("p_org", a.org()), ("p_user", who.clone())]))
+        .Restore { revision } => a.get(Want.Old, "packfit_revisions?select=data&org_id=eq.${a.org()}&revision=eq.${plain(revision)}")
+        .Import { project, note } => {
+            a.desk.open(project.clone())
+            a.commit(note)
+            a.pick_first_order()
+            a.render(true)
+            a.toast("已匯入")
+        }
+        _ => {}
+    }
+}

@@ -1,0 +1,230 @@
+/// The pages before a project is open: three questions about a sample order, signing in, choosing a company.
+namespace packfit
+
+/// Account and password of the demonstration. Public by design: it opens local scenario data, never the database.
+pub const DEMO: str = "admin"
+
+@derive(Eq)
+pub struct Mine { pub size: Dims, pub qty: u64 }
+
+pub struct Start {
+    pub demo: Project
+    /// The sign-in pages instead of the three questions.
+    pub login: bool = false
+    pub step: u64 = 0
+    /// The sample order, or nothing for the goods that were measured.
+    pub order: Option<u64> = .Some(0)
+    /// Numbers typed over those of a sample order.
+    pub typed: Map<u64, Vec<(str, u64)>> = Map.new()
+    pub mine: Option<Mine> = .None
+    pub r#box: str = "CT-STD"
+    pub auth: str = "signin"
+    pub orgs: Option<Vec<Org>> = .None
+    pub opening: str = ""
+    pub busy: bool = false
+    pub error: str = ""
+    pub info: str = ""
+    /// Company accounts are available here.
+    pub ready: bool = false
+    /// Who is signed in, and whether there is trial work to go back to.
+    pub email: str = ""
+    pub kept: bool = false
+}
+
+/// Everything the three questions share.
+struct Shelf { name: str, lines: Vec<(str, u64)>, total: u64, all: Vec<Candidate>, best: Option<u64>, now: u64, picked: u64 }
+
+pub fn Start.lines_of(s: Start, i: u64) -> Vec<(str, u64)> { s.typed.get_cloned(i) ?? sample_orders()[i].lines.clone() }
+/// Pieces as a whole number that fits a carton.
+pub fn amount(text: str) -> u64 { std.f64.max(0.0, std.f64.min(200.0, round(number(text) ?? 0.0))).to_u64() }
+
+/// A carton made to measure, for goods that fit none of the stock sizes.
+priv fn custom(demo: Project, mine: Mine) -> Option<Candidate> {
+    let size = fit_carton(mine.size, mine.qty)
+    let placements = grid_placements(mine.size, usable(size), mine.qty.to_f64(), "mine", false)
+    let long = std.f64.max(size.l, size.w)
+    if placements.len() < mine.qty || long > 120.0 || std.f64.min(size.l, size.w) > 80.0 || size.h > 100.0 { return .None }
+    let carton = Carton { code: "MADE", name: "訂做外箱", size }
+    .Some(Candidate {
+        carton, placements: .Some(move placements), why: .None, gross: .None, void: void_ratio(litres(size), litres(mine.size) * mine.qty.to_f64()), freight: carton_freight(demo, size), cost: 0.0, total: 0.0, pallet: 0.0,
+    })
+}
+
+priv fn Start.shelf(s: Start, mut cache: Cache) -> Shelf {
+    let lines: Vec<(str, u64)> = []
+    let name = "我的貨"
+    let goods: Vec<Line> = []
+    let own: Option<Mine> = if s.order.is_none() { s.mine.clone() } else { .None }
+    if own is .Some(m) {
+        lines.push(("mine", m.qty))
+        goods.push(Line { label: "mine", r#box: m.size, qty: m.qty, upright: false, top_clear: false, weight: 0.0 })
+    } else {
+        let i = s.order ?? 0
+        name = sample_orders()[i].name.clone()
+        lines = s.lines_of(i)
+        goods = order_lines(s.demo, lines)
+    }
+    let all = carton_candidates(s.demo, mut cache, goods)
+    if own is .Some(m) && !(all.any { c => c.fits() }) {
+        if custom(s.demo, m) is .Some(c) { all.insert(0, c.clone()) ?? () }
+    }
+    let total: u64 = 0
+    for x in lines { total += x.1 }
+    let best: Option<u64> = if total > 0 { first_fit(all) } else { .None }
+    let fixed = all.find_index { c => c.carton.code == FIXED_CARTON } ?? 0
+    let now = if all[fixed].fits() { fixed } else { best ?? fixed }
+    let asked = all.find_index { c => c.carton.code == s.r#box && c.fits() }
+    let picked = asked ?? (if own.is_some() { best ?? now } else { now })
+    Shelf { name: move name, lines: move lines, total, all: move all, best, now, picked }
+}
+
+/// The start page in parts, so that the field being typed in can stay while the rest is replaced.
+pub struct StartPage { pub html: str, pub stage: str, pub after: str, pub reset: str, pub stuck: bool, pub views: Vec<View>, pub drawn: str }
+
+priv fn figure(value: str, unit: str) -> str { "<p class=\"count\"><b>${value}</b> ${unit}</p>" }
+struct Pick { value: str, text: str, small: str = "", off: bool = false }
+priv fn pick(name: str, label: str, list: Vec<Pick>, value: str) -> str {
+    let out = ""
+    for x in list { out.push("<label><input type=\"radio\" name=\"${name}\" data-set=\"${name}\" value=\"${esc(x.value)}\"${if x.value == value { " checked" } else { "" }}${if x.off { " disabled" } else { "" }}><span>${x.text}</span>${if x.small.is_empty() { "" } else { "<small>${x.small}</small>" }}</label>") }
+    "<fieldset class=\"pick-box\"><legend>${label}</legend>${out}</fieldset>"
+}
+priv fn Start.messages(s: Start) -> str {
+    "${if s.error.is_empty() { "" } else { "<p class=\"error\" role=\"alert\">${esc(s.error)}</p>" }}${if s.info.is_empty() { "" } else { "<p class=\"notice\" role=\"status\">${esc(s.info)}</p>" }}"
+}
+priv fn Start.enter_demo(s: Start, primary: bool) -> str {
+    let class = if primary { " primary" } else { "" }
+    if s.kept { "<button class=\"btn${class}\" data-do=\"begin\" data-id=\"kept\">繼續上次</button>" } else { "<button class=\"btn${class}\" data-do=\"begin\" data-id=\"demo\">立即體驗</button>" }
+}
+priv fn cost(c: Candidate) -> str { n0(c.freight) }
+priv fn why(c: Candidate) -> str { match c.why { .Some(w) => w.text.clone(), .None => "" } }
+
+priv fn Start.after(s: Start, h: Shelf) -> str {
+    if h.best.is_some() { return "" }
+    let text = if h.total == 0 { "請至少填一件。" } else if h.all.any({ c => c.failed(.Weight) }) { "一箱超過 ${plain(s.demo.rules.max_gross)} 公斤，請減少件數。" } else { "一箱裝不下，請減少件數。" }
+    "<p class=\"notice\" role=\"status\">${text}</p>"
+}
+priv fn Start.undo_typing(s: Start) -> str {
+    let typed = match s.order { .Some(i) => s.typed.contains(i), .None => false }
+    if typed { "<button class=\"btn quiet\" data-do=\"resetLines\">恢復原本件數</button>" } else { "" }
+}
+priv fn Start.ask_order(s: Start, h: Shelf) -> str {
+    let orders: Vec<Pick> = []
+    let samples = sample_orders()
+    for i in 0..samples.len() { orders.push(Pick { value: "${i}", text: samples[i].name.clone() }) }
+    if s.mine.is_some() { orders.push(Pick { value: "mine", text: "我的貨" }) }
+    let goods = ""
+    if s.order.is_none() && s.mine is .Some(m) {
+        goods = "<div class=\"mine\"><p><i style=\"background:${COLORS[0]}\"></i>${dim_label(m.size)} 公分</p><label class=\"field\">一箱幾件<input type=\"number\" min=\"1\" max=\"200\" step=\"1\" inputmode=\"numeric\" data-set=\"mineQty\" data-key=\"mineQty\" value=\"${m.qty}\"></label></div>"
+    } else {
+        for (c, q) in h.lines { goods.push("<label class=\"field\"><span><i style=\"background:${color_of(s.demo, c)}\"></i>${esc(s.demo.item_name(c))}</span><input type=\"number\" min=\"0\" max=\"200\" step=\"1\" inputmode=\"numeric\" data-line=\"${esc(c)}\" value=\"${q}\"></label>") }
+        goods = "<div class=\"amounts\">${goods}</div>"
+    }
+    let chosen = match s.order { .Some(i) => "${i}", .None => "mine" }
+    "<div><h1><span>裝箱省成本</span>　<span>合規更輕鬆</span></h1><p class=\"lead\">輸入商品尺寸與出貨數量，PackFit 會比較不同的裝箱方案，協助您降低運輸成本，並預先檢核歐盟包裝法規、整理所需文件。</p></div><div class=\"controls\">${pick("startOrder", "請選擇出貨訂單", orders, chosen)}${goods}<div class=\"after\">${s.after(h)}</div><div class=\"reset\">${s.undo_typing()}</div><button class=\"btn camera\" data-do=\"shootMine\">${if s.mine.is_some() { "重新拍照量測" } else { "拍照量測尺寸" }}</button>${s.messages()}<div class=\"go\"><button class=\"btn primary\" data-do=\"step\" data-id=\"1\"${if h.best.is_some() { "" } else { " disabled" }}>下一步</button>${s.enter_demo(false)}</div></div>"
+}
+priv fn Start.ask_carton(s: Start, h: Shelf) -> str {
+    let order: Vec<u64> = []
+    for i in 0..h.all.len() { order.push(i) }
+    order.sort_by({ a, b => litres(h.all[b].carton.size).cmp(litres(h.all[a].carton.size)) })
+    let list: Vec<Pick> = []
+    for i in order {
+        let c = h.all[i]
+        let small = if !c.fits() { why(c) } else if h.best == .Some(i) { "${if c.carton.code == "MADE" { "訂做" } else { "建議" }}　${cost(c)} 元" } else if i == h.now && s.order.is_some() { "現行　${cost(c)} 元" } else { "${cost(c)} 元" }
+        list.push(Pick { value: c.carton.code.clone(), text: dim_label(c.carton.size), small: move small, off: !c.fits() })
+    }
+    let picked = h.all[h.picked]
+    "<div><h1>用哪個外箱？</h1>${figure(pct(picked.void), "空隙率")}</div><div class=\"controls\">${pick("startBox", "外箱（公分）", list, picked.carton.code)}<div class=\"go\"><button class=\"btn primary\" data-do=\"step\" data-id=\"2\">下一步</button><button class=\"btn\" data-do=\"step\" data-id=\"0\">上一步</button></div></div>"
+}
+priv fn Start.answer(s: Start, h: Shelf) -> str {
+    let best = h.all[h.best ?? h.now]
+    let saved = round(h.all[h.now].freight) - round(best.freight)
+    let made = best.carton.code == "MADE"
+    let own = s.order.is_none()
+    "<div><h1>${if made { "建議訂做" } else { "選好了" }}</h1>${if saved != 0.0 { figure(n0(saved), "元　每箱省下的海運費") } else { figure(pct(best.void), "空隙率") }}</div><div class=\"controls\">${if made { "" } else { "<p>${explain(h.all)}</p>" }}<p class=\"muted\">${if own { "帶入系統，和其他貨品一起試排" } else { "進到系統還能比較包材方案、檢查歐盟包裝規定、查每批貨用了哪一版包材。先用 A 公司的資料試，免註冊。" }}</p><div class=\"go\">${if own { "<button class=\"btn primary\" data-do=\"begin\" data-id=\"mine\">帶入混裝選箱</button>" } else { s.enter_demo(true) }}<button class=\"btn\" data-do=\"step\" data-id=\"1\">上一步</button></div>${if !own && s.kept { "<button class=\"btn quiet\" data-do=\"begin\" data-id=\"demo\">重新開始</button>" } else { "" }}</div>"
+}
+
+// ------------------------------------------------------------------ account
+priv fn other(mode: str, text: str) -> str { "<button type=\"button\" class=\"btn quiet\" data-do=\"auth\" data-id=\"${mode}\">${text}</button>" }
+priv fn Start.auth_form(s: Start) -> str {
+    let (title, action) = match s.auth { "signup" => ("建立帳號", "建立帳號"), "recover" => ("重設密碼", "寄送重設信"), _ => ("登入", "登入") }
+    let signin = s.auth == "signin"
+    let who = if signin { "<label class=\"field\">帳號<input type=\"text\" name=\"email\" inputmode=\"email\" autocapitalize=\"none\" spellcheck=\"false\" autocomplete=\"username\" value=\"${DEMO}\" required></label>" } else { "<label class=\"field\">公司信箱<input type=\"email\" name=\"email\" autocomplete=\"username\" required></label>" }
+    let secret = if s.auth == "recover" { "" } else if signin { "<label class=\"field\">密碼<input type=\"password\" name=\"password\" autocomplete=\"current-password\" minlength=\"1\" value=\"${DEMO}\" required></label>" } else { "<label class=\"field\">密碼（至少 10 個字元）<input type=\"password\" name=\"password\" autocomplete=\"new-password\" minlength=\"10\" required></label>" }
+    "<h1>${title}</h1><form class=\"stack auth\" data-form=\"${s.auth}\">${who}${secret}${s.messages()}<button class=\"btn primary\"${s.wait()}>${action}</button>${if signin { "<p class=\"small muted\">示範帳號與密碼皆為 ${DEMO}，資料只存在這台電腦。</p>" } else { "" }}<p class=\"row\">${if signin { "${if s.ready { "${other("signup", "建立帳號")}${other("recover", "忘記密碼")}" } else { "" }}<button type=\"button\" class=\"btn quiet\" data-do=\"home\">返回</button>" } else { other("signin", "返回登入") }}</p></form>"
+}
+priv fn Start.wait(s: Start) -> str { if s.busy { " disabled" } else { "" } }
+priv fn Start.password_form(s: Start) -> str {
+    "<h1>設定新密碼</h1><form class=\"stack auth\" data-form=\"password\"><label class=\"field\">新密碼（至少 10 個字元）<input type=\"password\" name=\"password\" autocomplete=\"new-password\" minlength=\"10\" required></label>${s.messages()}<button class=\"btn primary\"${s.wait()}>儲存</button></form>"
+}
+priv fn Start.org_picker(s: Start) -> str {
+    if !s.opening.is_empty() { return "<h1>${esc(s.opening)}</h1>${skeleton("正在載入公司資料", 5)}" }
+    let some = false
+    let list = if s.error.is_empty() { skeleton("正在讀取公司清單", 2) } else { "" }
+    let create = ""
+    if s.orgs is .Some(orgs) {
+        some = !orgs.is_empty()
+        list = if some { "" } else { "<p>受邀加入者，請改用受邀信箱登入。</p>" }
+        for o in orgs { list.push("<button class=\"btn org\" data-do=\"org\" data-id=\"${esc(o.id)}\"${s.wait()}><strong>${esc(o.name)}</strong><span>${role_name(o.role)}</span></button>") }
+        if some { list = "<div class=\"stack\">${list}</div>" }
+        create = "<form class=\"stack auth\" data-form=\"createOrg\">${if some { "<h2>建立公司</h2>" } else { "" }}<label class=\"field\">公司名稱<input name=\"name\" maxlength=\"80\" required></label><label class=\"field\">起始資料<select name=\"seed\"><option value=\"blank\">空白</option><option value=\"demo\">A 公司示範資料</option></select></label><button class=\"btn${if some { "" } else { " primary" }}\"${s.wait()}>建立</button></form>"
+    }
+    "<h1>${if some { "選擇公司" } else { "建立公司" }}</h1><p class=\"muted\">${esc(s.email)}</p>${s.messages()}${list}${create}<p class=\"row\"><button class=\"btn quiet\" data-do=\"signOut\">登出</button></p>"
+}
+
+// ------------------------------------------------------------------ the whole page
+priv fn boxed(h: Shelf, i: u64, id: str, name: str) -> str {
+    let c = h.all[i]
+    let fits = c.fits()
+    let say = if h.total == 0 { "還沒有貨" } else if fits { "<span>外箱空隙率 ${pct(c.void)}</span>　<span>海運費 ${cost(c)} 元</span>" } else { why(c) }
+    "<figure><canvas id=\"${id}\" tabindex=\"0\" role=\"img\" aria-label=\"${esc(h.name)}裝入${name} ${dim_label(c.carton.size)} 公分，${if fits { "空隙率 ${pct(c.void)}" } else { why(c) }}，可用方向鍵旋轉\"></canvas><figcaption><b>${name}</b> ${dim_label(c.carton.size)} 公分<br>${say}</figcaption></figure>"
+}
+/// One question per screen: which order, which carton, then the answer. The drawing shows the real packing.
+pub fn Start.page(s: Start, mut cache: Cache) -> StartPage {
+    let h = s.shelf(mut cache)
+    let inside = s.auth == "password" || !s.email.is_empty() || s.login
+    let step = if inside { 2 } else if h.best.is_some() { s.step } else { 0 }
+    let own = s.order.is_none()
+    let best = h.best ?? h.now
+    let shown = if step == 0 { if own { best } else { h.now } } else if step == 1 { h.picked } else { best }
+    let after = ""
+    let reset = ""
+    let ask = if s.auth == "password" { s.password_form() } else if !s.email.is_empty() { s.org_picker() } else if s.login { s.auth_form() } else if step == 0 {
+        after = s.after(h)
+        reset = s.undo_typing()
+        s.ask_order(h)
+    } else if step == 1 { s.ask_carton(h) } else { s.answer(h) }
+    let both = !inside && step == 2 && best != h.now
+    let on: Vec<u64> = if both { [h.now, best] } else { [shown] }
+    let figures = ""
+    let views: Vec<View> = []
+    let (a, b) = (h.all[h.now].carton.size, h.all[shown].carton.size)
+    let full = Dims { l: std.f64.max(a.l, b.l), w: std.f64.max(a.w, b.w), h: std.f64.max(a.h, b.h) }
+    for k in 0..on.len() {
+        let i = on[k]
+        let c = h.all[i]
+        let name = if c.carton.code == "MADE" { "訂做外箱" } else if i == h.now && !own { "現行外箱" } else if h.best == .Some(i) { "建議外箱" } else { "外箱" }
+        figures.push(boxed(h, i, "s${k}", name))
+        let goods: Vec<Placement> = match c.placements { .Some(ps) => ps.clone(), .None => [] }
+        views.push(view_of("s${k}", "start", c.carton.size, full, goods, s.demo))
+    }
+    let stage = "<section class=\"stage${if both { " both" } else { "" }}\" aria-label=\"裝箱示意\">${figures}</section>"
+    let dots = ""
+    for n in 0..3u64 { dots.push("<li class=\"${if n <= step { "on" } else { "" }}\"></li>") }
+    let html = "<div class=\"start\"><header class=\"bar\"><p class=\"name\">PackFit</p>${if inside { "" } else { "<ol class=\"steps\" aria-label=\"第 ${step + 1} 步，共 3 步\">${dots}</ol>" }}${if inside { "" } else { "<button class=\"btn quiet\" data-do=\"toLogin\">登入</button>" }}</header>${stage}<main class=\"ask\">${ask}</main></div>"
+    let drawn = "${match s.order { .Some(i) => "${i}", .None => "mine" }}${match s.mine { .Some(m) => if own { dim_label(m.size) } else { "" }, .None => "" }}*${h.all[shown].carton.code}"
+    for x in h.lines { drawn.push(",${x.1}") }
+    StartPage { html: move html, stage: move stage, after: "<div class=\"after\">${after}</div>", reset: "<div class=\"reset\">${reset}</div>", stuck: h.best.is_none(), views: move views, drawn: move drawn }
+}
+/// A company with nothing in it but the modular cartons and the materials.
+pub fn blank() -> Project {
+    let p = scenario()
+    p.sample = false
+    p.skus = []
+    p.schemes = []
+    p.approvals = []
+    p.batches = []
+    p.docs = Map.new()
+    p.log = []
+    p.cartons = p.cartons.filter { c => c.name.contains("模組") }
+    p
+}

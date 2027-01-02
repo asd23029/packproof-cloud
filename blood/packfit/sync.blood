@@ -1,0 +1,654 @@
+/// Saving and the network. Trial projects stay in this browser; company data goes to the server a moment
+/// after each change, with a local draft in case the connection drops.
+namespace packfit
+
+pub enum Load { Open { org: Org }, Poll { by: str }, Conflict { by: str, mine: str }, Rejected { text: str, mine: str } }
+/// What a request is for.
+pub enum Want {
+    Settings, Probe, Link, SignIn, Again { id: str }, Renew, SignUp, Recover, Password, Logout
+    Accept { auto: bool }, Orgs { auto: bool }, Create { name: str }
+    Load { load: Load }, Head, Save
+    Audit, Revisions { audit: Vec<AuditLine> }, Members, Invites { members: Vec<Member> }
+    Invite { id: str, email: str }, CancelInvite, Role, RemoveMember { me: bool }, Old, DeleteOrg { id: str }
+}
+pub struct Call { pub want: Want, pub visit: u64, pub method: str, pub path: str, pub body: str, pub again: bool = false, pub used: str = "" }
+
+// ------------------------------------------------------------------ requests
+
+pub fn App.fetch(mut a: App, move want: Want, method: str, url: str, body: str, token: str) {
+    let call = Call { want: move want, visit: a.visit, method: method.clone(), path: "", body: "" }
+    a.fly(move call, url, body, token)
+}
+priv fn App.fly(mut a: App, move call: Call, url: str, body: str, token: str) {
+    a.next += 1
+    let id = "${a.next}"
+    let key = match a.config { .Some(c) => c.key.clone(), .None => "" }
+    a.say("fetch", [("id", id.clone()), ("method", call.method.clone()), ("url", url.clone()), ("body", body.clone()), ("key", move key), ("token", token.clone())])
+    a.flying.insert(move id, move call)
+}
+pub fn App.base(a: App) -> str { match a.config { .Some(c) => c.url.clone(), .None => "" } }
+/// A request to the sign-in service that needs no session.
+priv fn App.auth(mut a: App, move want: Want, path: str, body: str) { a.fetch(move want, "POST", "${a.base()}/auth/v1/${path}", body, "") }
+/// A request on behalf of the person who is signed in.
+pub fn App.rest(mut a: App, move want: Want, method: str, path: str, body: str) {
+    let call = Call { want: move want, visit: a.visit, method: method.clone(), path: path.clone(), body: body.clone() }
+    a.send(move call)
+}
+pub fn App.get(mut a: App, move want: Want, path: str) { a.rest(move want, "GET", "/rest/v1/${path}", "") }
+pub fn App.rpc(mut a: App, move want: Want, name: str, args: str) { a.rest(move want, "POST", "/rest/v1/rpc/packfit_${name}", args) }
+
+priv fn App.send(mut a: App, move call: Call) {
+    let .Some(s) = a.session else { return a.answer(move call, refused("expired")) }
+    if s.until - a.ms > 60000.0 {
+        let (token, url, body) = (s.access.clone(), "${a.base()}${call.path}", call.body.clone())
+        call.used = token.clone()
+        return a.fly(move call, url, body, token)
+    }
+    a.queue.push(move call)
+    if a.renewing { return }
+    a.renewing = true
+    a.say("lock", [])                                                    // tabs share one renewal, because each refresh token works only once
+}
+pub fn App.locked(mut a: App, text: str) {
+    let latest: Option<Session> = if text.is_empty() { .None } else { std.json.decode<Option<Session>>(text) catch { _ => .None } }
+    if latest is .Some(s) && s.until - a.ms > 60000.0 && s.access != a.stale { return a.renewed(.Some(s.clone())) }
+    let refresh = match latest { .Some(s) => s.refresh.clone(), .None => match a.session { .Some(s) => s.refresh.clone(), .None => "" } }
+    if refresh.is_empty() || a.session.is_none() { return a.renewed(.None) }
+    a.auth(Want.Renew, "token?grant_type=refresh_token", object([("refresh_token", move refresh)]))
+}
+priv fn App.take_queue(mut a: App) -> Vec<Call> {
+    a.say("unlock", [])
+    a.renewing = false
+    std.mem.replace(mut a.queue, [])
+}
+priv fn App.renewed(mut a: App, s: Option<Session>) {
+    a.keep(s)
+    for c in move a.take_queue() { a.send(move c) }
+}
+/// Hold a session, here and for the other tabs.
+pub fn App.keep(mut a: App, s: Option<Session>) {
+    a.session = s.clone()
+    a.desk.user = match s { .Some(x) => .Some(x.user.clone()), .None => .None }
+    a.out.store(SESSION, match s { .Some(x) => std.json.encode(x), .None => "" })
+}
+
+pub fn App.reply(mut a: App, e: Event) {
+    let .Some(call) = a.flying.shift_remove(e.key) else { return }
+    let r = understand(e.status, e.body)
+    if !call.path.is_empty() && r.code == "expired" {
+        // The server ended the session early (clock drift, password change): renew once, then sign in again.
+        if !call.again {
+            if a.session is .Some(s) {
+                let old = s.clone()
+                if old.access == call.used {
+                    old.until = 0.0
+                    a.session = .Some(move old)
+                }
+            }
+            a.stale = call.used.clone()
+            call.again = true
+            return a.send(move call)
+        }
+        a.keep(.None)
+    }
+    a.answer(move call, r)
+}
+
+/// Go on with what the request was for.
+priv fn App.answer(mut a: App, move call: Call, r: Reply) {
+    let ok = r.ok()
+    let text = said(r.code)
+    let here = call.visit == a.visit
+    match call.want {
+        .Settings => {
+            a.config = if ok { read_config(r.body) } else { .None }
+            if a.config.is_none() { return a.ready_or_not(false) }
+            a.fetch(Want.Probe, "GET", "${a.base()}/rest/v1/packfit_orgs?select=id&limit=1", "", "")
+        }
+        .Probe => a.ready_or_not(r.status != 0 && r.status != 404)       // a missing table answers 404, an existing one refuses
+        .Link => {
+            let user = std.json.decode<User>(r.body) catch { _ => User { id: "", email: "" } }
+            if !ok || user.id.is_empty() { return a.linked("error") }
+            let life = number(link_part(a.link, "expires_in")) ?? 3600.0
+            let s = Session { access: link_part(a.link, "access_token"), refresh: link_part(a.link, "refresh_token"), until: a.ms + life * 1000.0, user: move user }
+            a.keep(.Some(move s))
+            a.linked(link_part(a.link, "type"))
+        }
+        .SignIn => {
+            let s: Option<Session> = if ok { granted(r.body, a.ms) } else { .None }
+            if s.is_none() { return a.form_failed(if r.code == "offline" || r.code == "limited" { text } else { said("credentials") }) }
+            a.keep(s)
+            a.start.busy = false
+            a.load_orgs(true)
+        }
+        .Again { id } => {
+            let s: Option<Session> = if ok { granted(r.body, a.ms) } else { .None }
+            if s.is_none() { return a.complain(id, "", if r.code == "offline" || r.code == "limited" { text } else { said("credentials") }) }
+            a.keep(s)
+            a.finish(id)
+            a.asking = false
+            if !a.open || a.desk.team.is_none() { return }
+            a.set_state(.Saved)
+            if a.unsaved() { a.flush() } else { a.render(true) }
+        }
+        .Renew => {
+            let s: Option<Session> = if ok { granted(r.body, a.ms) } else { .None }
+            if s.is_some() { return a.renewed(s) }
+            if r.code != "offline" { a.keep(.None) }
+            for c in move a.take_queue() { a.answer(move c, refused(if r.code == "offline" { "offline" } else { "expired" })) }
+        }
+        .SignUp => {
+            if !ok { return a.form_failed(if r.status == 422 || r.status == 400 { said("weak") } else { text }) }
+            let s = granted(r.body, a.ms)
+            a.start.busy = false
+            if s.is_some() {
+                a.keep(s)
+                return a.load_orgs(true)
+            }
+            a.start.auth = "signin"
+            a.start.info = "驗證信已寄出，點選連結後即可登入。"
+            a.render(false)
+        }
+        .Recover => {
+            if !ok { return a.form_failed(text) }
+            a.start.busy = false
+            a.start.auth = "signin"
+            a.start.info = "若帳號存在，將收到重設信。"
+            a.render(false)
+        }
+        .Password => {
+            if !ok { return a.form_failed(if r.status == 422 { said("weak") } else { text }) }
+            a.start.busy = false
+            a.start.auth = "signin"
+            a.toast("密碼已更新")
+            a.load_orgs(true)
+        }
+        .Logout => {}
+        .Accept { auto } => if ok && a.session is .Some(s) { a.get(Want.Orgs { auto }, "packfit_members?select=role,org_id,packfit_orgs(name)&user_id=eq.${s.user.id}") } else { a.no_orgs(r) }
+        .Orgs { auto } => {
+            if !ok { return a.no_orgs(r) }
+            let list = read_orgs(r.body)
+            a.start.error = ""
+            a.start.orgs = .Some(list.clone())
+            if auto && list.len() == 1 && !a.open { return a.enter(list[0]) }
+            if !a.open { a.render(false) }
+        }
+        .Create { name } => {
+            if !ok { return a.form_failed(text) }
+            let id = std.json.decode<str>(r.body) catch { _ => "" }
+            a.create = ("", "")
+            a.start.busy = false
+            a.enter(Org { id: move id, role: "admin", name: name.clone() })
+        }
+        .Load { load } => if here { a.loaded(load, r) }
+        .Head => {
+            if !here { return }
+            if !ok {
+                if r.code == "offline" { a.set_state(.Offline) } else if r.code == "expired" {
+                    a.set_state(.Expired)
+                    a.toast(text)
+                    a.sign_in_again()
+                }
+                return
+            }
+            let .Some(t) = a.desk.team else { return }
+            let (revision, offline) = (t.revision, t.state == .Offline)
+            if first_row<Head>(r.body) is .Some(h) {
+                if h.revision > revision && !a.unsaved() { return a.load_org(Load.Poll { by: h.saved_email ?? "" }) }
+            }
+            if offline && !a.unsaved() { a.set_state(.Saved) }
+        }
+        .Save => if here { a.saved(r) }
+        .Audit => {
+            if !here { return }
+            if !ok { return a.toast(text) }
+            let audit = std.json.decode<Vec<AuditLine>>(r.body) catch { _ => [] }
+            a.get(Want.Revisions { audit: move audit }, "packfit_revisions?select=revision,saved_at,saved_email&org_id=eq.${a.org()}&order=revision.desc&limit=100")
+        }
+        .Revisions { audit } => {
+            if !here || a.tab() != "history" { return }
+            if !ok { return a.toast(text) }
+            let revisions = std.json.decode<Vec<Revision>>(r.body) catch { _ => [] }
+            a.desk.remote = Remote.History { audit: audit.clone(), revisions: move revisions }
+            a.render(false)
+        }
+        .Members => {
+            if !here { return }
+            if !ok { return a.toast(text) }
+            let members = std.json.decode<Vec<Member>>(r.body) catch { _ => [] }
+            if a.desk.is_admin() { return a.get(Want.Invites { members: move members }, "packfit_invites?select=email,role,created_at&org_id=eq.${a.org()}&order=created_at") }
+            a.show_members(members, [])
+        }
+        .Invites { members } => {
+            if !here { return }
+            if !ok { return a.toast(text) }
+            let invites = std.json.decode<Vec<Invite>>(r.body) catch { _ => [] }
+            a.show_members(members, invites)
+        }
+        .Invite { id, email } => {
+            if !ok { return a.complain(id, "", text) }
+            a.finish(id)
+            a.toast("已邀請 ${email}")
+            if here { a.load_remote("members") }
+        }
+        .CancelInvite => {
+            a.toast(if ok { "已取消邀請" } else { text })
+            if here { a.load_remote("members") }
+        }
+        .Role => {
+            a.toast(if ok { "已變更角色" } else { text })
+            if here { a.load_remote("members") }
+        }
+        .RemoveMember { me } => {
+            if !ok { return a.toast(text) }
+            if !here { return }
+            if me { a.leave_company() } else { a.load_remote("members") }
+        }
+        .Old => {
+            if !here { return }
+            if !ok { return a.toast(text) }
+            a.restore(r.body)
+        }
+        .DeleteOrg { id } => {
+            if !ok { return a.complain(id, "", text) }
+            a.finish(id)
+            if here { a.leave_company() }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ account
+
+/// One value of the part after # in the address of a mail link.
+priv fn link_part(link: str, name: str) -> str {
+    for part in link.split("&") {
+        let v = part.strip_prefix("${name}=") catch { _ => { continue } }
+        return std.text.from_utf8_lossy(std.enc.percent_decode_bytes(v) catch { _ => std.bytes.of_str(v) })
+    }
+    ""
+}
+priv fn App.ready_or_not(mut a: App, ready: bool) {
+    a.start.ready = ready
+    if !ready {
+        a.config = .None
+        a.session = .None
+        if !a.open && a.start.login { a.render_start(true) }
+        return
+    }
+    if a.session is .Some(s) { a.desk.user = .Some(s.user.clone()) }
+    if a.link.is_empty() { return a.linked("") }
+    a.go_home()
+    let token = link_part(a.link, "access_token")
+    if token.is_empty() { return a.linked("error") }
+    a.fetch(Want.Link, "GET", "${a.base()}/auth/v1/user", "", token)
+}
+/// Everything about who is here is known: show the page that belongs to it.
+priv fn App.linked(mut a: App, kind: str) {
+    a.link = ""
+    if kind == "recovery" { a.start.auth = "password" } else if kind == "error" {
+        a.start.login = true
+        a.start.error = "連結已失效，請重新登入或再寄一次"
+    }
+    let user = a.session.is_some()
+    if user { a.start.login = true }
+    if a.open { return }
+    if user && a.start.auth != "password" { return a.load_orgs(true) }
+    if a.start.login { a.render_start(true) }                            // the start page does not depend on the settings, so it is left alone
+}
+
+/// A form of the start page was sent.
+pub fn App.form(mut a: App, e: Event) {
+    if a.start.busy { return }
+    a.start.busy = true
+    a.start.error = ""
+    a.start.info = ""
+    a.say("disable", [("at", "[data-form] button.btn:not(.quiet)"), ("on", "1")])
+    let mail = e.text("email")
+    a.say("keep", [("at", ".auth [name=email]"), ("value", e.field("email"))])
+    match e.name {
+        "signin" => {
+            if std.text.lower(mail) == DEMO {
+                if e.field("password") != DEMO { return a.form_failed(said("demo")) }
+                a.start.busy = false
+                let p = match a.local { .Some(p) => if p.log.is_empty() { scenario() } else { p.clone() }, .None => scenario() }
+                a.open_local(move p)
+                a.demo = true
+                a.pick_first_order()
+                return a.go("schemes")
+            }
+            if !a.start.ready { return a.form_failed(said("off")) }
+            a.auth(Want.SignIn, "token?grant_type=password", object([("email", move mail), ("password", e.field("password"))]))
+        }
+        "signup" => a.auth(Want.SignUp, "signup?redirect_to=${std.enc.percent_encode(a.home, .Component)}", object([("email", move mail), ("password", e.field("password"))]))
+        "recover" => a.auth(Want.Recover, "recover?redirect_to=${std.enc.percent_encode(a.home, .Component)}", object([("email", move mail)]))
+        "password" => a.rest(Want.Password, "PUT", "/auth/v1/user", object([("password", e.field("password"))]))
+        "createOrg" => {
+            let name = e.text("name")
+            let seed = e.field("seed")
+            let what = "${name} ${seed}"
+            if a.create.0 != what { a.create = (move what, a.uuid.clone()) }      // pressing the button again after a lost answer is the same request
+            let p = if seed == "demo" { scenario() } else { blank() }
+            p.company = name.clone()
+            let args = "{\"p_name\":${std.json.encode(name)},\"p_data\":${payload(p)},\"p_request\":${std.json.encode(a.create.1)}}"
+            a.rpc(Want.Create { name: move name }, "create_org", args)
+        }
+        _ => a.start.busy = false
+    }
+}
+priv fn App.form_failed(mut a: App, text: str) {
+    a.start.busy = false
+    a.start.error = text.clone()
+    if a.open { return }
+    a.render(false)
+    a.say("kept", [("at", ".auth [name=email]")])
+}
+pub fn App.sign_out(mut a: App) {
+    let access = match a.session { .Some(s) => s.access.clone(), .None => "" }
+    a.keep(.None)
+    if !access.is_empty() { a.fetch(Want.Logout, "POST", "${a.base()}/auth/v1/logout", "", access) }
+    a.start.orgs = .None
+    a.start.error = ""
+    a.start.info = ""
+    a.start.auth = "signin"
+    a.render(false)
+}
+
+// ------------------------------------------------------------------ companies
+
+pub fn App.load_orgs(mut a: App, auto: bool) {
+    a.start.orgs = .None
+    a.render(false)
+    a.rpc(Want.Accept { auto }, "accept_invites", "{}")
+}
+priv fn App.no_orgs(mut a: App, r: Reply) {
+    a.start.orgs = if r.code == "missing" { .None } else { .Some([]) }
+    a.start.error = said(r.code)
+    if r.code == "expired" { a.start.login = true }
+    if !a.open { a.render(false) }
+}
+pub fn App.org(a: App) -> str { match a.desk.team { .Some(t) => t.id.clone(), .None => "" } }
+pub fn App.enter(mut a: App, org: Org) {
+    a.start.busy = true
+    a.start.opening = org.name.clone()
+    a.render(false)
+    a.load_from(org.id, Load.Open { org: org.clone() })
+}
+priv fn App.load_from(mut a: App, id: str, move load: Load) { a.get(Want.Load { load: move load }, "packfit_documents?select=revision,data,saved_at,saved_email&org_id=eq.${id}") }
+priv fn App.load_org(mut a: App, move load: Load) { a.load_from(a.org(), move load) }
+
+priv fn App.loaded(mut a: App, load: Load, r: Reply) {
+    let doc: Option<Stored> = if r.ok() { first_row<Stored>(r.body) } else { .None }
+    let text = if r.ok() { said("forbidden") } else { said(r.code) }
+    match load {
+        .Open { org } => {
+            let .Some(d) = doc else { return a.cannot_enter(text) }
+            a.arriving = .Some((org.clone(), d.clone()))
+            a.say("read", [("key", draft_key(org.id))])
+        }
+        .Poll { by } => {
+            if a.unsaved() { return }
+            let .Some(d) = doc else {
+                if r.code == "offline" { a.set_state(.Offline) }
+                return
+            }
+            a.reload(d)
+            if !by.is_empty() { a.toast("已載入 ${by} 的更新") }
+        }
+        .Conflict { by, mine } => {
+            if doc is .Some(d) { a.reload(d) } else { a.toast(text) }
+            a.running = false
+            a.ask_draft(mine, "${if by.is_empty() { "其他成員" } else { by.clone() }} 剛更新資料，已載入最新內容。你最後的修改未套用。")
+        }
+        .Rejected { text: why, mine } => {
+            if doc is .Some(d) { a.reload(d) }
+            a.running = false
+            a.toast(why)
+            if mine.is_empty() { a.run_after() } else { a.ask_draft(mine, "${why}。已載入最新內容。") }
+        }
+    }
+}
+priv fn App.cannot_enter(mut a: App, text: str) {
+    a.close()
+    a.arriving = .None
+    a.start.busy = false
+    a.start.opening = ""
+    a.start.error = text.clone()
+    a.render(false)
+}
+/// Replace what is on screen with the latest saved data.
+priv fn App.reload(mut a: App, d: Stored) {
+    let p = d.data.clone()
+    let .Some(t) = a.desk.team.clone() else { return }
+    p.company = t.name.clone()
+    let (next, fine) = try { (migrate(move p, a.desk.now)?, true) } catch { _ => (a.desk.project.clone(), false) }
+    if !fine { return a.toast(said("unknown")) }
+    a.dirty = false
+    a.notes = []
+    a.sent = .None
+    a.out.store(draft_key(t.id), "")
+    a.desk.project = move next
+    a.desk.team = .Some(Team { id: t.id.clone(), name: t.name.clone(), role: t.role.clone(), revision: d.revision, state: .Saved, at: d.saved_at.clone() })
+    a.set_state(.Saved)
+    a.render(false)
+}
+
+/// What was not saved yet when the page closed.
+@derive(std.Json)
+struct Waiting { key: str, base: f64, data: Option<Project>, notes: Vec<str> = [] }
+@derive(std.Json)
+struct Draft { base: f64, data: Project, notes: Vec<str> = [], sent: Option<Waiting> }
+
+/// The company's data and this browser's draft are both here.
+pub fn App.open_team(mut a: App, text: str) {
+    let .Some(pair) = a.arriving else { return }
+    let (org, doc) = (pair.0.clone(), pair.1.clone())
+    a.arriving = .None
+    let draft: Option<Draft> = if text.is_empty() { .None } else { std.json.decode<Option<Draft>>(text) catch { _ => .None } }
+    let lost = ""
+    let shown = doc.data.clone()
+    let (dirty, notes, sent): (bool, Vec<str>, Option<Sent>) = (false, [], .None)
+    let revision = doc.revision
+    if draft is .Some(d) {
+        if d.sent is .Some(w) {                                          // the page closed before the answer came: ask again, the server knows whether it was saved
+            shown = d.data.clone()
+            dirty = w.data.is_some()
+            notes = d.notes.clone()
+            revision = w.base
+            sent = .Some(Sent { key: w.key.clone(), base: w.base, data: match w.data { .Some(x) => payload(x), .None => payload(d.data) }, notes: w.notes.clone() })
+        } else if d.base == doc.revision {
+            shown = d.data.clone()
+            dirty = true
+            notes = d.notes.clone()
+        } else { lost = payload(d.data) }
+    }
+    shown.company = org.name.clone()
+    let (p, fine) = try { (migrate(move shown, a.desk.now)?, true) } catch { _ => (scenario(), false) }
+    if !fine { return a.cannot_enter(said("unknown")) }
+    a.close()
+    a.desk.open(move p)
+    a.desk.team = .Some(Team { id: org.id.clone(), name: org.name.clone(), role: org.role.clone(), revision, state: .Saved, at: doc.saved_at.clone() })
+    a.open = true
+    a.demo = false
+    a.start.busy = false
+    a.start.opening = ""
+    a.dirty = dirty
+    a.notes = move notes
+    a.sent = move sent
+    if a.unsaved() { a.schedule(300.0) } else { a.out.store(draft_key(org.id), "") }
+    a.pick_first_order()
+    a.go("dashboard")
+    if !lost.is_empty() { a.ask_draft(lost, "離線時的修改與同事的更新衝突，未套用。") }
+}
+/// Out of this company, back to the list.
+priv fn App.leave_company(mut a: App) {
+    a.close()
+    a.go_home()
+    a.load_orgs(false)
+}
+pub fn App.leave(mut a: App) {
+    let team = a.desk.team.is_some() || a.session.is_some()
+    a.start.login = team || a.demo
+    a.demo = false
+    a.close()
+    a.go_home()
+    if team { a.load_orgs(false) } else { a.render(false) }
+}
+pub fn App.load_remote(mut a: App, tab: str) {
+    a.desk.remote = Remote.Nothing
+    if a.unsaved() { return a.then(After.Remote { tab: tab.clone() }) }
+    let org = a.org()
+    if tab == "history" { a.get(Want.Audit, "packfit_audit?select=at,email,text&org_id=eq.${org}&order=id.desc&limit=200") } else { a.get(Want.Members, "packfit_members?select=user_id,email,role,joined_at&org_id=eq.${org}&order=joined_at") }
+}
+priv fn App.show_members(mut a: App, members: Vec<Member>, invites: Vec<Invite>) {
+    if a.tab() != "members" { return }
+    let me = match a.session { .Some(s) => s.user.id.clone(), .None => "" }
+    for m in members { if m.user_id == me { a.amend_team({ t => Team { role: m.role.clone(), ..t.clone() } }) } }
+    a.desk.remote = Remote.Members { members: members.clone(), invites: invites.clone() }
+    a.render(false)
+}
+/// Items, schemes and settings return to an earlier moment; approvals and batches stay.
+priv fn App.restore(mut a: App, body: str) {
+    let .Some(row) = first_row<Older>(body) else { return a.toast("這個版本無法還原") }
+    let p = row.data.clone()
+    let now = a.desk.project
+    p.company = now.company.clone()
+    p.log = now.log.clone()
+    p.approvals = now.approvals.clone()
+    p.batches = now.batches.clone()
+    for i in 0..p.schemes.len() {
+        if p.schemes[i].status != .Approved { continue }
+        let same = match now.last_of_sku(p.schemes[i].sku) { .Some(k) => now.approvals[k].data.snapshot.scheme == p.schemes[i], .None => false }
+        if !same { p.schemes[i].status = .NeedsReview }
+    }
+    let (next, fine) = try { (migrate(move p, a.desk.now)?, true) } catch { _ => (scenario(), false) }
+    if !fine { return a.toast("這個版本無法還原") }
+    a.desk.open(move next)
+    a.commit("還原到較早的版本")
+    a.then(After.Restored)
+}
+
+// ------------------------------------------------------------------ saving
+
+/// The project as the server keeps it: without the activity log, which has its own table.
+pub fn payload(p: Project) -> str {
+    let q = p.clone()
+    q.log = []
+    std.json.encode(q).replace(",\"log\":[]", "")
+}
+pub fn App.unsaved(a: App) -> bool { a.desk.team.is_some() && (a.dirty || a.running || a.sent.is_some()) }
+priv fn App.amend_team(mut a: App, change: Team -> Team) {
+    if a.desk.team is .Some(t) { a.desk.team = .Some(change(t.clone())) }
+}
+pub fn App.set_state(mut a: App, state: Saved) {
+    a.amend_team({ t => Team { state, ..t.clone() } })
+    a.show_status()
+}
+pub fn App.schedule(mut a: App, ms: f64) { a.say("timer", [("key", "flush"), ("ms", plain(ms))]) }
+pub fn App.keep_draft(mut a: App) {
+    let .Some(t) = a.desk.team else { return }
+    let sent = match a.sent { .Some(s) => "{\"key\":${std.json.encode(s.key)},\"base\":${plain(s.base)},\"data\":${if a.dirty { s.data.clone() } else { "null" }},\"notes\":${std.json.encode(s.notes)}}", .None => "null" }
+    let text = "{\"base\":${plain(t.revision)},\"data\":${payload(a.desk.project)},\"notes\":${std.json.encode(a.notes)},\"sent\":${sent}}"
+    let key = draft_key(t.id)
+    a.out.store(key, text)
+}
+pub fn App.flush(mut a: App) {
+    a.say("timer", [("key", "flush"), ("ms", "")])
+    if a.desk.team.is_none() || !(a.dirty || a.sent.is_some()) || a.running { return }
+    a.running = true
+    if a.sent.is_none() {
+        let base = match a.desk.team { .Some(t) => t.revision, .None => 0.0 }
+        a.sent = .Some(Sent { key: a.uuid.clone(), base, data: payload(a.desk.project), notes: std.mem.replace(mut a.notes, []) })
+        a.dirty = false
+        a.keep_draft()
+    }
+    a.set_state(.Saving)
+    let .Some(s) = a.sent else { return }
+    let args = "{\"p_org\":${std.json.encode(a.org())},\"p_base\":${plain(s.base)},\"p_data\":${s.data},\"p_note\":${std.json.encode(std.text.join(s.notes, "\n"))},\"p_request\":${std.json.encode(s.key)}}"
+    a.rpc(Want.Save, "save", args)
+}
+priv fn App.saved(mut a: App, r: Reply) {
+    a.running = false
+    if r.ok() {
+        let got = std.json.decode<Receipt>(r.body) catch { _ => { return a.saving_failed("unknown", "") } }
+        a.sent = .None
+        a.pause = 0.0
+        a.amend_team({ t => Team { revision: got.revision, ..t.clone() } })
+        // The server stamps who approved and when; later local approvals are kept behind them.
+        let all = got.approvals.clone()
+        for i in all.len()..std.num.max(all.len(), a.desk.project.approvals.len()) { all.push(a.desk.project.approvals[i].clone()) }
+        a.desk.project.approvals = move all
+        if a.dirty {
+            a.keep_draft()
+            if !a.after.is_empty() { return a.flush() }
+            return a.schedule(300.0)
+        }
+        let key = draft_key(a.org())
+        a.out.store(key, "")
+        let at = a.desk.now.at.clone()
+        a.amend_team({ t => Team { at: at.clone(), ..t.clone() } })
+        a.set_state(.Saved)
+        return a.run_after()
+    }
+    a.saving_failed(r.code, r.detail)
+}
+priv fn App.saving_failed(mut a: App, code: str, detail: str) {
+    a.running = false
+    match code {
+        "offline" => {
+            a.pause = std.f64.min(60000.0, (if a.pause == 0.0 { 2000.0f64 } else { a.pause }) * 2.0)
+            a.set_state(.Offline)
+            a.schedule(a.pause)
+            a.run_after()
+        }
+        "expired" => {
+            a.set_state(.Expired)
+            a.toast(said("expired"))
+            a.sign_in_again()
+            a.run_after()
+        }
+        "conflict" => {
+            a.sent = .None
+            a.dirty = false
+            a.running = true                                             // nothing is saved until the latest data is here
+            a.set_state(.Conflict)
+            a.load_org(Load.Conflict { by: detail.clone(), mine: payload(a.desk.project) })
+        }
+        _ => {
+            a.sent = .None
+            a.notes = []
+            a.dirty = false
+            a.running = true
+            a.load_org(Load.Rejected { text: said(code), mine: if code == "approve_forbidden" { "" } else { payload(a.desk.project) } })
+        }
+    }
+}
+/// Do this once everything at hand is saved, or right away when nothing is waiting.
+pub fn App.then(mut a: App, move next: After) {
+    a.after.push(move next)
+    if !a.unsaved() { return a.run_after() }
+    a.flush()
+}
+pub fn App.run_after(mut a: App) {
+    for x in move std.mem.replace(mut a.after, []) {
+        match x {
+            .Leave => if a.unsaved() { a.ask_leave() } else { a.leave() }
+            .Remote { tab } => if a.open && a.tab() == tab {
+                if a.unsaved() { a.toast(said("offline")) } else { a.load_remote(tab) }
+            }
+            .Approved { version } => if a.open {
+                let fine = match a.desk.team { .Some(t) => t.state == .Saved, .None => false }
+                if fine { a.toast("已核准 V${plain(version)}") }
+                a.render(false)
+            }
+            .Restored => if a.open {
+                a.render(true)
+                a.toast("已還原")
+            }
+        }
+    }
+}
+/// Pick up colleagues' changes when nothing here is waiting to be saved.
+pub fn App.poll(mut a: App) {
+    if a.desk.team.is_none() || a.unsaved() || !a.asked.is_empty() || a.camera.is_some() { return }
+    a.get(Want.Head, "packfit_documents?select=revision,saved_email&org_id=eq.${a.org()}")
+}

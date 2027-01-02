@@ -121,7 +121,7 @@ pub fn paint_order(boxes: Vec<(Placement, str)>, v: [f64; 3]) -> Vec<u64> {
 /// ["d", fill, x, y, radius] a dot.
 struct Steps { out: str }
 priv fn cut2(v: f64) -> str { plain(round(v * 100.0) / 100.0) }
-priv fn Steps.poly(mut s: Steps, ps: [[f64; 2]; 4], fill: str, line: str, dashed: bool) {
+pub fn Steps.poly(mut s: Steps, ps: [[f64; 2]; 4], fill: str, line: str, dashed: bool) {
     s.out.push("[\"p\",\"${fill}\",\"${line}\",1.1,${if dashed { "1" } else { "0" }}")
     for p in ps { s.out.push(",${cut2(p[0])},${cut2(p[1])}") }
     s.out.push("],")
